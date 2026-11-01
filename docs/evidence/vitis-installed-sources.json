@@ -1,0 +1,42 @@
+[
+  {
+    "path": "/tools/Xilinx/2025.2/Vitis/cli/examples/embedded/platform_uc4_zynq.py",
+    "bytes": 1837,
+    "sha256": "4f936831cc288de04ecfb6dc5d5893437c9775d2df5a991a621948ccdaa84686"
+  },
+  {
+    "path": "/tools/Xilinx/2025.2/Vitis/cli/examples/embedded/bsp_settings.py",
+    "bytes": 2592,
+    "sha256": "0c7845f95850a9f0a63bbb11fe02c5830fc74218816568f5336497270d0a8fd7"
+  },
+  {
+    "path": "/tools/Xilinx/2025.2/Vitis/cli/examples/embedded/linker_script.py",
+    "bytes": 2697,
+    "sha256": "c0d3787a325256d9d399e86161bd42614e16a3f20df9e24cf38a5b2f5bfd9a35"
+  },
+  {
+    "path": "/tools/Xilinx/2025.2/Vitis/cli/vitis/cli_client.py",
+    "bytes": 87880,
+    "sha256": "ce1acaf127bb21a58823ff487723b95bb399b0204f01ac9a54aca3154d898d10"
+  },
+  {
+    "path": "/tools/Xilinx/2025.2/Vitis/cli/vitis/platform_component.py",
+    "bytes": 49508,
+    "sha256": "a31afd5b9774f2b5c1719ef722736a2e2fce2413b1c10cf7c497194c9f4b070d"
+  },
+  {
+    "path": "/tools/Xilinx/2025.2/Vitis/cli/vitis/domain.py",
+    "bytes": 46026,
+    "sha256": "3193b048b61778a0f462a90fcf7f241cae245f945b3f8c02b6acb47e0ed65f7e"
+  },
+  {
+    "path": "/tools/Xilinx/2025.2/Vitis/cli/vitis/component.py",
+    "bytes": 63125,
+    "sha256": "b2fce58ea098febb2882d73c5ba9098112a22588fb31c8ece99fb841ba055dac"
+  },
+  {
+    "path": "/tools/Xilinx/2025.2/Vitis/cli/vitis/__init__.py",
+    "bytes": 2595,
+    "sha256": "d96a96deadc61968aa34feea0a5cb53dbff084e5582a71151b30eaad5e4fdf0d"
+  }
+]

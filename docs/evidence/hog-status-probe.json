@@ -1,0 +1,26 @@
+[
+  {
+    "vendor_status": 0,
+    "hog_success": true
+  },
+  {
+    "vendor_status": 1,
+    "hog_success": true
+  },
+  {
+    "vendor_status": 2,
+    "hog_success": true
+  },
+  {
+    "vendor_status": null,
+    "hog_success": true
+  },
+  {
+    "vendor_status": "SUCCESS",
+    "hog_success": true
+  },
+  {
+    "vendor_status": "FAILURE",
+    "hog_success": false
+  }
+]

@@ -1,0 +1,477 @@
+{
+  "tools": [
+    {
+      "annotations": {},
+      "description": "Clean up stale Vivado sessions and manage connection issues. SAFE: Only kills processes started by this MCP tool. Operations: 'stats' session statistics, 'health' check all session health, 'cleanup_stale' remove dead sessions, 'kill_orphans' kill untracked MCP-started processes, 'kill_all' kill all MCP-started Vivado, 'recover' reconnect to persisted sessions, 'list_orphaned_lsf' list LSF jobs not tracked by any session, 'kill_orphaned_lsf' kill orphaned LSF jobs, 'remove_non_recoverable' remove non-recoverable LSF sessions from store, 'kill_non_recoverable' remove + bkill non-recoverable LSF sessions.",
+      "inputSchema": {
+        "properties": {
+          "job_ids": {
+            "description": "For kill_orphaned_lsf: optional list of LSF job IDs to kill; if omitted, kills all orphaned LSF jobs",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "operation": {
+            "description": "Operation: 'stats' session stats, 'health' check session health, 'cleanup_stale' remove dead sessions, 'kill_orphans' kill untracked MCP-started Vivado, 'kill_all' kill all MCP-started Vivado, 'recover' reconnect to persisted sessions, 'list_orphaned_lsf' list LSF jobs not tracked by any session, 'kill_orphaned_lsf' kill those (optional job_ids array), 'remove_non_recoverable' remove LSF sessions that adoption failed repeatedly from store (optional session_id), 'kill_non_recoverable' same + bkill the LSF job (optional session_id)",
+            "enum": [
+              "stats",
+              "health",
+              "cleanup_stale",
+              "kill_orphans",
+              "kill_all",
+              "recover",
+              "list_orphaned_lsf",
+              "kill_orphaned_lsf",
+              "remove_non_recoverable",
+              "kill_non_recoverable"
+            ],
+            "type": "string"
+          },
+          "session_id": {
+            "description": "For remove_non_recoverable / kill_non_recoverable: optional session ID to target; if omitted, all non-recoverable LSF sessions are removed/killed",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation"
+        ],
+        "type": "object"
+      },
+      "name": "vivado_cleanup"
+    },
+    {
+      "annotations": {},
+      "description": "Get information about the connected MCP client (Cursor, VSCode, Claude Desktop, CLI, etc.) and its capabilities (GUI, terminal, sidebar support). Useful for adapting behavior based on client. Also reports which optional tools were skipped at startup and why, and the version/pid of the server actually serving this session.",
+      "inputSchema": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "vivado_client_info"
+    },
+    {
+      "annotations": {},
+      "description": "Connect to an existing Vivado instance. BEST PRACTICE: First call vivado_list_sessions and look for a 'proxy_addr' field. If available, pass it here via the proxy_addr parameter \u2014 this enables direct stdin-based command execution with live output streaming (more reliable than the webserver HTTP API). The webserver_url is always required and used for health checks, but when proxy_addr is set, command execution goes through the smart proxy instead. Smart reconnection: if session_id is provided, checks if already connected. If pid is provided, verifies process is alive before connecting.",
+      "inputSchema": {
+        "properties": {
+          "pid": {
+            "description": "Process ID of the Vivado process (optional). If provided, will verify process is alive before connecting. If not provided, just tries to connect to webserver URL.",
+            "type": "integer"
+          },
+          "proxy_addr": {
+            "description": "Smart proxy address (host:port). When provided, commands use the proxy for stdin-based execution with live output streaming instead of the webserver HTTP API. Get this from vivado_list_sessions output. Strongly recommended when available.",
+            "type": "string"
+          },
+          "session_id": {
+            "description": "Existing session ID to reconnect to (optional). If provided and session exists, will verify and reuse it instead of creating new.",
+            "type": "string"
+          },
+          "webserver_url": {
+            "description": "URL of the Vivado webserver (e.g., 'http://localhost:8088'). To start the webserver in Vivado TCL console, run: webserver -start -port 8088 -key none",
+            "type": "string"
+          },
+          "working_dir": {
+            "description": "Working directory to use for this session (optional, for reference only)",
+            "type": "string"
+          }
+        },
+        "required": [
+          "webserver_url"
+        ],
+        "type": "object"
+      },
+      "name": "vivado_connect"
+    },
+    {
+      "annotations": {},
+      "description": "Capture what a Vivado session is showing, and manage the display it runs on.\n\n- action='screenshot': Capture a PNG of what a session is showing. Requires session_id. A local GUI session is captured from its X display and remote (LSF/SSH) sessions over VNC automatically; a TCL-mode session is refused with that reason.\n- action='check': Check available X11 displays and virtual display status. Returns local_displays, configured_display, env DISPLAY, and a recommendation.\n- action='virtual_start': Start a virtual display (bundled Xvfb) for headless Vivado GUI operation.\n- action='virtual_stop': Stop the virtual display.\n- action='virtual_status': Check virtual display status.",
+      "inputSchema": {
+        "properties": {
+          "action": {
+            "description": "Display operation to perform",
+            "enum": [
+              "screenshot",
+              "check",
+              "virtual_start",
+              "virtual_stop",
+              "virtual_status"
+            ],
+            "type": "string"
+          },
+          "display_num": {
+            "description": "X display number, e.g. 99 for :99. Auto-assigned if omitted (action='virtual_start' only)",
+            "type": "number"
+          },
+          "height": {
+            "description": "Screen height in pixels, default 1080 (action='virtual_start' only)",
+            "type": "number"
+          },
+          "session_id": {
+            "description": "Session to capture (required for action='screenshot')",
+            "type": "string"
+          },
+          "width": {
+            "description": "Screen width in pixels, default 1920 (action='virtual_start' only)",
+            "type": "number"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "type": "object"
+      },
+      "name": "vivado_display"
+    },
+    {
+      "annotations": {},
+      "description": "Execute TCL commands in Vivado. Batch multiple commands with semicolons to reduce round-trips. One tool call at a time per session \u2014 do not call vivado_execute in parallel on the same session. Different sessions can run in parallel via subagents.\n\nCOMMAND TIMING:\n- Fast commands (get_property, set_property, add_files, config) return results immediately.\n- Long commands may trigger a \"status: running\" handoff if they exceed 5 minutes:\n  synth_design, place_design, route_design, opt_design, phys_opt_design, write_bitstream,\n  open_checkpoint, read_checkpoint, open_project, source, wait_on_run.\n- On handoff: the command keeps running. Poll vivado_status(session_id, action='session')\n  every 30-60s. When is_command_running=false, check last_completed_code (0=success).\n- On error: returns immediately with error details and recovery_hint \u2014 no waiting.\n\nSYNTHESIS/IMPLEMENTATION (always use this pattern):\n1. launch_runs synth_1 -jobs 8\n2. wait_on_run synth_1   (or wait_on_run -timeout 60 synth_1 to cap at 60 minutes)\n3. Then run next step: launch_runs impl_1, then wait_on_run impl_1 (separate calls).\n\nAlways use wait_on_run after launch_runs. When launch_runs synth_1 is called, Vivado first runs OOC (out-of-context) synthesis for all IP cores in parallel. The main synth_1 does NOT start until all OOC IP runs complete. During wait_on_run, poll vivado_status(action='session') to see ooc_progress showing IP compilation status (total/completed/running/stuck). If OOC runs are stuck, use vivado_status(action='health') for diagnostics and action='reset_run' to recover. Implementation runs (impl_1) do not have OOC sub-runs.\n\nEXECUTION MODE (use the 'mode' parameter):\n- \"auto\" (default): Server picks the best path automatically. TCL-mode sessions use proxy; GUI-mode sessions use webserver.\n- \"proxy\": Force execution via the smart proxy (stdin/stdout). Best for TCL-mode sessions. Commands run exactly as typed in the Vivado console \u2014 no wrapping, no modification. Both puts and return output are captured natively. FAILS if proxy is unavailable or Vivado is in GUI mode.\n- \"webserver\": Force execution via the Vivado webserver HTTP API. Required for GUI-mode sessions. Commands are sent raw; output is the last evaluated expression (HTTP response) plus log file (Vivado messages and report text). Avoid 'puts' in GUI mode \u2014 its output is not captured. Use the last expression as the result, or 'return' only as the final statement (return exits immediately; nothing after it runs). For report_* commands, add -return_string to capture output in the result; otherwise it appears only in the log.\n\nKEEP COMMANDS SIMPLE:\n- Send commands as you would type them in the Vivado TCL console. Do NOT add defensive catch/if wrappers unless genuinely needed for your logic.\n- BAD: if {[catch {set b [get_board_parts]} err]} { return \"ERROR: $err\" } else { foreach x $b {puts $x}; return }\n- GOOD: get_board_parts\n- BAD: if {[catch {set p [get_property PART [current_project]]} err]} { return \"ERROR: $err\" } else { return $p }\n- GOOD: get_property PART [current_project]\n- The server already handles errors and returns exit_code + error messages + recovery_hint. Only use catch when you need fallback logic (e.g. trying command A, then command B if A fails).\n\nOUTPUT CAPTURE:\n- Proxy mode: both 'puts' and return values are captured. Webserver (GUI) mode: the result is the last evaluated expression plus log file (Vivado messages, report_* output). In GUI mode avoid 'puts' \u2014 it is not captured; use the last expression or 'return' as the final statement (return exits immediately).\n- For multiple results in one command, use list or dict create so the last expression is the combined value.\n- For report_* commands in GUI mode, add -return_string to get report text in the result (e.g. report_timing -return_string).\n- stderr_output field contains Vivado warnings/messages (e.g. [Vivado 12-XXX]) when available.\n- Log capture enabled by default (INFO/WARNING/ERROR in log_output field).\n\nMULTI-LINE SCRIPTS:\n- ALWAYS format multi-line TCL as single-line using semicolons.\n- Example: set x 1; set y 2; return [expr $x + $y]\n- For foreach/if/proc, keep braces on same line: foreach p [get_parts] { puts \"[get_property FAMILY $p]\" }\n- This prevents history fragmentation and ensures clean command tracking.\n\nCOMMAND BATCHING:\nBatch related commands into one call using semicolons to reduce round-trips.\n\nBatch (good \u2014 one tool call):\n  create_project myproj ./myproj -part xc7z020clg484-1; add_files ./src/top.v; set_property top top [current_fileset]; update_compile_order -fileset sources_1\n\nDo NOT batch (slow \u2014 four tool calls):\n  call 1: create_project ...\n  call 2: add_files ...\n  call 3: set_property ...\n  call 4: update_compile_order ...\n\nSafe to batch: add_files, set_property, get_property, config commands, constraints (create_clock,\nset_false_path, etc.), update_compile_order, file operations.\n\nKeep standalone (server-side hooks or long-running \u2014 broken if not the first command):\n- Run flow: launch_runs, wait_on_run, reset_runs\n- Design: synth_design, place_design, route_design, opt_design, phys_opt_design, write_bitstream\n- Project: open_project, close_project, open_checkpoint, read_checkpoint, source\n- GUI: start_gui, stop_gui\n- Reports: report_* can batch with each other, keep standalone from non-report commands.\n\nError behavior: if any command in a batched string fails, subsequent commands do not run.\n\nCONCURRENCY & QUEUE: Commands are automatically queued if another is running. The queue is cleared on error (all queued commands fail). Use vivado_status to check queue. Read-only commands (get_property, list_*, report_*) skip duplicate protection and are allowed when the queue has pending writes, but they still execute sequentially in Vivado's single-threaded TCL interpreter.\n\nDUPLICATE PROTECTION: Write commands that completed successfully within the last 2 minutes are automatically skipped to prevent accidental re-runs after MCP reconnections. Failed commands are always allowed to retry. Identical commands already running or queued are also rejected. Use vivado_status to see the last completed command.",
+      "inputSchema": {
+        "properties": {
+          "capture_log": {
+            "description": "Capture vivado.log output (includes INFO/WARNING/ERROR/CRITICAL WARNING messages). Provides full context for errors. Set to false only for simple queries. (default: true)",
+            "type": "boolean"
+          },
+          "command": {
+            "description": "TCL command to execute. Batch setup commands with semicolons to reduce round-trips (e.g., 'add_files src/top.v; set_property top top [current_fileset]; update_compile_order -fileset sources_1'). Keep design commands (synth_design, place_design, route_design, opt_design, phys_opt_design, write_bitstream), run flow (launch_runs, wait_on_run), project (open_project, open_checkpoint, source), and GUI (start_gui, stop_gui) as standalone calls.",
+            "type": "string"
+          },
+          "echo": {
+            "description": "Show command in Vivado's TCL console and vivado.jou (default: true)",
+            "type": "boolean"
+          },
+          "mode": {
+            "description": "Execution mode: 'auto' (default, server picks best path), 'proxy' (force stdin/stdout via smart proxy), 'webserver' (force Vivado webserver HTTP API; commands sent raw, output from last expression + log).",
+            "enum": [
+              "auto",
+              "proxy",
+              "webserver"
+            ],
+            "type": "string"
+          },
+          "session_id": {
+            "description": "Session ID (REQUIRED). Use vivado_list_sessions to get active session IDs.",
+            "type": "string"
+          },
+          "verbosity": {
+            "description": "Controls how much of the command output is returned to the LLM (does NOT affect the Vivado terminal, vivado.log, or history). 'digest' (default for long/log-heavy commands like synth_design, *_design, launch_runs, report_*): when the output is large, returns error/warning counts, verbatim ERROR/CRITICAL WARNING lines, a log tail, and a 'log_file' path instead of the full log. 'errors': counts + ERROR/CRITICAL WARNING lines + log_file only (no tail). 'full': return the complete output unchanged (use when actively debugging). When the output is small it is always returned in full regardless of this setting. When truncated, the response includes output_truncated, full_output_bytes, error_count, warning_count, and log_file; read log_file or use vivado_log_messages for the rest.",
+            "enum": [
+              "digest",
+              "errors",
+              "full"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "command",
+          "session_id"
+        ],
+        "type": "object"
+      },
+      "name": "vivado_execute"
+    },
+    {
+      "annotations": {},
+      "description": "Get or search the command history for a Vivado session. Shows all commands executed via chat, terminal extension, and GUI TCL console. Use this to answer 'what was the last command executed' or 'what commands have been run' and their results. Search allows finding specific commands across sessions. Safe to call anytime, including in parallel with other tools.",
+      "inputSchema": {
+        "properties": {
+          "limit": {
+            "description": "Maximum number of history entries to return. Default is 50. Use 0 for all history.",
+            "type": "integer"
+          },
+          "search_query": {
+            "description": "Search query to filter history. Searches command text and output. Case-insensitive.",
+            "type": "string"
+          },
+          "session_id": {
+            "description": "Session ID. Use vivado_list_sessions to get active session IDs. Use 'all' to search across all sessions.",
+            "type": "string"
+          },
+          "since_id": {
+            "description": "Only return entries after this history ID. Use for incremental updates.",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object"
+      },
+      "name": "vivado_history"
+    },
+    {
+      "annotations": {},
+      "description": "List all active Vivado sessions with detailed metadata. Safe to call anytime, including in parallel with other tools.\n\nEach session includes:\n- deployment_type: 'local', 'lsf', or 'ssh' \u2014 where the Vivado process runs\n- session_type: 'general' or 'ipi'\n- vivado_version / vivado_edition: e.g. '2024.1' / 'Enterprise'\n- is_gui_mode: whether Vivado's interpreter is in GUI mode. This does NOT mean there is a window to look at \u2014 read gui_surface for that.\n- gui_surface: what a caller would actually find. 'on-screen' = a real GUI, screenshot and click it with vivado_display. 'ide-webview' = extension (-server) mode: Vivado is in GUI mode but maps no window, its interface is rendered by the AMD Vivado extension, and on-screen GUI actions are refused. 'none' = TCL only. Pick a session by gui_surface, not is_gui_mode.\n- uptime_seconds: how long the session has been running\n- hostname: machine where Vivado runs\n- For LSF: lsf_job_id, lsf_host, lsf_queue, lsf_memory, lsf_slots, lsf_status\n- For SSH: ssh_host, ssh_user\n- proxy_addr: pass to vivado_connect for proxy-based reconnection (preferred)",
+      "inputSchema": {
+        "properties": {},
+        "required": [],
+        "type": "object"
+      },
+      "name": "vivado_list_sessions"
+    },
+    {
+      "annotations": {},
+      "description": "Parse the Vivado log file for ERROR, CRITICAL WARNING, WARNING, and INFO messages. Safe to call anytime, including in parallel with other tools and while vivado_execute is busy. Returns structured messages with codes and line numbers. Use this to check for issues after synthesis, implementation, or any Vivado operation. Works independently \u2014 reads log file directly without needing webserver.",
+      "inputSchema": {
+        "properties": {
+          "filter": {
+            "description": "Filter messages: 'errors' (errors only), 'warnings' (warnings only), 'critical' (critical warnings only), 'info' (includes INFO), 'all' (everything). Default: errors + critical warnings + warnings",
+            "enum": [
+              "errors",
+              "warnings",
+              "critical",
+              "info",
+              "all"
+            ],
+            "type": "string"
+          },
+          "max_messages": {
+            "description": "Maximum number of messages per category to return (most recent kept). When omitted, defaults to 100 per category to bound LLM context usage on large designs. Pass a large value to retrieve all messages.",
+            "type": "number"
+          },
+          "session_id": {
+            "description": "Session ID. Use vivado_list_sessions to get active session IDs.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object"
+      },
+      "name": "vivado_log_messages"
+    },
+    {
+      "annotations": {},
+      "description": "Launch NEW Vivado session. REQUIRED: pass session_type ('ipi' or 'general'). DEFAULT: TCL mode (gui_mode=false). For GUI in existing session, use vivado_execute with 'start_gui'.\n\n**MANDATORY VNC INFO:** If the response contains 'vnc_connection_string', you MUST show it to the user.",
+      "inputSchema": {
+        "properties": {
+          "display": {
+            "description": "X11 display string (e.g. ':0', 'hostname:10.0'). Required when display_mode='x11'. Optional override for other modes.",
+            "type": "string"
+          },
+          "display_mode": {
+            "default": "auto",
+            "description": "How to manage the X display. 'auto' (default): in GUI mode, prefer a configured display if it's alive, then native desktop, then auto-start VNC; TCL mode has no display setup. 'vnc': always start the virtual display and serve it over VNC \u2014 works in TCL mode too (prep for later start_gui). 'x11': use X11 forwarding (requires 'display' param). 'native': use the local desktop display only \u2014 errors if none found. 'none': no display setup.",
+            "enum": [
+              "auto",
+              "vnc",
+              "x11",
+              "native",
+              "none"
+            ],
+            "type": "string"
+          },
+          "env": {
+            "description": "Extra env vars for the Vivado process (e.g. {\"LD_LIBRARY_PATH\": \"/path\"}). Merged with server env; keys here override.",
+            "type": "object"
+          },
+          "extension_mode": {
+            "default": false,
+            "description": "Start Vivado so the AMD Vivado extension (AMD.vivado) can attach to it, giving that extension's UI a session this server manages. Requires Vivado 2026.1 exactly (2026.2+ is not yet qualified and is refused) and the AMD Vivado extension installed (its Vivado patch supplies the endpoint); the launch fails with the specific unmet requirement otherwise. Implies GUI mode \u2014 the endpoint only opens once the GUI is up \u2014 so a display is used. Vivado picks the port itself, reported as tcl_server_addr; attach from the Sessions tree. Leave false for a normal session. No on-screen Vivado GUI appears in this mode \u2014 the interface is rendered by the AMD Vivado extension, so vivado_display action='screenshot' captures that interface rather than an X display, and its webview_* actions drive it. stop_gui is refused, because the endpoint exists only while the GUI is up.",
+            "type": "boolean"
+          },
+          "external": {
+            "description": "Allow external connections (default: false)",
+            "type": "boolean"
+          },
+          "gui_mode": {
+            "description": "Set to true to launch Vivado with GUI. Default: false (TCL mode).",
+            "type": "boolean"
+          },
+          "key": {
+            "description": "Security key (default: 'none')",
+            "type": "string"
+          },
+          "link_todos": {
+            "default": false,
+            "description": "If true, migrate existing todos from 'global' session to this Vivado session.",
+            "type": "boolean"
+          },
+          "port": {
+            "description": "Webserver port (default: 0 for auto, typically 8088)",
+            "type": "number"
+          },
+          "session_type": {
+            "description": "REQUIRED. Use 'ipi' for IPI block-design workflows. Use 'general' for normal Vivado sessions.",
+            "enum": [
+              "ipi",
+              "general"
+            ],
+            "type": "string"
+          },
+          "vivado_path": {
+            "description": "DO NOT set this unless the user explicitly provides a different Vivado path in their message. Auto-resolved from IDE settings (vivadoAI.vivadoPath), --vivado-path flag, VIVADO_PATH env, or system PATH. If a configured default exists and you set this to a different path, it is honored as a one-off override for this session (a warning naming both paths is returned) unless the machine's vivadoAI.allowPathOverride setting has been locked down.",
+            "type": "string"
+          },
+          "working_dir": {
+            "description": "Working directory for Vivado project (REQUIRED). Vivado will launch in this directory. Directory must exist.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "working_dir",
+          "session_type"
+        ],
+        "type": "object"
+      },
+      "name": "vivado_start"
+    },
+    {
+      "annotations": {},
+      "description": "Report one Vivado session: whether it is idle, running a command, or dead; the running command and its elapsed time; the last completed command and its exit code (last_completed_code, 0=success, null=result unknown); and the command queue. is_detached=true: an earlier vivado_execute connection timed out but Vivado is still running that command. Answers even while a command holds the interpreter. Call ONCE after sleeping \u2014 never poll in a loop; repeated calls return a throttled cached response. Use action='runs' for synth/impl run progress, action='health' to diagnose stuck runs, action='reset_run'/'cancel_and_relaunch' to recover them, and action='cancel_queue' to drop queued-but-unstarted commands (the last three modify state). For session_id='vivado-extension-session' only action='session' works; run_progress, ooc_progress, log_tail and stuck-run detection are absent.",
+      "inputSchema": {
+        "properties": {
+          "action": {
+            "description": "Default 'session'. 'runs' = synth/impl progress; 'health' = stuck-run diagnosis; 'reset_run' and 'cancel_and_relaunch' modify state; 'cancel_queue' drops queued-but-unstarted commands.",
+            "enum": [
+              "session",
+              "runs",
+              "health",
+              "reset_run",
+              "cancel_and_relaunch",
+              "cancel_queue"
+            ],
+            "type": "string"
+          },
+          "jobs": {
+            "description": "Parallel jobs for action='cancel_and_relaunch' (default: platform recommended).",
+            "type": "integer"
+          },
+          "run_name": {
+            "description": "Run name for action='reset_run' (e.g. 'synth_1'). Auto-selects the first stuck run if omitted.",
+            "type": "string"
+          },
+          "session_id": {
+            "description": "Session ID. Use vivado_list_sessions to get active session IDs.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object"
+      },
+      "name": "vivado_status"
+    },
+    {
+      "annotations": {},
+      "description": "Stop a Vivado session. Terminates the Vivado process and webserver.",
+      "inputSchema": {
+        "properties": {
+          "close_vivado": {
+            "description": "Close Vivado application and GUI (default: true)",
+            "type": "boolean"
+          },
+          "session_id": {
+            "description": "Session ID of the Vivado session to stop. Use vivado_list_sessions to get active session IDs.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "session_id"
+        ],
+        "type": "object"
+      },
+      "name": "vivado_stop"
+    },
+    {
+      "annotations": {},
+      "description": "Track progress for multi-step Vivado workflows. Tasks appear in the user's IDE sidebar.\n\n- plan: Create a task list. REQUIRES 'tasks' array (NOT a 'content' string). Each task needs 'id' and 'content'. Optional: 'title' for plan name, 'parentId' for subtasks.\n- update: Change a task's status (active/done/skipped/failed). Add summary when completing.\n- read: Get current plan with progress.\n- clear: Remove all tasks.\n- show: Display todos in a formatted view.\n\nsession_id defaults to the active Vivado session. Only one task can be active at a time. Always mark the final active step as 'done' before closing the session.",
+      "inputSchema": {
+        "properties": {
+          "artifacts": {
+            "description": "Output files (bitstreams, reports)",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "files": {
+            "description": "Files modified/created during this task",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "description": "Task ID to update (required for 'update')",
+            "type": "string"
+          },
+          "operation": {
+            "description": "Operation to perform",
+            "enum": [
+              "plan",
+              "update",
+              "read",
+              "clear",
+              "show"
+            ],
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why skipped/failed (required for 'update' with status 'skipped' or 'failed')",
+            "type": "string"
+          },
+          "session_id": {
+            "description": "Session identifier. Defaults to active Vivado session or 'global'.",
+            "type": "string"
+          },
+          "status": {
+            "description": "New status (required for 'update')",
+            "enum": [
+              "active",
+              "done",
+              "skipped",
+              "failed"
+            ],
+            "type": "string"
+          },
+          "summary": {
+            "description": "What was accomplished (for 'update' with status 'done')",
+            "type": "string"
+          },
+          "tasks": {
+            "description": "Task list (REQUIRED for 'plan'). Must be an array of objects, each with 'id' and 'content'. Do NOT put a flat string here. Example: [{\"id\":\"1\",\"content\":\"Create project\"},{\"id\":\"2\",\"content\":\"Add sources\"}]",
+            "items": {
+              "properties": {
+                "content": {
+                  "description": "Short task title",
+                  "type": "string"
+                },
+                "details": {
+                  "description": "What to do (context for this step)",
+                  "type": "string"
+                },
+                "id": {
+                  "description": "Unique task identifier",
+                  "type": "string"
+                },
+                "parentId": {
+                  "description": "Parent task ID for subtasks",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "content"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "title": {
+            "description": "Plan title for sidebar header (required for 'plan' operation, e.g. 'MicroBlaze Design')",
+            "type": "string"
+          }
+        },
+        "required": [
+          "operation"
+        ],
+        "type": "object"
+      },
+      "name": "vivado_todos"
+    }
+  ]
+}
