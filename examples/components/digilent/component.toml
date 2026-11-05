@@ -1,0 +1,8 @@
+# Schema specimen; referenced third-party repository must be provisioned separately.
+schema = 1
+name = "digilent"
+kind = "ip-library"
+requires = []
+
+[repository]
+path = "../../../digilent/vivado-library"

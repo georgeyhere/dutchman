@@ -9,6 +9,12 @@ default_apps = ["demo"]
 vivado = "2025.2"
 vitis = "2025.2"
 
+[components.digilent]
+manifest = "../components/digilent/component.toml"
+
+[components.skid_buffer]
+manifest = "../components/skid_buffer/component.toml"
+
 [filesets.rtl]
 files = [{ path = "rtl/**/*.sv", type = "SystemVerilog", library = "work" }]
 exclude = ["rtl/experimental/**"]
@@ -23,13 +29,14 @@ files = ["sw/demo/src/**/*.c", "sw/demo/include/**/*.h"]
 part = "xc7z020clg400-1"
 board_part = "digilentinc.com:zybo-z7-20:part0:1.2"
 top = "system_wrapper"
+components = ["digilent", "skid_buffer"]
 source_sets = ["rtl"]
 constraint_sets = ["constraints"]
-block_designs = [{ script = "bd/system.tcl", inputs = ["bd/ps_config.tcl"] }]
+block_designs = [{ name = "system", format = "authored", script = "bd/system.tcl", inputs = ["bd/ps_config.tcl"] }]
 
 [hardware.repositories]
 boards = [{ path = "digilent/vivado-boards", base = "consumer" }]
-ip = [{ path = "digilent/vivado-library", base = "consumer" }]
+# IP repositories are supplied by the selected reusable components above.
 
 [hardware.project_properties]
 TARGET_LANGUAGE = "Verilog"
@@ -49,7 +56,8 @@ DEMO_ENABLE = true
 scripts = [{ path = "hooks/check_design.tcl", language = "tcl", inputs = [], outputs = [] }]
 
 [software.platforms.zybo]
-# Current generated metadata by default; xsa = "..." explicitly selects external hardware.
+# This project's current xsa(include_bitstream=false) by default.
+# xsa = "..." explicitly selects external hardware for software-only builds.
 
 [software.domains.standalone]
 platform = "zybo"

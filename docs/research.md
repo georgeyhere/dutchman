@@ -65,6 +65,6 @@ The local docsearch launcher reports version `20260918`. Its `ps` command report
 
 ## Decisions proposed and facts still to verify
 
-Proposed: Make + Python orchestration, Vivado Project Mode/Tcl, Vitis Unified Python, versioned manifests and disposable workspaces, exported/authored BD Tcl parity, and content-based stage receipts. The first qualified target is Linux/2025.2/Zybo Z7-20. All are planning choices, not yet implementation guarantees.
+Current proposal (revised 2026-11-04): one thin `build.sh` entry point over Python orchestration and automatic generation, Vivado Project Mode/Tcl, Vitis Unified Python, versioned manifests and disposable workspaces, exported/authored BD Tcl parity, and content-based stage receipts. The first qualified target is Linux/2025.2/Zybo Z7-20. All are planning choices, not yet implementation guarantees.
 
 Still unverified: native step resets and retained checkpoints; actual Vitis failure statuses; source import/delete semantics; complete relocatable platform exports; BSP UART/library settings and app linker requirements; quality waiver disposition; board cable/UART identity; JTAG PS initialization and FSBL behavior; and an appropriate supported Zynq-7000 Linux backend. The [plan](plan.md) assigns each question a task and a validation gate.

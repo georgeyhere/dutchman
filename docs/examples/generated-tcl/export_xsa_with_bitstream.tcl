@@ -1,5 +1,5 @@
 # Dutchman reference output candidate; generator not implemented.
-# Operation: export_xsa; project: tpg_vdma; profile: dev; Vivado: 2025.2.
+# Operation: xsa; include_bitstream: true; project: tpg_vdma; profile: dev; Vivado: 2025.2.
 # Input paths are illustrative. Runtime helpers are shipped beside this script.
 set script_dir [file dirname [file normalize [info script]]]
 
@@ -15,7 +15,7 @@ try {
     set observation_file [file join $attempt_dir "observed.json"]
 
     set source_root "/work/video"
-    set build_root "/work/video/build/dutchman/tpg_vdma/dev"
+    set build_root "/work/video/build/tpg-dev"
     set project_dir [file join $build_root "work/vivado"]
     set project_file [file join $project_dir "tpg_vdma.xpr"]
 
@@ -34,11 +34,11 @@ try {
 
     set observed [dutchman::observe_run $implementation]
     dict set observed xsa_file $xsa_file
-    dict set observed include_bit true
+    dict set observed include_bitstream true
     close_project
-    dutchman::write_observation $observation_file "export_xsa" $observed
+    dutchman::write_observation $observation_file "xsa" $observed
 } on error {message options} {
-    puts stderr "Dutchman export_xsa failed: $message"
+    puts stderr "Dutchman xsa (with bitstream) failed: $message"
     puts stderr [dict get $options -errorinfo]
     exit 1
 }

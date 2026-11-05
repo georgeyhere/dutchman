@@ -1,68 +1,84 @@
 # Requirements
 
-Planning draft, 2026-10-31. User requirements are distinguished from proposed implementation choices. The user requested planning and datashard tracking; implementation and migration have not begun. See [research](research.md) for evidence and [plan](plan.md) for task state.
+High-level baseline revised 2026-11-04. These requirements describe intended behavior; implementation and migration have not begun. The [technical specification](spec.md) defines the architecture. The [implementation plan](plan.md) tracks delivery; [Phase 1](phase-1.md) details the first implementation.
 
 ## Purpose and scope
 
-Provide single-command, headless builds for SoC projects, starting with the Zynq-7000 on Zybo Z7-20. Extract aimbot's build responsibilities into an independent repository that aimbot and other designs can pin as a submodule. Preserve practical stage-by-stage development and diagnose failures without opening the GUI.
+Provide a reusable headless SoC build flow, initially for Linux, Vivado/Vitis 2025.2, and Zybo Z7-20. Separate generic build responsibilities from aimbot's video design while preserving practical source editing, incremental builds, explicit restart, and useful diagnostics.
 
-The initial deliverable is a reliable standalone hardware-plus-firmware build on the installed 2025.2 tools. Board interaction and Linux are part of the roadmap, with explicit contracts and later acceptance gates. Supporting every AMD device family or every tool release is not an initial promise.
+A consumer repository contains named projects. Each project defines one hardware image and its associated firmware/software. Reusable RTL/IP components may live outside project directories or in separately pinned repositories.
 
-Hog is a feature/schema reference for an independent implementation. Python owns orchestration and generates focused vendor scripts; large imported Tcl control layers and a Hog backend are outside this direction. See [feature map](hog-feature-map.md).
+The human workflow uses one `build.sh` entry point. A normal build resolves inputs, generates scripts when needed, and executes the request in one invocation; offline generation is an optional subcommand. Workspaces are disposable and retained between invocations for reuse/resume. Source definitions remain authoritative outside the workspace.
+
+## High-level use cases
+
+1. **Human-driven development:** a developer builds an inspectable request in one invocation, reuses its label, edits sources/configuration, and rebuilds. Readable scripts, plans, reports, and stage controls support debugging without a GUI.
+2. **Agent-driven development:** an agent uses the same engine through structured requests/results, discovery, plans, status, artifacts, and actionable failures. Agent-specific integration remains later work; the primary shell frontend must preserve a callable, machine-readable boundary.
 
 ## Functional requirements
 
-| ID | Priority / milestone | Requirement and acceptance |
+| ID | Delivery | Requirement and acceptance |
 | --- | --- | --- |
-| R01 | Required / M1 | A consumer includes a small Make fragment from a pinned Dutchman submodule. Two independent consumers build without editing Dutchman's core or assuming the submodule's directory name. |
-| R02 | Required / M1 | Validated project configuration declares part, optional board part, sources, constraints, BD Tcl, IP/board repositories, run settings, and software domains/apps. Bad inputs fail before expensive work. |
-| R03 | Required / M2 | `make project` recreates a project, block design, generated targets, and wrapper in batch mode from versioned inputs, with no display or GUI interaction. Missing files/IPs and Tcl scripts returning failure must stop the flow. |
-| R04 | Required / M2 | Both exported BD Tcl and authored IP Integrator Tcl use the same input contract. Migration does not require rewriting aimbot's BD. A small authored-Tcl example proves that GUI-free authoring works. |
-| R05 | Required / M3 | Public stages cover synthesis, optimization, placement, optional physical optimization, routing, bitstream, and XSA export. Jobs and supported tool options are configurable. |
-| R06 | Required / M3 | Fresh, repeated, interrupted, resumed, and explicitly restarted builds have defined behavior. A second unchanged build skips completed valid stages. Later-stage builds reuse valid predecessors; stale/missing prerequisites cannot be silently reused. |
-| R07 | Required / M3 | Success requires vendor completion status, expected artifacts, and configured quality gates. Merely returning from a wait API or finding an old file is insufficient. Failure returns nonzero through Make. |
-| R08 | Required / M3 | `make xsa` exports a fixed hardware platform including the completed bitstream. A separate fresh metadata-only XSA supports BSP/application development before synthesis/P&R. Final hardware/software packaging verifies common hardware-definition lineage. An explicitly supplied external XSA is recorded and hashed. |
-| R09 | Required / M4 | Headless Vitis creates/reopens the selected platform and standalone domain for `ps7_cortexa9_0`, applies BSP settings/libraries, builds it, and publishes a known `.xpfm`. No recursive search for an arbitrary platform file. |
-| R10 | Required / M4 | `make app APP=<name>` builds a declared C/C++ application and publishes its ELF and build/link evidence. Sources, include paths, definitions, compiler/linker options, and linker script policy are versioned. Software-only changes do not rerun hardware. |
-| R11 | Required / M4 | `make all` ensures hardware through final XSA and software through early metadata → platform/BSP → selected apps, preserving dependencies and verifying compatibility even with `make -j`. It does not deploy to a board. |
-| R12 | Required / M1–M4 | `doctor`, `plan`, `status`, logs, reports, input fingerprints, versions, and artifact provenance make failures and reuse explainable. Read-only planning/status work without vendor tools. |
-| R13 | Required / M1 | Generated outputs are confined to an owned build root. Consumer and Dutchman roots are resolved independently of caller cwd. Tool installation paths come from local configuration/environment. Multiple projects/profiles do not share mutable workspaces. |
-| R14 | Required / M5 | Aimbot migrates through a thin compatibility layer with documented target changes. Preserve video sources, constraints, BD behavior, and existing user edits. Retire duplicate build logic only after equivalent builds pass. |
-| R15 | Roadmap / M6 | Discover targets, select a unique JTAG board, initialize the Zynq PS/DDR, program PL, download/start an ELF, and capture UART through explicit commands. Prove operation with a bounded UART smoke test. |
-| R16 | Roadmap / M7 | Generate a Zynq-7000 SD boot bundle using a matching FSBL, bitstream, application, explicit BIF, and Bootgen. Verify a power-cycle boot on the target. Flash programming and disk writing are separate scope decisions. |
-| R18 | Required / M1–M4 | Borrow Hog's named configuration, native property bags, typed reusable filesets, hooks, domains/apps, profiles and provenance semantics; implement them independently with Python-owned generation. |
-| R19 | Required / M1–M4 | `make generate TARGET=...` emits deterministic readable per-operation Tcl/Vitis scripts or requests with effective inputs and rerun commands, without invoking vendor tools. Live tool queries remain in focused runtime helpers. |
-| R20 | Required / M1–M4 | Both generator Python and generated Tcl must pass the [readability review gate](generated-tcl.md): ordinary typed preparation/rendering modules, visible native commands, bounded template/helper indirection, no second manifest interpreter or duplicated planner. Review output fixtures before general generator implementation. |
-| R17 | Roadmap / M8 | Export a traceable XSA/hardware manifest to a selected headless Linux flow; track device tree, bootloader, kernel, root filesystem, and image packaging inputs. Prove the selected release on Zybo before claiming Linux support. |
+| R01 | Core | A consumer pins Dutchman as a submodule and exposes one thin `build.sh` frontend for building, offline generation, and diagnostics. Configuration, dependency handling, vendor commands, and state belong in the Python engine. Two consumers work without changing the core or depending on the submodule directory name. Make may wrap the interface optionally. |
+| R02 | Core | A complete project definition declares one hardware image, component references, part/board/top, sources/constraints/BD inputs, native settings, and software platforms/domains/apps. Validate structure and named references before planning; hardware requests accept software sections without requiring software execution. |
+| R03 | Core | A request whose goal is project preparation recreates or reuses the native Vivado project, BD, generated products, and wrappers in batch mode. Missing required inputs, failed native settings/scripts, and invalid design objects stop execution. |
+| R04 | Core | Authored and exported IP Integrator Tcl use explicit input contracts. Preserve aimbot's exported BD initially; a small authored example proves GUI-free authoring. |
+| R05 | Core | Public operations cover project preparation, synthesis, optimization, placement, optional physical optimization, routing, bitstream, XSA, platform/BSP, and application build. Supported resources and native options are configurable. |
+| R06 | Core | Fresh, repeated, interrupted, resumed, and restarted builds have defined behavior. Repeating a labeled build reuses valid work. Source and manifest changes refresh resolution/generation automatically and trigger affected rebuilds through the same build command. |
+| R07 | Core | Success requires qualified native completion, fresh expected artifacts, unchanged producing inputs during execution, and applicable quality gates. Failures propagate through the engine/frontend with structured context and nonzero status. |
+| R08 | Core | One XSA operation takes a bitstream-inclusion option. Mode `0` needs project preparation without synthesis/P&R; mode `1` ensures and includes a matching completed bitstream. Default inclusion is `0`. Mode-specific identities/products prevent clobbering; compatibility uses hardware-definition lineage. |
+| R09 | Core | Headless Vitis creates/reopens a platform and standalone Cortex-A9 domain, applies BSP settings/libraries, builds it, and records the exact valid platform export. |
+| R10 | Core | An application request builds declared C/C++ sources against its domain/BSP and publishes ELF/build/link evidence. Include paths, definitions, compiler/linker settings, and linker policy are versioned. App-only changes do not rerun hardware. |
+| R11 | Core | Combined hardware/software requests ensure compatible bit/XSA/platform/ELF products with explicit dependencies. Software alone uses an XSA without bitstream and does not require P&R. Build execution does not imply deployment. |
+| R12 | Core | Discovery, doctor, plan, status, input inspection, logs, reports, fingerprints, and provenance explain selection, failure, and reuse. Read-only inspection works without vendor tools and reports where live checks are still needed. |
+| R13 | Core | All mutable build state/products stay under an owned consumer build root, default `build/<label>/`. Consumer, component, and Dutchman roots resolve independently of caller cwd. Native workspaces are isolated per label; machine paths come from local tool configuration. |
+| R14 | Core migration | Integrate aimbot through thin compatibility wrappers with documented command/output changes. Preserve its video sources, constraints, BD behavior, simulation ownership, and existing edits. Retire duplicate generic logic after equivalent builds pass. |
+| R15 | Later | Discover/select a unique board, initialize Zynq PS/DDR, program PL, download/start a matching ELF, and capture UART. Qualify with a bounded smoke test. |
+| R16 | Later | Generate a matching Zynq-7000 FSBL/bit/application BIF/Bootgen bundle and prove cold SD boot. Media writing and flash programming remain separately scoped. |
+| R17 | Later | Feed a traceable hardware handoff into a qualified Linux backend, track image inputs, and prove serial boot on Zybo. |
+| R18 | Core | Support named configuration, native property bags, reusable filesets/components, hooks, profiles, software relationships, and provenance through Python-owned resolution/generation. |
+| R19 | Core | Generation writes a recorded request, inspectable resolved input model, and deterministic readable operation scripts without invoking vendor tools. Normal builds perform this generation stage automatically for changed inputs/configuration and retain the actual package used by each attempt; `build.sh generate` stops before execution. |
+| R20 | Core | Both Python and generated Tcl satisfy the [readability contract](generated-tcl.md): small typed preparation/rendering boundaries, visible native commands, bounded helpers/templates, and one owner per planning rule. |
+| R21 | Core | Multiple projects share a repository/components while each defines one hardware image. A project may have several labeled build instances with independent native state; profiles select declared project configurations. Generated vendor projects remain disposable artifacts. |
+| R22 | Core | Declare reusable RTL, existing packaged-IP libraries, and authored IP to package. Resolve explicit dependencies, package into owned output before catalog/project creation, and verify complete relocatable packages and two-project reuse without source/vendor mutation. |
+| R23 | Architecture now; agent qualification later | Human and agent drivers share one engine and versioned machine records for discovery, planning, execution/status/cancellation, artifact/log references, and failures. A dedicated agent transport/SDK is outside the initial frontend implementation. |
+| R24 | Core | A label binds one project, selected profile/configuration, goals, options, and workspace. A normal build creates or refreshes that binding and performs any necessary generation while preserving valid state/history. Existing labels reuse recorded selectors; explicit build options update goals/profile/overrides, while current manifests remain authoritative. Cleaning removes only the selected owned workspace. |
+| R25 | Core | Model ordered source groups with language/library, ordered include paths, private versus exported header visibility, macro definitions, and origin. Preserve semantic order and inheritance. Detect conflicting settings or unsupported native scoping rather than silently changing them. |
+| R26 | Core model; additional flows later | Express source-selection conditions separately from build goals. Record effective flow/tool/configuration context and why files/settings were included. Make the resolved component/source model and rendering inputs inspectable as data. |
+| R27 | Core identity; broader dependency management later | Separate declared dependencies, exact selected revisions/paths, and current working-tree content. Record explicit component overrides and relevant dirty inputs. Generation/build must not silently update dependency versions or fetch undeclared inputs. Existing pins/paths are sufficient initially. |
 
 ## Quality requirements
 
 | ID | Requirement |
 | --- | --- |
-| Q01 | No GUI requirement for normal build, resume, firmware, packaging, or board commands. Optional GUI inspection is a debugging convenience. |
-| Q02 | Default builds require no MCP service, Docker, remote scheduler, or network downloads after declared dependencies/toolchains are provisioned. |
-| Q03 | Reproducible configuration and provenance: record source/submodule revisions, dirty input hashes, tool versions/builds, selected settings, and output hashes. Identical bitstream bytes across hosts/runs are not promised. |
-| Q04 | One writer per project/profile build root; a concurrent writer fails clearly. Separate profiles may build independently subject to resources and licenses. Interrupted builds retain logs and never publish partial success. |
-| Q05 | Stage invalidation is conservative and content-based, including additions/deletions in source lists, included Tcl, dependencies, and declared hook inputs. Explain the earliest invalid stage. |
-| Q06 | Clear failure diagnostics include stage, command, vendor log, and recovery action. Quality policy includes timing/DRC checks with explicit waivers; a failing build cannot be silently accepted. |
-| Q07 | Keep orchestration testable without proprietary tools. Use installed-tool integration tests to validate vendor behavior; fake runners alone do not establish tool support. |
-| Q08 | Versioned configuration schema and adapter compatibility boundary. Initially qualify Linux + Vivado/Vitis 2025.2 + Zynq-7000; other versions fail clearly until qualified. |
+| Q01 | Normal generation, build, resume, firmware, packaging, and board workflows are headless. GUI inspection is optional. |
+| Q02 | After explicit provisioning, normal generation/build requires no network downloads, AI service, MCP server, Docker, or remote scheduler. |
+| Q03 | Record the request, effective configuration, dependency identities, ordered input selection, dirty-content hashes, tool/generator identity, and producing artifact hashes. Identical bitstream bytes across builds are not promised. |
+| Q04 | One writer owns a labeled workspace; competing writers fail clearly. Separate labels can build independently subject to resources/licenses. Interrupted work retains logs and cannot publish partial success. |
+| Q05 | Invalidation is conservative and content-based, including source membership, included files, source conditions, includes/defines, component/packaging inputs, and hooks. Explain the earliest affected operation. |
+| Q06 | Failures identify the operation, reason, command/attempt, native log, and recovery context. Timing/DRC policy has explicit waivers; failed quality cannot become accepted success. |
+| Q07 | Test the engine without proprietary tools; use installed-tool integration evidence to establish vendor semantics. |
+| Q08 | Version project/machine contracts and adapter compatibility. Initially qualify Linux + 2025.2 + Zynq-7000; unsupported capabilities fail clearly. |
 
-## Deliberate boundaries
+## Boundaries
 
-Initial scope excludes video algorithm changes, automatic IP upgrades, a block-design DSL, Vivado Non-Project Mode, distributed builds, simulation regression extraction, HLS/accelerator packaging, RTOS support, and Linux image construction. Existing aimbot simulation commands must survive migration, but do not become Dutchman features by accident.
+Initial delivery covers project/components, hardware, XSA, and standalone firmware. Board/SD/Linux and dedicated agent integration retain separate qualification gates. Existing aimbot simulations remain consumer-owned until an explicit migration.
 
-JTAG deployment, SD packaging, and Linux support require their own implementation and hardware validation. No initial target writes flash, SD media, or a remote service. Dependencies remain explicitly pinned by the consumer; Dutchman does not hide board/IP downloads in a build.
+A general remote package/version resolver, shared IP cache, arbitrary build plugins, RTL-parser-based pruning, a BD DSL, automatic IP upgrades, Non-Project Mode, distributed execution, HLS/accelerator packaging, RTOS support, simulation regression extraction, and video algorithm changes are outside initial delivery. Source conditions do not require introducing a general expression language upfront.
 
-## Release acceptance scenarios
+Current documentation defines Dutchman directly and remains self-contained. The usage model defines the proposed single-entry CLI; Phase 1 gives the file/module/script layout and first source-schema slice. These are design contracts awaiting implementation and qualification.
 
-1. **Clean checkout:** initialize submodules, provide local tool paths, run `make all`; obtain `.bit`, `.xsa`, `.xpfm`, `.elf`, reports, and provenance without a GUI.
-2. **Reuse:** repeat unchanged command; no synthesis, implementation, or unnecessary platform rebuild.
-3. **Resume:** stop at place, run route in another process, then bit/XSA; earlier valid stages remain intact.
-4. **Failure:** kill a run or inject invalid Tcl/C; Make fails, logs remain, no current-success receipt is published, and retry starts at a valid boundary.
-5. **Invalidation:** change app source, BSP setting, XDC/BD input, or place directive; rebuild only the required stage and descendants, conservatively recreating hardware when necessary.
-6. **Isolation:** build another consumer/profile, exercise parallel Make, and relocate the consumer to a path containing spaces. No artifacts or commands target the wrong checkout.
-7. **Migration:** compare aimbot's recreated topology, part, ports, constraints, address map, firmware configuration, and reports. Any difference is explained before the old path is retired.
+## Acceptance scenarios
 
-8. **Independent software path:** build current metadata/BSP/ELF without P&R; change a register-map/BD input and prove stale metadata/BSP cannot be reused.
-9. **Generation:** identical resolved inputs produce stable executable script contents; serialization tests cover Tcl/shell metacharacters and paths with spaces; generated scripts can be inspected and manually rerun.
+1. **Clean setup:** provision pinned dependencies/tools and run one combined build request under a label; obtain traceable bit/XSA/platform/ELF/report products without GUI interaction.
+2. **Daily edits:** change RTL or C, run the same label's build command, and rebuild only affected work without a separate generation step.
+3. **Explicit configuration:** change manifests or explicitly update goals/options/profile through the same build command; preserve compatible completed stages/history and invalidate affected work.
+4. **Resume/restart:** stop at placement, continue in another process, and explicitly restart a qualified boundary while retaining valid predecessors.
+5. **Failure/interruption:** inject native Tcl/C failure, change an input mid-run, or terminate work; preserve evidence and publish no false success.
+6. **Isolation/clean:** use two labels, two projects, concurrent invocations, and paths with spaces; cleaning one workspace preserves sources and other builds.
+7. **Project/components:** two projects consume a shared library and a tiny authored IP with valid packaging/source/header boundaries and correct invalidation.
+8. **Software independence:** build BSP/ELF from a current XSA without P&R; changed hardware contracts cannot reuse stale software.
+9. **XSA modes:** export mode `0`, then mode `1`; verify prerequisites/content and preserve both packages of the same hardware definition.
+10. **Generation/inspection:** inspect resolved JSON and annotated scripts; confirm stable rendering, source-order/include precedence, explicit selection reasons, and safe value encoding.
+11. **Dependency development:** select an explicit local component override, edit its sources, and see the override/dirty identity plus affected consumers in diagnostics.
+12. **Migration:** aimbot's recreated hardware/software configuration matches its recorded design intent with every semantic difference explained.

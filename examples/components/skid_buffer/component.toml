@@ -1,0 +1,18 @@
+# Schema specimen; RTL and optional packaging customization are placeholder inputs.
+schema = 1
+name = "skid_buffer"
+kind = "ip"
+requires = []
+
+[filesets.rtl]
+files = [{ path = "rtl/skid_buffer.sv", type = "SystemVerilog" }]
+
+[ip]
+vlnv = "george:user:skid_buffer:1.0"
+top = "skid_buffer"
+source_sets = ["rtl"]
+constraint_sets = []
+
+[packaging]
+script = "package.tcl"
+inputs = []

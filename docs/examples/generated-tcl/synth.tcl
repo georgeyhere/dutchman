@@ -15,7 +15,7 @@ try {
     set observation_file [file join $attempt_dir "observed.json"]
 
     set source_root "/work/video"
-    set build_root "/work/video/build/dutchman/tpg_vdma/dev"
+    set build_root "/work/video/build/tpg-dev"
     set project_dir [file join $build_root "work/vivado"]
     set project_file [file join $project_dir "tpg_vdma.xpr"]
 

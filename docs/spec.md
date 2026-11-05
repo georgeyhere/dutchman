@@ -1,164 +1,206 @@
 # Technical specification
 
-Proposed v0.1 contract, 2026-10-31. This is a design to implement and qualify, not a statement of working software. [Requirements](requirements.md) define acceptance and [research](research.md) separates verified API availability from untested integration assumptions.
+High-level contract revised 2026-11-04. This specifies behavior to implement and qualify. [Requirements](requirements.md) define acceptance; [research](research.md) records evidence. The [usage model](usage-model.md) defines the proposed CLI and [Phase 1](phase-1.md) supplies its initial implementation layout. All runtime behavior remains to be implemented and qualified.
 
-Revised direction: adopt Hog's features and configuration concepts in an independent Dutchman implementation. Python owns orchestration and Tcl generation; small vendor-side scripts handle live tool operations. See [the feature/schema map](hog-feature-map.md). The earlier suggestion to vendor Hog or use it as a backend is superseded.
+## System model and ownership
 
-The concrete [generated-Tcl/Python organization contract](generated-tcl.md) includes reference operation files, the proposed module/template layout, helper limits, observation protocol, and a readability review gate. It refines the general generation rules below; reference fixtures are not a working generator.
+A consumer repository can contain multiple named Dutchman projects. Each project defines one hardware image and its associated software platforms/domains/apps. Projects can share components located inside or outside project directories. The generated Vivado/Vitis projects are disposable realizations of these definitions.
 
-## Architecture and ownership
+| Concept | Role |
+| --- | --- |
+| Project | Versioned SoC system definition: one hardware design, component references, software relationships, and declared configurations. |
+| Component | Reusable RTL, an existing packaged-IP library, or authored IP to package; owns its source paths and dependencies. |
+| Profile | A declared configuration of the same project, including permitted generic/native/resource/quality settings. |
+| Goal | Requested outcome such as project preparation, bitstream, XSA, or software; prerequisites are derived by the engine. |
+| Label | A named build instance binding a project, profile/configuration, goals/options, and owned workspace. |
+| Generation | A recorded configuration/resolution/rendering revision within that workspace. |
+| Attempt | One execution with its producing input/generation identity, native observations, logs, and result. |
 
-The flow is **parse → validate → resolve inputs → plan → generate → execute → inspect results → publish**. Implement these phases in ordinary host Python, organized by configuration, inputs, generation, vendor execution, and artifacts. GNU Make is the consumer-facing entry point. Initial qualification remains Linux, Vivado/Vitis 2025.2, and Zybo Z7-20. Host Python supports 3.10+ with pinned `tomli` below 3.11; vendor Python runs in Vitis's environment.
+Labels are unique within the selected consumer build root and remain bound to one project. Multiple labels can instantiate the same project/profile independently. A changed request can be built or generated into an existing compatible label without discarding its valid completed work or attempt history. Unrelated hardware images belong to different projects.
 
-Python owns project/profile selection, configuration and path validation, source inventory, dependency decisions, script generation, locks/process ownership, input identity, and artifact publication. Generate small operation-specific Vivado Tcl scripts and Vitis Python requests/scripts. Vitis's Python API is used directly in its vendor process; do not route ordinary Python configuration through a Tcl layer.
+The consumer owns manifests, RTL, BD Tcl, constraints, firmware, component declarations, and pinned dependencies. Dutchman owns generic resolution, planning, readable generation, execution/state, validation, and publication. Native work never writes component/vendor source trees.
 
-Tcl retains the work that depends on live Vivado objects: project/run queries, IP and BD validation, property application, launch/wait, checkpoint checks, reports, and exports. A little runtime branching is necessary. Keep shared Tcl helpers small and focused on these concerns rather than building another large global-procedure control layer. The host chooses operations; Vivado owns native run/checkpoint scheduling. Small validity/provenance records supplement native state; no independent generalized cache/scheduler is required in v0.1.
+## Frontend and lifecycle
 
-Generated scripts are inspectable artifacts, with effective configuration, input/generator identity, and a reproducible vendor invocation. Emit one focused script per operation, not a giant conditional script for every target. Keep executable content deterministic and separate attempt timestamps. The proposed renderer uses Jinja2 with strict undefined-variable handling, small typed contexts prepared in Python, and one envelope plus one operation body. Pin that host dependency during implementation. Use a tested Tcl value/list serializer; do not build a universal FPGA DSL or a large generic AST framework. Template interpolation alone is not safe quoting. Test paths/lists containing spaces, braces, backslashes, brackets, dollar signs, newlines, and empty strings. Values are data, never arbitrary Tcl or shell commands.
+One thin `build.sh` launcher calls the Python application boundary. Make can wrap it for consumer compatibility. Shell code locates the provisioned host interpreter and forwards arguments; Python owns configuration, dependencies, state, generation, and vendor execution.
 
-`make generate TARGET=hw|sw` emits scripts/requests without starting vendor tools. A user can inspect and rerun a generated operation directly in its recorded environment. Generation success establishes rendering, not native property support or build correctness. Runtime status/results and installed-tool tests establish those separately.
+Proposed command spelling:
 
-The consumer owns design/firmware sources, authored/exported BD Tcl, constraints, dependencies, and configuration. Existing BD Tcl is sourced by the generated driver; no conversion into Python or a new block-design language is required. Versioned hooks have ordered phases, declared inputs/outputs, and explicit tool context. They may perform generation, but undeclared side effects restrict reuse. Source trees and the Dutchman submodule remain read-only during builds.
+```sh
+./build.sh build --project hdmi_tpg --label hdmi-dev --target project
+./build.sh build --label hdmi-dev
+
+# Change the request and build it in one invocation.
+./build.sh build --label hdmi-dev --target xsa --include-bitstream=1
+
+# Optional offline inspection path through the same entry point.
+./build.sh generate --project hdmi_tpg --label review --target xsa
+```
+
+The CLI uses explicit subcommands; the [usage model](usage-model.md) owns argument/default semantics. A new label requires project and target selection. An existing label supplies recorded selectors; explicit request options replace the corresponding fields, and current manifests supply the current project configuration. A label cannot be rebound to another project. Multiple goals form a dependency union, not a manually ordered sequence.
+
+A normal build loads/updates the request, parses and structurally validates the complete project, resolves its selected component/source closure, plans supported operations, generates any required package, executes qualified native work, and validates/publishes products. Generation is an internal stage, so source edits, source membership changes, manifest edits, and explicit request updates do not require a separate preparation command. Compare stage-relevant identities to retain compatible work and history.
+
+The optional `generate` subcommand performs the same offline resolution/planning/rendering and records the request/package, then stops before vendor execution. It cannot certify native capability or success. Expected native products may remain late-bound until observations identify their actual paths. A later build rechecks live inputs rather than treating an older package as a frozen snapshot.
+
+Record the request's selectors/explicit overrides separately from effective configuration and resolved input identity. Repeated builds resolve current manifests under those selectors; changing a profile recomputes inherited configuration rather than carrying forward flattened values from the old profile. Target lists replace the previous list when supplied. Removing a recorded override has an explicit reset control; omission alone retains it.
+
+Inputs changing during a native operation prevent publication. Configuration edits between invocations cause automatic re-resolution; concurrent edits during resolution or execution cause a stale-input failure rather than an internally mixed package. A separate frozen-input mode is outside the initial contract.
+
+Generation/build mutations use one stable per-label lock under `<build-root>/.dutchman/locks/`. Cleaning removes only the label directory while retaining that lock file, preventing a cleanup/recreation race through two different lock inodes. Read-only discovery/plan/status/input inspection works without native tools and identifies pending live checks. Planning must not create locks, labels, generated files, or tool processes.
+
+## Component and source resolution
+
+Project manifests use versioned TOML with explicit paths and named hardware/software relationships. Parse the complete definition even when only hardware executes; an absent software executor does not make valid software declarations invalid. Native software checks run only when that branch is executed.
+
+Components resolve their own relative paths against their own manifests. Project-owned paths resolve against the project manifest, with an explicit consumer root where needed. Directory names/layout and the Dutchman installation name are not fixed assumptions.
+
+Initial component kinds are:
+
+- `rtl`: source/constraint groups consumed directly by hardware.
+- `ip-library`: an existing packaged-IP repository consumed read-only.
+- `ip`: authored sources and native metadata/customization used to create a complete owned IP package before the consuming project/catalog.
+
+Resolve the selected dependency closure deterministically; reject missing/cyclic references, inconsistent identities, duplicate supplied VLNVs, and incompatible file declarations. Dependencies provide inputs/catalogs and do not implicitly instantiate hardware. An IP's internal packaging RTL must not also be flattened into the final project's direct sources.
+
+The resolved input model is a first-class data artifact. It records the component graph, exact selected dependency paths/revisions, relevant dirty content, source membership/order, effective settings/context, origins, and selection reasons. Human-readable JSON and generated-source annotations make this inspectable before native execution. Per-operation rendering contexts can be inspected through the same data boundary.
+
+Source groups retain:
+
+- Ordered files and language/library/file metadata.
+- Ordered include search paths with private/exported visibility intent.
+- Explicit macro definitions and inheritance.
+- Source-selection conditions and their effective context.
+- Component/manifest/fileset origins.
+
+Preserve meaningful order through flattening, including HDL declarations, XDC processing, and include precedence. Sort only unordered data. Source-selection conditions describe flow/tool/configuration applicability; they are distinct from goals such as project or XSA.
+
+Native adapters validate how these settings map to actual tool scopes. They must reject incompatible macro values or unsupported visibility rather than silently globalizing settings, replacing definitions, or reordering includes. Per-component declarations do not by themselves establish per-file compilation isolation in Vivado.
+
+Dependency intent, exact selection, and working-tree content are separate records. Existing submodule pins and explicit local paths are sufficient initially. Builds do not re-resolve version constraints, update remotes, or implicitly provision inputs. Local development overrides explicitly name components, participate in the recorded build request, and appear in resolved identity/status. Machine/tool configuration cannot silently substitute design sources.
 
 ## Configuration contract
 
-Schema 1 is TOML. [The example manifest](../examples/zybo-z7-20/dutchman.toml) is a schema specimen with placeholder inputs, not a runnable Zybo design. [The feature/schema map](hog-feature-map.md) defines the adaptation from Hog concepts. This is semantic reuse: Dutchman does not import `hog.conf` syntax, Hog runtime code, or fixed `Top/Projects/Hog` directories.
+The existing manifest structure remains the starting point; the [project/component examples](project-model.md) and [specimen](../examples/zybo-z7-20/dutchman.toml) illustrate it. The [Phase 1 source-schema slice](phase-1.md#initial-source-schema-slice) proposes the first include/define/condition fields; parser/native qualification freezes their executable support.
 
-| Section | Meaning |
+| Area | Declared information |
 | --- | --- |
-| `schema`, `name`, `description`, `default_apps` | Project identity and defaults; discovered once for the Make interface. |
-| `toolchain` | Required Vivado/Vitis releases; local config supplies installation paths. |
-| `filesets.<name>` | Reusable lists of literal paths/globs with exclusions and per-file metadata. |
-| `hardware` | Part, optional board part, top, source/constraint-set references, BD scripts/includes. |
-| `hardware.repositories` | Explicit board/IP repositories; no implicit Digilent installation. |
-| `hardware.project_properties`, `parameters`, `runs.<name>` | Native Vivado property and parameter names, including quoted dotted run properties. |
-| `hardware.generics` | Top-level generics/parameters, serialized with explicit types. |
-| `hooks.<phase>` | Ordered script entries with language, inputs, outputs, and stage context. |
-| `software.platforms.<name>` | Current generated hardware metadata by default, or explicit external XSA. |
-| `software.domains.<name>` | Platform reference, CPU/OS, BSP OS settings and libraries. |
-| `software.apps.<name>` | Domain and fileset references, source mode, native settings, linker policy. |
-| `profiles`, `quality`, `provenance` | Resources/explicit overrides, quality/waiver policy, input and artifact identity. |
+| Project/toolchain | Identity, descriptions/default apps, required releases; local configuration supplies installation paths. |
+| Filesets/components | Literal files, deterministic globs/exclusions, metadata, ordered groups, component aliases/dependencies. |
+| Hardware | One part/board/top, selected components/sources/constraints, named authored/exported BDs, board/IP repositories. |
+| Native settings | Project properties, parameters, typed generics, dotted run properties, resources, and explicit profiles. |
+| Hooks | Ordered scripts with language, declared inputs/outputs, and native execution context. |
+| Software | Named platforms, processor/OS/BSP domains, applications, source mode, build/linker settings, and external XSA when selected. |
+| Quality/provenance | Acceptance policy, explicit waivers, relevant input selection, and producing identities. |
 
-A fileset string is shorthand for `{path = "..."}`. A file descriptor can add `library`, `type`, `used_in`, and native `properties`. Deterministic glob/exclusion expansion records membership; empty required globs fail. Preserve file order where significant, particularly constraints. Reuse filesets across hardware, software, and later simulation sets. Declare included Tcl/data and generated-input dependencies; do not guess every file in a repository.
+Reject unknown keys, duplicate/invalid names, dangling references, missing required inputs, empty required globs, unsupported modes, and conflicting settings before expensive execution. Native property bags preserve vendor names, including dotted run settings; structural validation rejects convenience/native conflicts and protected identity changes. Live adapters validate property/value support and fail required unsupported settings.
 
-Native property bags avoid a parallel vocabulary for every Vivado `STEPS.*` setting. Host validation checks structure and protected/conflicting keys; installed-tool preflight checks property existence/type/value support. A required unsupported setting fails. Do not allow convenience fields to contradict native properties, such as `library` and `properties.LIBRARY`, or `hardware.part` and `project_properties.PART`.
+Configuration precedence is defaults, project, selected profile, then explicit recorded request overrides. Maps merge by key and scalars replace; list behavior must be explicit and preserve semantic order. Record the effective configuration and its origins. Paths are data without shell-expression expansion. Generated names cannot escape owned output.
 
-Named maps make platform → domain → app relationships explicit. Multiple apps may share a domain/BSP. Platform default hardware is this project's metadata; `xsa` explicitly selects external hardware. Source/generated linker policies are mutually exclusive. Assembly/startup files, include/library paths, and custom BSP repositories are explicit inputs where used.
+Relevant included Tcl, headers/data, generated prerequisites, and hook inputs must be declared or inventoried; missing dependencies fail closed. Until dependency enumeration is precise, hash declared input directories conservatively. Operational job/log settings do not invalidate completed products unless qualification establishes a semantic effect; record them with each attempt.
 
-Validate unknown Dutchman keys, invalid/duplicate names, dangling references, missing required files, unsupported modes, and conflicting settings before expensive work. Native capability checks happen in preflight/execution, not by pretending offline generation can fully validate a Vivado installation.
+## Engine and generated scripts
 
-Relative paths resolve against the manifest directory. `consumer_root` resolves relative to it; repository entries with `base = "consumer"` resolve against that root. No shell expression expansion. Generated names cannot escape the owned build root. Precedence is defaults → project → selected profile → explicit invocation overrides. Local config/environment supplies machine/tool/board settings, without silently replacing design inputs. Profiles have explicit jobs/threads/generic/run/quality overrides; maps merge by key, scalars replace, and array merge behavior is not implicit. Record the effective configuration.
+The engine separates parse/validate/resolve, planning, typed operation preparation, rendering, execution, inspection, and publication. Keep these responsibilities in ordinary Python. Host Python initially supports 3.10+, with a TOML compatibility dependency where needed; Vitis Python executes in the vendor environment.
 
-## Stage graph and artifact contract
+Generate deterministic focused Tcl/Vitis operation scripts from resolved models. Use small typed contexts and strict templates; retain one common envelope plus one operation body. Native commands remain visible. One tested Tcl value/list encoder handles all data substitutions. Generated code does not discover sources, inspect Git, parse manifests, merge profiles, or duplicate the planner.
+
+Live Tcl performs native object queries, project/BD/IP checks, property application, run control, reports, and exports. Small runtime helpers assert facts or report observations. They do not choose a new build/recovery policy. Source-IP packaging follows the same boundary, with explicit native customization for interfaces/parameters where required.
+
+Retain each generated package with effective inputs, renderer/runtime identity, script hashes, and rerun information. Atomically select a complete package through `current.json`; request/resolved/context records reside inside that immutable revision. Retain per-invocation plans/results separately so changing a label's request cannot alter historical execution evidence. Attempts receive fresh staging/results directories separately from deterministic script content. Manual script reruns aid debugging; normal publication still requires host ownership/freshness/quality checks.
+
+## Goals and XSA handoff
 
 ```mermaid
 flowchart LR
-  project --> synth --> opt --> place --> physopt --> route --> bit --> xsa
-  project --> metadata[metadata XSA without bitstream]
-  metadata --> platform
-  externalXSA[explicit external XSA] -. software mode .-> platform
-  platform --> appA[app A]
-  platform --> appB[app B]
-  appA -. later .-> boot
-  bit -. later .-> boot
-  platform -. matching FSBL, later .-> boot
+  components[Selected components / IP packages] --> project[Project / BD / products / wrapper]
+  project --> xsa0["XSA: include_bitstream=false"]
+  xsa0 --> platform[Platform / domains / BSP]
+  platform --> apps[Applications]
+  project --> synth[Synthesis]
+  synth --> opt[Optimize]
+  opt --> place[Place]
+  place --> physopt[Optional physical optimization]
+  physopt --> route[Route]
+  route --> bit[Bitstream]
+  bit --> xsa1["XSA: include_bitstream=true"]
 ```
 
-`physopt` is a recorded skipped stage when disabled. Post-route physical optimization is outside the initial mapping; enabling it later needs an explicit stage/contract. The route dependency includes enabled pre-route physical optimization. `hw` reaches the final XSA with bitstream. `sw` uses freshly generated metadata without synthesis/P&R; `all` ensures both branches and checks compatible hardware lineage. External-XSA mode is limited to software targets. Qualify early export on the actual design; fail on missing metadata prerequisites rather than silently consuming an old XSA or hiding P&R inside `sw`.
+There is one XSA goal with `include_bitstream=0|1`, default `0`. The inclusion option changes both prerequisites and archive content. Mode `0` uses project/BD preparation without synthesis/P&R; mode `1` requires a matching completed bitstream. There is no separate metadata-export goal.
 
-| Stage | Vendor work / success evidence | Published output |
-| --- | --- | --- |
-| project | Set board/IP repositories, create `.xpr`, add HDL, source BD scripts, validate/save BD, generate required IP/BD products and wrappers, add XDC, set top/compile order, apply declared hooks. Validate topology/required objects and files. | Project inventory and BD/address-map/IP reports; workspace remains in `work/vivado/`. |
-| metadata | Export fixed hardware description after project/BD preparation, without bitstream. Validate output and input identity. | `artifacts/hardware/metadata.xsa`. |
-| synth | Configure and launch `synth_1`, wait, check native completion and netlist/checkpoint. Account for generated IP/OOC dependencies. | Synth checkpoint, utilization/timing reports. |
-| opt | Continue `impl_1` through `opt_design`; verify completion at that boundary. | Optimized checkpoint/reports. |
-| place | Continue through `place_design`. | Placed checkpoint, utilization/timing reports. |
-| physopt | Continue through enabled `phys_opt_design`, otherwise record skipped. | Checkpoint/reports when enabled. |
-| route | Continue through `route_design`; verify routing, timing, and DRC policy. | Routed checkpoint, timing/DRC/route reports and metrics. |
-| bit | Continue through `write_bitstream`; verify new output and quality policy. | `artifacts/hardware/design.bit`, optional matching `.ltx`. |
-| xsa | Open the matching implemented design and export fixed platform including the completed bitstream. Verify archive content and association. | `artifacts/hardware/design.xsa`, hardware handoff manifest and PS initialization collateral as available. |
-| platform | Create/reopen hardware platform, validate processor/domain/settings, generate/build BSP and platform, verify export and required libraries/headers. | Complete export at its valid generated workspace path, with exact `.xpfm` location recorded. |
-| app:<name> | Bind exact platform/domain, configure sources/build/linker inputs, build component; verify status and ELF architecture. | `artifacts/software/<name>/<name>.elf`, map/size/build reports where supported. |
+The `hw` aggregate requires the bitstream and mode `1`; `sw` consumes mode `0`, while `all` ensures both hardware and software branches when declared. Aggregate requests derive these modes explicitly, and contradictory goal options fail clearly. An explicitly supplied external XSA is a hashed software-only hardware input; it cannot silently replace a local hardware/software bundle contract.
 
-Published products have hashes and producing-input identity. The early `metadata.xsa`, final `design.xsa`, and app ELF record their hardware-definition lineage; equal filenames or equal XSA byte hashes are not the compatibility test. A register-map/interrupt/clock/BD change refreshes metadata and affected BSP/apps. Final XSA includes the matching published bitstream. The complete platform export initially remains in its valid generated workspace; status prints the exact `.xpfm` path. Relocatable platform packaging is a later feature, not an initial-build prerequisite.
+The two XSA modes are packages of the same hardware definition and use separate identities/products. Hardware and software record a common software-visible hardware lineage. Register maps, interrupts, clock/PS settings, or relevant component/BD changes refresh affected XSA/BSP/apps; implementation-only changes need not rebuild software when its contract is unchanged.
 
-## Re-entry, validity, and invalidation
+Initial hardware execution uses Vivado Project Mode and its native runs/checkpoints. Authored/exported BD Tcl retain explicit contracts and discovered product/wrapper paths. Source-IP packages are complete relocatable owned repositories and are verified from their published locations. Publish source-IP packages into immutable versioned directories and select their exact catalog roots; replacing a nonempty package directory in place is not assumed atomic.
 
-Each stage records state (`pending`, `running`, `succeeded`, `failed`, `interrupted`, `stale`, or `skipped`) and an immutable attempt log. A stage can be reused only when its input fingerprint matches, all required predecessors are valid, its outputs exist and match recorded hashes, and authoritative vendor state agrees. `skipped` is valid only for an explicitly disabled stage. Progress percentages and file timestamps do not establish completion.
+## Reuse, restart, and success
 
-Fingerprints contain normalized effective configuration relevant to that stage, input contents and resolved file-list membership, declared hook inputs, upstream artifact/receipt hashes, tool release/build identity, and relevant adapter/core source hashes. Record Git revisions and dirty state for provenance; do not invalidate hardware simply because unrelated firmware or documentation changed. Hash relevant dependency files including dirty/untracked files that are actual inputs, not just submodule SHAs. Until dependency enumeration is precise, hash declared directories conservatively. Missing declared dependencies fail closed.
+Normal builds ensure the request's goals and reuse valid predecessors. A stage is reusable only when relevant input identity matches, required products validate, and native state agrees. Native run/checkpoint state is authoritative; host receipts provide identity, freshness, and quality evidence.
 
-| Changed input | Earliest affected stage |
-| --- | --- |
-| Part, board files, IP definitions, BD Tcl/includes, hardware file list, XDC, top, project hooks | project and affected metadata/hardware/software branches |
-| HDL content with unchanged project structure | native synthesis refresh; conservatively refresh metadata if hardware-description effects are unknown |
-| Synthesis settings | synth |
-| Optimization settings | opt |
-| Placement directive/settings | place |
-| Physical optimization policy/settings | physopt |
-| Routing settings | route |
-| Bitstream settings | bit |
-| XSA export settings | xsa |
-| Metadata/external XSA content, domain CPU/OS/BSP settings, driver/library repositories | platform and dependent apps |
-| App source/header/flags/linker script | that app |
-| Tool or relevant adapter implementation | affected vendor branch at its earliest stage |
+Content-based invalidation includes source membership, headers, include/define settings, effective source conditions, component/package inputs, BD/XDC, native options, and declared hook inputs. Unrelated app/documentation edits do not invalidate hardware. Explain which input changed and the earliest affected operation.
 
-A policy change re-evaluates the applicable quality evidence and invalidates downstream success; it need not rerun placement just to evaluate a saved report. Jobs/log verbosity are recorded operational settings and do not invalidate completed artifacts unless qualification finds they affect a particular stage's semantics. Tool paths alone are not a version identity. Moving an existing workspace is not assumed safe: a changed resolved workspace/source root invalidates generated workspaces while source manifests remain portable.
+Stop/restart controls apply to qualified operation boundaries. Explicit restart invalidates the selected boundary and descendants while preserving valid predecessors. Unsupported combinations fail with recovery context. Disabled optional physical optimization is recorded as skipped. Changing a label's request is not an implicit destructive reset.
 
-Normal invocation ensures prerequisites and reuses valid native state. `RESTART=<stage>` explicitly invalidates that boundary and descendants while preserving valid predecessors; reject impossible target/boundary combinations. For app restart select `APP=<name>`. `TO=<stage>` on `hw` stops at a qualified hardware boundary. The initial draft's strict `FROM` and `RERUN_FROM` interfaces are removed. Native run/checkpoint state is authoritative; host records add input identity/freshness, not a competing vendor scheduler.
+After failure/interruption, reconcile receipts with actual native state before another writer starts. A dead coordinator is not proof that its child tool exited. Active or uncertain orphan work blocks another writer until explicitly reconciled. Cancellation affects only owned processes and waits for exit. Preserve logs and historical attempt records.
 
-Vivado Project Mode is the initial backend. Use `launch_runs ... -to_step ...` with a qualified continuation/reset strategy. Do not invent a `launch_runs -from_step` option: the 2025.2 command provides `-to_step` and `-next_step`, with restrictions on combining them. Installed help confirms `reset_runs -from_step <step>` exists for implementation runs; its checkpoint preservation and continuation behavior still require installed-tool run tests before place/route restart support is considered complete. See [AMD's launch_runs reference](https://docs.amd.com/r/2025.2-English/ug835-vivado-tcl-commands/launch_runs). If a requested boundary cannot preserve predecessors, fail and identify the supported coarser boundary.
+Publish only after process success, qualified native completion, valid fresh artifacts, unchanged producing inputs during execution, and required quality/compatibility checks. Observations are not success receipts. Stage products first and atomically publish validated files/manifests, with success recorded last. Invalidated products cannot remain advertised as current.
 
-After interruption, reconcile Dutchman state with the actual native run before launching another process. A dead coordinator does not prove its child tool is dead. An active orphan run blocks another writer until it is adopted or explicitly stopped; never launch a second writer into the same project. No unverified native completion is promoted to success. If the tool finished but the receipt was lost, revalidate it against the original input fingerprint; otherwise rebuild the affected stage. Partial project creation can be recreated within its owned workspace, retaining prior attempt logs.
+Timing, DRC, routing, and unwaived critical-warning policy form part of acceptance. A policy change can reevaluate saved evidence without rerunning unrelated native work when that evidence is sufficient.
 
-Use a local advisory lock and an ownership marker containing canonical consumer/project/profile identity; retain the lock for the whole mutating graph invocation. Child process lifetime/ownership must prevent the lock being released while native writers remain active. Cancellation terminates only this invocation's owned process group, awaits exit, and records interruption; no global process-name kills. M1/M3 must test this behavior. Initial locking assumes a local filesystem; shared-filesystem/distributed coordination is deferred.
+## Disposable labeled workspaces
 
-Success publication uses temporary outputs, validation, then atomic file replacement and an atomic success receipt written last. For future distributable multi-file exports, publish a versioned directory and switch its manifest only after complete validation. Never leave an older artifact advertised as current after invalidation. Retain it only as an explicitly historical output. `clean` requires a matching ownership marker, refuses consumer/repository roots and escaping symlinks, and never follows paths outside the selected output tree.
+Default layout (stable locks are outside disposable label directories):
 
-## Vendor adapter details
-
-Vivado runs a generated operation-specific batch Tcl script. Values are encoded as Tcl lists/data or passed through a structured request with a qualified decoder. Never interpolate raw shell command text from project values. A top-level Tcl `catch` prints structured stage/error context and exits nonzero. Exported BD scripts may signal failure with a nonzero return value rather than a Tcl exception: check their result and expected design objects. Discover `.bd` objects and wrapper output paths through Vivado, avoiding assumptions about remote versus managed BD directories.
-
-Use the canonical `wait_on_runs` command rather than relying on abbreviated Tcl resolution. Check `STATUS` and relevant native run properties, checkpoint availability, expected step completion, and output hashes after waits. Avoid `-quiet` where it masks command errors. Normalize version-specific statuses in the adapter and test failures explicitly. `PROGRESS=100%` alone is insufficient. Query/report quality evidence after route: setup and hold results, unconstrained paths/check-timing coverage, routing success, and DRC errors. Initial release policy fails timing/DRC errors and unwaived critical warnings; aimbot's historical PS DDR warnings need a deliberate migration disposition. Do not suppress them globally.
-
-The Vitis adapter implements this sequence:
-
-1. Create a client and select the owned workspace; use a matching existing component only after fingerprint validation.
-2. Create the platform from the generated or explicitly external XSA. Validate requested processor and OS against available hardware/SDT metadata.
-3. Create/select named domains, apply BSP OS/library/driver configuration, regenerate as required, and build the platform. Treat a hardware change as platform invalidation; v0.1 may recreate the generated software workspace conservatively.
-4. Resolve the exact platform export from known component identity/API, then create/select each application in the named domain. A fresh platform build precedes app creation in the initial implementation.
-5. Use explicit `source_mode = "reference"` or `"copy"`. Prefer supported native references after qualification; copying requires synchronization including deletions. Never silently fall back between modes. Test nested sources, duplicate basenames, includes, and rebuild tracking. Set supported native app settings/linker policy and build through the component API; do not hand-edit generated sources/CMake metadata.
-6. Normalize release-specific typed status codes as well as exceptions; unknown/empty/in-progress status is not success. The inspected 2025.2 API returns numeric build statuses. Failed required settings stop the build. Check fresh artifacts, then publish complete outputs. Always release the client/server with the release-qualified lifecycle API in `finally`.
-
-These APIs exist in the installed 2025.2 client and Zynq example; successful execution on the aimbot XSA is still an M4 qualification task. [AMD's scripting tutorial](https://github.com/Xilinx/Vitis-Tutorials/blob/2025.2/Embedded_Software/Feature_Tutorials/04-vitis_scripting_flows/README.md) provides a reference, not a substitute for testing this target. No legacy XSCT or internal `empyro` build executable is the default software backend. Existing generated CMake files remain vendor-owned; customizations are expressed through declared supported settings/hooks.
-
-## Artifact layout and diagnostics
+`<consumer>/build/.dutchman/locks/<label>.lock`
 
 ```text
-build/dutchman/<project>/<profile>/
+<consumer>/build/<label>/
   owner.json
-  .lock
-  config/effective.json
-  state/<stage>.json
-  logs/<stage>/<attempt>/
-  generated/<configuration-id>/
-  attempts/<stage>/<attempt>/results/
+  current.json
+  generated/<generation-id>/request.json
+  generated/<generation-id>/resolved.json
+  generated/<generation-id>/plan.json
+  generated/<generation-id>/contexts/
+  generated/<generation-id>/manifest.json
+  invocations/<invocation-id>/
+  attempts/<operation-key>/<attempt>/results/
+  state/
+  logs/
+  reports/
+  work/ip/<component-name>/
   work/vivado/
   work/vitis/
-  reports/
+  artifacts/ip/<component-name>/<package-id>/
+  artifacts/hardware/design.bit
+  artifacts/hardware/xsa/no-bitstream/design.xsa
+  artifacts/hardware/xsa/with-bitstream/design.xsa
+  artifacts/software/<app>/<app>.elf
   artifacts/manifest.json
-  artifacts/hardware/
-  artifacts/software/
 ```
 
-Receipts include schema version, stage/attempt, start/end UTC, input fingerprint, predecessor receipts, native run identity/status, relevant tool identity, output hashes, quality results/waivers, exit result, and log paths. Failure records never substitute for success receipts. Status and plan expose both human text and a versioned JSON form. Stable exit categories distinguish invalid configuration, unavailable tools, invalid restart boundaries, build failure, quality failure, and lock contention; exact numeric assignments are fixed during M1.
+These filenames describe artifact roles; exact record schemas are versioned during interface implementation. The build root is configurable, including a consumer's `lib/` convention, while preserving explicit ownership and label lookup. Each command using a custom root must select it consistently; a label is unique only within that root.
 
-Keep full logs and journals within the owned root and print short progress plus log locations. Redact credentials and avoid dumping the entire environment. `doctor` can probe tool versions and capabilities; `plan` and `status` use saved identity and file checks and report unknown/live-unchecked state without needing a running tool.
+Disposable means reproducible from authoritative sources and declared dependencies. Retain the workspace between runs to support reuse/resume. Native working state and packages are label-scoped; shared component sources remain read-only. A full label cleanup resets that build instance without affecting project definitions or other labels.
 
-## Extension contracts
+Ownership records identify the canonical consumer/build root, label, and project. Current generation state references the selected configuration without making it an immutable ownership field. Lock the workspace for mutations, retain ownership while native writers are active, and reject cleanup outside the owned tree or through escaping paths/symlinks. Relocating vendor workspaces is not assumed safe; regenerate/recreate them when canonical roots change.
 
-Hardware profiles later supply hw_server address, cable identity, device identity, UART endpoint/baud, PS initialization procedure, and reset policy. Validate that deployed bit/XSA/ELF belong to a compatible artifact set; select targets by stable identity rather than numeric enumeration. Volatile JTAG commands are explicit side effects with independent board locks. Programming PL alone does not initialize PS DDR; a qualified Zynq initialization sequence is required before downloading an application to DDR.
+Operation keys distinguish per-component packaging and XSA inclusion modes. Receipts record request/generation/input/tool identities, predecessors, native state, products/hashes, quality, timestamps, and log references. Status reports candidate reuse versus live-confirmed state and gives exact artifact paths.
 
-Boot packaging later uses a matching Zynq-7000 FSBL and an explicit BIF to produce `BOOT.BIN`. Linux support uses the same hardware handoff and a separately versioned backend configuration; choose among qualified PetaLinux/Yocto/EDF or other supported approaches through an M8 spike. Do not assume Zynq UltraScale+ boot artifacts or current EDF device support apply to this Zynq-7000 board.
+## Human and agent drivers
 
-MCP may help an engineer inspect sessions and documentation, but it is outside the deterministic build dependency chain. Named simulation sets, optional RTL/C version injection, CI change selection/artifact templates, hierarchy reports, and validated IP reuse are later features in the feature map. Alternate device families require separate qualification.
+Humans use the single shell frontend and readable diagnostics. Agents can use the same callable engine through structured requests/results, beginning with versioned CLI/JSON support. Optional later API/MCP adapters reuse the same model, planner, executor, and validation rules.
+
+Provide discovery, capabilities, request/plan inspection, resolved inputs, invocation status/cancellation, artifact/log references, and structured failure categories. Human console output is a presentation of those same results. Long builds have durable attempt identities; an agent-specific daemon, SDK, or repair loop is later work.
+
+## Vendor qualification and delivery boundaries
+
+Initially qualify Linux, Vivado/Vitis 2025.2, and Zybo Z7-20. Installed command/API availability alone is insufficient evidence of a working native flow. Preserve the [generated-script readability contract](generated-tcl.md) and validate concrete scripts against installed tools.
+
+Qualify exported-BD failure returns as well as Tcl exceptions; authored final values remain ordinary data. Check exact project/part/native run identity, freshness, artifacts, and terminal status. Use qualified native continuation/reset semantics and do not infer success from progress percentages. See [run-control reference](https://docs.amd.com/r/2025.2-English/ug835-vivado-tcl-commands/launch_runs) and [XSA export reference](https://docs.amd.com/r/2025.2-English/ug835-vivado-tcl-commands/write_hw_platform).
+
+The Vitis adapter creates/reopens the selected platform/domain, applies BSP settings, builds it before dependent applications, records the exact valid export, and validates fresh ELF products. Source reference/copy mode is explicit; copied sources synchronize deletions. Typed native failure/in-progress/unknown statuses and failed required settings cannot count as success. Use the release-qualified client/server lifecycle and supported native build/linker settings.
+
+Later board operations require stable target selection, matching artifacts, explicit Zynq PS/DDR initialization, board ownership, and UART evidence. SD boot requires a matching FSBL/BIF/Bootgen bundle. Linux has its own backend/device/release qualification and serial-boot gate.
+
+A remote version solver, shared IP cache, general plugin framework, RTL parser/pruning system, additional device families, and dedicated agent transport remain separately scoped. The implementation plan and Phase 1 detail use this single-entry lifecycle. Source-schema and native support are qualified through their milestone gates.
