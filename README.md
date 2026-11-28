@@ -1,34 +1,81 @@
 # Dutchman
 
-Headless, resumable AMD/Xilinx SoC builds, reusable as a Git submodule. Python owns configuration, orchestration, and readable vendor-script generation.
+A headless, modular build flow for Xilinx FPGA and SoC projects. Python reads
+a `dutchman.toml`, validates it and writes one plain Tcl script per stage;
+each stage runs in a fresh batch Vivado. Linux only. Vivado 2025.2 qualified.
 
-**Status: planning draft, revised 2026-11-04.** This repository contains requirements and a proposed design. The shell commands and workspaces described here are intended interfaces, not an implemented build system.
+Status: Phase 1 (foundation). Stage scripts generate and run one at a time;
+`make hw` runs every stage in order. Skipping unchanged stages, named-attempt
+status, firmware and the later modules come in Phases 2 to 4.
 
-The first target is a Digilent Zybo Z7-20 (`xc7z020clg400-1`) with Vivado and Vitis 2025.2 on Linux. Dutchman will recreate a Vivado project and block design, build hardware, export XSA, create a standalone platform/BSP, and build firmware headlessly. Later milestones add JTAG/UART interaction, SD boot packaging, and Linux integration.
+## Use it from a project
 
-A consumer repository can contain multiple named projects, each defining one hardware image and its firmware/software. Shared components supply RTL, existing packaged-IP libraries, or authored IP to package. The consumer owns sources and declarations; Dutchman owns generic build logic, native adapters, state, and artifact contracts. Aimbot is the first migration target.
-
-The proposed workflow uses one thin shell entry point:
-
-```sh
-./build.sh build --project hdmi_tpg --label hdmi-dev --target xsa --include-bitstream=0
-./build.sh build --label hdmi-dev
+```make
+# Makefile in the consumer repo, with Dutchman as a submodule at ./dutchman
+HERE := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
+DUTCHMAN_PROJECTS := prj/*
+include $(HERE)dutchman/dutchman.mk
 ```
 
-A normal build resolves current inputs/configuration, generates readable scripts when needed, executes the request, and publishes validated products. A label names its disposable `build/<label>/` workspace and retained history. An optional `build.sh generate` subcommand stops before vendor execution for offline review. Make wrappers are optional.
+Tell Dutchman where the tools are, in an untracked `.dutchman.local.toml`
+beside the Makefile (or set `DUTCHMAN_XILINX_ROOT`):
 
-Read these documents in order:
+```toml
+[tools]
+install_root = "/tools/Xilinx"
+```
 
-1. [Requirements](docs/requirements.md): scope and acceptance criteria.
-2. [Usage model](docs/usage-model.md): the single entry point, labels, daily edits, and outputs.
-3. [Technical specification](docs/spec.md): ownership, resolution, lifecycle, reuse, and publication.
-4. [Project/component and XSA model](docs/project-model.md): system boundaries and illustrative manifests.
-5. [Generated Tcl and Python organization](docs/generated-tcl.md): readable output and implementation boundaries.
-6. [Capabilities](docs/capabilities.md) and [human/agent drivers](docs/drivers.md): supported concepts and shared engine.
-7. [Research and aimbot audit](docs/research.md): evidence and qualification limits.
+| Target | Does |
+| --- | --- |
+| `make list` | Lists the projects found under `DUTCHMAN_PROJECTS` |
+| `make generate` | Writes the stage scripts without running any tool |
+| `make project`, `synth`, `opt`, `place`, `phys_opt`, `route`, `bit` | Runs that one stage from the previous stage's output |
+| `make hw` | Runs every stage in order |
+| `make clean` | Empties the project's build folder |
 
-The [implementation plan](docs/plan.md) tracks the hardware-first milestones. [Phase 1 detail](docs/phase-1.md) specifies the proposed file tree, CLI, module boundaries, generated scripts, workspace records, and review/acceptance slices. The [manifest specimen](examples/zybo-z7-20/dutchman.toml) contains placeholder design inputs and does not yet include the [Phase 1 source-group fields](docs/phase-1.md#initial-source-schema-slice).
+`PROJECT=<name>` or `PROJECT=all` picks projects (one project needs no name;
+`DUTCHMAN_DEFAULT_PROJECT` sets a default). `ATTEMPT=<name>` keeps place,
+phys_opt, route and bitstream outputs for that attempt beside the others.
 
-One XSA goal uses `include_bitstream=0|1`, default `0`. Software uses mode `0` without P&R; hardware bundles use mode `1` with a matching bitstream. Exported and authored BD Tcl are supported inputs. Vivado Project Mode supplies the initial native run/checkpoint mechanism.
+When a stage fails, Dutchman prints its log and the exact command to rerun the
+script by hand. Every script also starts with that command in a comment.
 
-Human and structured agent interfaces share one callable engine. Normal builds require no AI or MCP service. Project memory is bound by `.llmwiki.json` to the `dutchman` namespace in the separate datashard repository. Task status remains in the plan. Dutchman has no qualified end-to-end vendor build or board validation yet.
+## Config
+
+See `examples/consumer/prj/*/dutchman.toml`. Tables: `[tools]`, `[device]`,
+`[repositories]`, `[sources]`, `[build]`, `[project]`, `[synth]`, `[opt]`,
+`[place]`, `[phys_opt]`, `[route]`, `[bitstream]`, `[quality]`, `[platform]`,
+`[apps.*]`. Each step table takes `directive` and `hooks.pre` / `hooks.post`
+(Tcl files sourced at that point). Paths are relative to the `dutchman.toml`.
+Unknown keys, missing files and wrong types are all reported before any tool
+starts.
+
+## Example
+
+`examples/consumer` holds two projects: `zybo_blinky` (RTL only, with a place
+hook and phys_opt) and `zybo_minimal` (Zynq PS7, UART1 and AXI GPIO block
+design). `zybo_minimal` needs the
+[Digilent board files](https://github.com/Digilent/vivado-boards) at
+`examples/consumer/deps/vivado-boards` (clone or symlink; it is git-ignored).
+
+```sh
+make -C examples/consumer list
+make -C examples/consumer hw PROJECT=zybo_blinky
+```
+
+## Tests
+
+```sh
+python3 -m unittest discover -s tests -t tests
+```
+
+They need no Xilinx tools (Python 3.11+, or 3.10 with `tomli`; `tclsh` makes
+the quoting and script checks run against real Tcl).
+
+## Layout
+
+`dutchman/config.py` config schema · `discovery.py` projects and selection ·
+`local.py` machine settings · `adapters/` one module per tool version ·
+`tcl.py` the quoting function · `layout.py` build folder · `generate.py` one
+template function per stage · `runner.py` tool process, log and lock ·
+`cli.py` the entry point behind `dutchman.mk`.

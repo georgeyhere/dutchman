@@ -1,0 +1,35 @@
+name = "zybo_minimal"
+description = "Zybo Z7-20: PS7, UART1 and four AXI GPIO LEDs"
+
+[tools]
+vivado = "2025.2"
+vitis = "2025.2"
+
+[device]
+part = "xc7z020clg400-1"
+board_part = "digilentinc.com:zybo-z7-20:part0:1.2"
+
+[repositories]
+boards = ["../../deps/vivado-boards/new/board_files"]
+
+[sources]
+top = "system_wrapper"
+block_designs = [{ script = "bd/system.tcl", format = "authored" }]
+constraints = ["../common/constr/zybo_leds.xdc"]
+
+[build]
+jobs = 8
+
+[place]
+directive = "Default"
+
+[route]
+directive = "Default"
+
+[platform]
+cpu = "ps7_cortexa9_0"
+os = "standalone"
+
+[platform.bsp]
+standalone_stdout = "ps7_uart_1"
+standalone_stdin = "ps7_uart_1"

@@ -1,0 +1,42 @@
+# Stand-in for Vivado under plain tclsh: records each Vivado command with its
+# arguments, one Tcl list per line, so tests can check exactly what a generated
+# script would ask Vivado to do. Usage: tclsh fake_vivado.tcl <script> <bd_result>
+lassign $argv script ::bd_result
+set ::bd_queries 0
+
+proc record {args} { puts stdout [list CALL {*}$args]; return "" }
+foreach cmd {set_param create_project set_property update_ip_catalog add_files
+             open_bd_design validate_bd_design save_bd_design generate_target
+             update_compile_order write_hw_platform close_project open_project
+             reset_runs launch_runs wait_on_runs open_run write_checkpoint
+             report_timing_summary report_utilization report_route_status report_drc
+             open_checkpoint opt_design place_design phys_opt_design route_design
+             write_bitstream current_fileset current_project} {
+    proc $cmd args "record $cmd {*}\$args"
+}
+proc get_runs args { return synth_1 }
+proc get_timing_paths args { return path }
+proc get_property {name obj} {
+    switch -- $name { PROGRESS { return 100% } SLACK { return 1.5 } default { return x } }
+}
+proc make_wrapper args { record make_wrapper {*}$args; return /gen/system_wrapper.v }
+# The first *.bd query (before the BD script) sees none; later ones see one.
+proc get_files args {
+    if {"*.bd" in $args} {
+        incr ::bd_queries
+        return [expr {$::bd_queries > 1 ? [list /gen/system.bd] : {}}]
+    }
+    return [lindex $args end]
+}
+rename source _real_source
+rename file _real_file
+proc source {path} { record source $path; return $::bd_result }
+proc file {sub args} {
+    if {$sub eq "mkdir"} { record file mkdir {*}$args; return }
+    uplevel 1 [list ::_real_file $sub {*}$args]
+}
+
+if {[catch {_real_source $script} msg]} {
+    puts stdout [list ERROR $msg]
+    exit 1
+}

@@ -1,0 +1,280 @@
+"""Stage script generation: one plain Tcl file per stage.
+
+Each stage has one template function below. The scripts show the Vivado
+commands directly; there is no library of shared procs. Every config value
+goes through tcl.quote(), and the same config always gives the same text.
+"""
+
+import os
+from dataclasses import dataclass
+from typing import Tuple
+
+from .adapters import adapter_for
+from .layout import ATTEMPT_STAGES, STAGES, Layout
+from .tcl import quote, tcl_list
+
+
+@dataclass(frozen=True)
+class StageScript:
+    stage: str
+    path: str
+    text: str
+    inputs: Tuple[str, ...]    # checkpoints or projects this stage reads
+    outputs: Tuple[str, ...]   # files that must exist after success
+
+
+class _Script:
+    def __init__(self, layout, stage, summary):
+        p = layout.project
+        self.layout = layout
+        self.lines = [
+            f"# Dutchman stage: {stage}" + (f" (attempt {layout.attempt})" if stage in ATTEMPT_STAGES else ""),
+            f"# Project: {p.name}  ({p.config_path})",
+            f"# {summary}",
+            "#",
+            "# Generated from the project config; edit dutchman.toml, not this file.",
+            "# Rerun by hand from any folder:",
+            f"#   vivado -mode batch -notrace -source {quote(layout.script(stage))}",
+            "",
+            f"set_param general.maxThreads {adapter_for(p.vivado_version).max_threads(p.jobs)}",
+        ]
+
+    def add(self, *lines):
+        self.lines.extend(lines)
+
+    def blank(self):
+        self.lines.append("")
+
+    def hooks(self, point, files):
+        if not files:
+            self.add(f"# Hook point {point}: no hooks declared")
+            return
+        self.add(f"# Hook point {point}")
+        for f in files:
+            self.add(f"source {quote(f)}")
+
+    def reports(self, stage, kinds=("timing", "utilization")):
+        cmds = {"timing": "report_timing_summary", "utilization": "report_utilization",
+                "route_status": "report_route_status", "drc": "report_drc"}
+        for kind in kinds:
+            self.add(f"{cmds[kind]} -file {quote(self.layout.report(stage, kind))}")
+
+    def text(self):
+        return "\n".join(self.lines).rstrip("\n") + "\n"
+
+
+def _mkdir(script, *paths):
+    for p in sorted(set(paths)):
+        script.add(f"file mkdir {quote(p)}")
+
+
+def _board_repos(script, project):
+    if project.board_repos:
+        script.add("# Board repositories must be set before a project is created or opened.",
+                   f"set_param board.repoPaths {tcl_list(project.board_repos)}")
+
+
+def stage_project(layout):
+    p = layout.project
+    s = _Script(layout, "project", "Create the Vivado project, add sources, build block designs, write the early XSA.")
+    _board_repos(s, p)
+    s.add(f"create_project -force {quote(p.name)} {quote(layout.project_dir)} -part {quote(p.part)}")
+    if p.board_part:
+        s.add(f"set_property board_part {quote(p.board_part)} [current_project]")
+    if p.ip_repos:
+        s.add(f"set_property ip_repo_paths {tcl_list(p.ip_repos)} [current_project]",
+              "update_ip_catalog")
+    s.blank()
+    s.hooks("project.pre", p.project_hooks.pre)
+    s.blank()
+    if p.rtl:
+        s.add("# HDL sources", f"add_files -norecurse -fileset sources_1 {tcl_list(p.rtl)}")
+    if p.ip:
+        s.add("# IP customisations", f"add_files -norecurse -fileset sources_1 {tcl_list(p.ip)}")
+    if p.constraints:
+        s.add("# Constraints, in the order declared",
+              f"add_files -norecurse -fileset constrs_1 {tcl_list(p.constraints)}")
+    for bd in p.block_designs:
+        s.blank()
+        s.add(f"# Block design script ({bd.format})",
+              "set bds_before [get_files -quiet -all *.bd]",
+              f"set bd_result [source {quote(bd.script)}]")
+        if bd.format == "exported":
+            s.add("# Exported BD scripts signal failure by returning a nonzero integer.",
+                  "if {[string is integer -strict $bd_result] && $bd_result != 0} {",
+                  f"    error \"Block design script returned $bd_result: {_tcl_msg(bd.script)}\"",
+                  "}")
+        s.add("set new_bds {}",
+              "foreach f [get_files -quiet -all *.bd] {",
+              "    if {$f ni $bds_before} { lappend new_bds $f }",
+              "}",
+              "if {[llength $new_bds] == 0} {",
+              f"    error \"Block design script created no block design: {_tcl_msg(bd.script)}\"",
+              "}",
+              "foreach bd $new_bds {",
+              "    open_bd_design $bd",
+              "    validate_bd_design",
+              "    save_bd_design",
+              "    generate_target all [get_files $bd]",
+              "    add_files -norecurse -fileset sources_1 [make_wrapper -top -files [get_files $bd]]",
+              "}")
+    if p.ip:
+        s.blank()
+        s.add(f"generate_target all [get_files {tcl_list(p.ip)}]")
+    s.blank()
+    s.add(f"set_property top {quote(p.top)} [current_fileset]",
+          "update_compile_order -fileset sources_1")
+    s.blank()
+    s.hooks("project.post", p.project_hooks.post)
+    outputs = [layout.xpr]
+    if p.block_designs:
+        s.blank()
+        s.add("# Early metadata-only XSA: lets firmware build before synthesis.")
+        _mkdir(s, os.path.dirname(layout.early_xsa))
+        s.add(f"write_hw_platform -fixed -force -file {quote(layout.early_xsa)}")
+        outputs.append(layout.early_xsa)
+    s.blank()
+    s.add("close_project", 'puts "DUTCHMAN: project finished"')
+    return s, (p.config_path,), tuple(outputs)
+
+
+def stage_synth(layout):
+    p = layout.project
+    step = p.step("synth")
+    s = _Script(layout, "synth", "Synthesise as a project run, then save a linked checkpoint for opt.")
+    _board_repos(s, p)
+    s.add(f"open_project {quote(layout.xpr)}", "set run [get_runs synth_1]")
+    for prop, value in step.args:
+        s.add(f"set_property {quote('STEPS.SYNTH_DESIGN.ARGS.' + prop)} {quote(value)} $run")
+    s.blank()
+    s.hooks("synth.pre", step.hooks.pre)
+    s.blank()
+    s.add("reset_runs synth_1",
+          f"launch_runs synth_1 -jobs {p.jobs}",
+          "# wait_on_runs raises an error if any run fails.",
+          "wait_on_runs synth_1",
+          'if {[get_property PROGRESS $run] ne "100%"} {',
+          '    error "synth_1 did not complete ([get_property STATUS $run]); see [get_property DIRECTORY $run]/runme.log"',
+          "}",
+          "# The run's own checkpoint leaves IP as black boxes; open_run links them.",
+          "open_run synth_1")
+    s.blank()
+    s.hooks("synth.post", step.hooks.post)
+    s.blank()
+    _mkdir(s, layout.stage_dir("synth"))
+    s.add(f"write_checkpoint -force {quote(layout.checkpoint('synth'))}")
+    s.reports("synth")
+    s.add("close_project", 'puts "DUTCHMAN: synth finished"')
+    return s, (layout.xpr,), (layout.checkpoint("synth"),)
+
+
+_STEP_COMMAND = {"opt": "opt_design", "place": "place_design",
+                 "phys_opt": "phys_opt_design", "route": "route_design"}
+_STEP_INPUT = {"opt": "synth", "place": "opt", "phys_opt": "place"}
+_STEP_SUMMARY = {"opt": "Optimise the netlist from the synthesis checkpoint.",
+                 "place": "Place from the opt checkpoint.",
+                 "phys_opt": "Physical optimisation from the placed checkpoint.",
+                 "route": "Route from the placed (or phys_opt) checkpoint."}
+
+
+def stage_checkpoint_step(layout, stage):
+    p = layout.project
+    step = p.step(stage)
+    src = layout.routed_input() if stage == "route" else layout.checkpoint(_STEP_INPUT[stage])
+    s = _Script(layout, stage, _STEP_SUMMARY[stage])
+    s.add(f"open_checkpoint {quote(src)}")
+    s.blank()
+    s.hooks(f"{stage}.pre", step.hooks.pre)
+    s.blank()
+    cmd = _STEP_COMMAND[stage]
+    s.add(f"{cmd} -directive {quote(step.directive)}" if step.directive else cmd)
+    s.blank()
+    s.hooks(f"{stage}.post", step.hooks.post)
+    s.blank()
+    _mkdir(s, layout.stage_dir(stage))
+    s.add(f"write_checkpoint -force {quote(layout.checkpoint(stage))}")
+    s.reports(stage, ("timing", "utilization", "route_status", "drc") if stage == "route"
+              else ("timing", "utilization"))
+    s.add(f'puts "DUTCHMAN: {stage} finished"')
+    return s, (src,), (layout.checkpoint(stage),)
+
+
+def stage_bitstream(layout):
+    p = layout.project
+    hooks = p.bitstream_hooks
+    s = _Script(layout, "bitstream", "Write the bitstream and final XSA from the routed checkpoint.")
+    s.add(f"open_checkpoint {quote(layout.checkpoint('route'))}")
+    s.blank()
+    s.hooks("bitstream.pre", hooks.pre)
+    s.blank()
+    if p.require_timing_met:
+        s.add("# Timing gate: [quality] require_timing_met = true",
+              "set wns [get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -setup]]",
+              "set whs [get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -hold]]",
+              'if {$wns eq "" || $whs eq ""} {',
+              '    error "No constrained timing paths; cannot check timing. Add clock constraints or set require_timing_met = false."',
+              "}",
+              "if {$wns < 0 || $whs < 0} {",
+              f'    error "Timing not met: WNS $wns ns, WHS $whs ns. See {_tcl_msg(layout.report("route", "timing"))}"',
+              "}")
+    else:
+        s.add("# Timing gate disabled: [quality] require_timing_met = false")
+    s.blank()
+    s.add(f"write_bitstream -force {quote(layout.bitstream)}")
+    outputs = [layout.bitstream]
+    if p.block_designs:
+        s.add("# The XSA carries its own copy of the bitstream (written again by this command).",
+              f"write_hw_platform -fixed -include_bit -force -file {quote(layout.final_xsa)}")
+        outputs.append(layout.final_xsa)
+    s.blank()
+    s.hooks("bitstream.post", hooks.post)
+    s.add('puts "DUTCHMAN: bitstream finished"')
+    return s, (layout.checkpoint("route"),), tuple(outputs)
+
+
+def _tcl_msg(text):
+    """Text safe to embed inside a double-quoted Tcl string."""
+    out = []
+    for ch in str(text):
+        out.append("\\" + ch if ch in '\\"$[]' else ch)
+    return "".join(out)
+
+
+def stages_for(project):
+    """Stages this project runs, in order (phys_opt only when enabled)."""
+    return [st for st in STAGES if st != "phys_opt" or project.step("phys_opt").enabled]
+
+
+def generate(layout, stage):
+    if stage == "project":
+        s, ins, outs = stage_project(layout)
+    elif stage == "synth":
+        s, ins, outs = stage_synth(layout)
+    elif stage == "bitstream":
+        s, ins, outs = stage_bitstream(layout)
+    else:
+        s, ins, outs = stage_checkpoint_step(layout, stage)
+    return StageScript(stage, layout.script(stage), s.text(), tuple(ins), tuple(outs))
+
+
+def generate_all(layout):
+    return [generate(layout, st) for st in stages_for(layout.project)]
+
+
+def write_scripts(scripts):
+    """Write scripts, touching only files whose text changed. Returns paths written."""
+    written = []
+    for sc in scripts:
+        os.makedirs(os.path.dirname(sc.path), exist_ok=True)
+        try:
+            with open(sc.path, encoding="utf-8") as f:
+                if f.read() == sc.text:
+                    continue
+        except FileNotFoundError:
+            pass
+        tmp = sc.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(sc.text)
+        os.replace(tmp, sc.path)
+        written.append(sc.path)
+    return written
