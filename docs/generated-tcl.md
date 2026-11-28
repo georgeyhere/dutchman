@@ -1,6 +1,6 @@
 # Generated Tcl and Python organization
 
-Draft output contract, 2026-10-31. This makes [the main spec](spec.md)'s generation design concrete. The user requires readable, organized Python **and** generated Tcl; otherwise the extra layer is unjustified. The linked Tcl files are reference output candidates, with illustrative paths and draft helpers. There is no working generator or qualified hardware build behind them yet.
+Draft output contract, 2026-10-31. This makes [the main spec](spec.md)'s generation design concrete. The user requires readable, organized Python **and** generated Tcl; otherwise the extra layer is unjustified. The linked Tcl files are reference output candidates, with illustrative paths and draft helpers. Phase 1 now implements the generator and qualifies project/IP/XSA mode `0`; the hand-prepared reference files remain illustrative, especially synthesis, placement, restart, and XSA mode `1`. See [actual qualification](evidence/phase-1/qualification.md).
 
 > **Lifecycle revision, 2026-11-04:** One `build.sh` entry point performs resolution/generation automatically during a normal build; optional offline generation is a subcommand. Packages and contexts belong to labeled workspaces. [Phase 1](phase-1.md) owns the complete initial file tree. Reference Tcl remains illustrative and native-unqualified.
 
@@ -48,7 +48,7 @@ Within `build/<label>/`, retain one package per resolved generation/input identi
 generated/<generation-id>/
   manifest.json                  # inputs, renderer/runtime identities, script hashes
   project.tcl
-  inspect.tcl                    # planned: read current native state, no mutation
+  inspect.tcl                    # Phase 1: check native state before reuse
   synth.tcl
   place.tcl
   route.tcl
@@ -61,7 +61,7 @@ generated/<generation-id>/
     observations.tcl
 ```
 
-Generate operation types in the selected dependency closure, retaining inspection scripts needed to validate reuse. `inspect`, route, and bit are specified boundaries but have no reference files yet. The other files are provided below. This is one vendor invocation per **planned operation**, not one invocation per `set_property`. `project.tcl` can contain several setup sections without launching another Vivado between them. Batch adjacent compatible native steps when qualified and useful; do not add a general persistent RPC/session service to v0.1 merely to avoid startup overhead. If startup becomes material, revise operation granularity using measured evidence.
+Generate operation types in the selected dependency closure, retaining inspection scripts needed to validate reuse. `inspect.tcl` is emitted by the Phase 1 implementation. Synthesis, route, bit, and restart remain later-phase boundaries. The other files are provided below. This is one vendor invocation per **planned operation**, not one invocation per `set_property`. `project.tcl` can contain several setup sections without launching another Vivado between them. Batch adjacent compatible native steps when qualified and useful; do not add a general persistent RPC/session service to v0.1 merely to avoid startup overhead. If startup becomes material, revise operation granularity using measured evidence.
 
 | Reference file | Visible work and boundary |
 | --- | --- |
@@ -74,15 +74,13 @@ Generate operation types in the selected dependency closure, retaining inspectio
 
 Project **creation** is separate from project reuse/configuration update. The create script refuses an existing project directory. Python decides reuse/update/recreate based on inputs and native state; an explicit recreate operation must preserve logs and own its output tree. These reference files do not implement the incremental update operation yet. Do not make a normal project build mean unconditional destructive recreation.
 
-`project.tcl` uses placeholder RTL paths to demonstrate a resolved file group; it is not aimbot's exact source inventory. Its BD stanza is specifically for the exported-script adapter: it recognizes that export's `1` failure sentinel and checks the expected design object. Do not interpret an arbitrary authored script's last Tcl result as an exit code. The generator must know the script contract; authored hooks/design scripts should normally throw errors and have explicit expected outputs. This adapter distinction needs schema/runtime qualification before implementation.
+The hand-prepared `project.tcl` uses placeholder RTL paths to demonstrate a resolved file group. The executable [project template](../src/dutchman/vivado/templates/project.tcl.j2) and [typed preparer](../src/dutchman/vivado/project.py) implement the declared adapter contract. Exported BD scripts accept only the qualified empty/`0` success results and reject `1`, `3`, and unknown results. Authored scripts throw errors; their final Tcl value remains ordinary data. Both paths require the expected design and validated products. Real Tcl tests exercise the failure sentinels, and the unchanged aimbot export passes the native comparison.
 
-Phase 1 inspection also found `return 3` in aimbot's missing-IP branch (`prj/tpg_vdma/bd/tpg_vdma_bd.tcl:161`, aimbot commit `f0cf4ca0d5e555f1216d040d08f36b664445414d`). The reference candidate's `1`-only check is incomplete. The [Phase 1 plan](phase-1.md#hardware-settings-hooks-and-bd-contracts) requires explicit adapter/design identity, qualification of successful results, and tests for both failure sentinels before implementing the executable adapter. The reference candidate has not been runtime-qualified or corrected here.
-
-The wrapper is generated/added using native `make_wrapper -top -add`, avoiding guessed wrapper paths or an assumption that the command returns a list of filenames. See [AMD's wrapper reference](https://docs.amd.com/r/2025.2-English/ug835-vivado-tcl-commands/make_wrapper). The two reference export files show modes of the same `xsa` operation, selected by `include_bitstream=0|1`; they are not separate public targets. The generator uses one typed XSA context and one focused template with a shallow inclusion conditional. Mode `0` is Phase 1 work and mode `1` is Phase 2 work. The separate `metadata` target is removed. Both reference cases use native [write_hw_platform](https://docs.amd.com/r/2025.2-English/ug835-vivado-tcl-commands/write_hw_platform); archive contents/bit association and metadata readiness remain host/vendor qualification work.
+The wrapper is generated/added using native `make_wrapper -top -add`, avoiding guessed wrapper paths or an assumption that the command returns a list of filenames. See [AMD's wrapper reference](https://docs.amd.com/r/2025.2-English/ug835-vivado-tcl-commands/make_wrapper). The two reference export files show modes of the same `xsa` operation, selected by `include_bitstream=0|1`; they are not separate public targets. The generator uses one typed XSA context and one focused template with a shallow inclusion conditional. Mode `0` is Phase 1 work and mode `1` is Phase 2 work. The separate `metadata` target is removed. Both reference cases use native [write_hw_platform](https://docs.amd.com/r/2025.2-English/ug835-vivado-tcl-commands/write_hw_platform); Phase 1 qualifies metadata readiness and archive contents without bitstream. Mode `1` and bitstream association remain Phase 2 qualification work.
 
 ## The Python source layout
 
-Start with modules that correspond to real responsibilities. The subset below illustrates preparation/rendering; the [Phase 1 file tree](phase-1.md#proposed-repository-structure) lists the complete initial package, launchers, records, and tests. Run/Vitis modules are added in their later phases, not scaffolded upfront:
+Start with modules that correspond to real responsibilities. The subset below illustrates preparation/rendering; the [Phase 1 file tree](phase-1.md#repository-structure) lists the complete initial package, launchers, records, and tests. Run/Vitis modules are added in their later phases, not scaffolded upfront:
 
 ```text
 src/dutchman/
@@ -123,7 +121,7 @@ src/dutchman/
     ...                          # direct vendor Python request/execution boundary
 ```
 
-Use Jinja2 with `StrictUndefined` as the proposed text renderer. This adds one host-side dependency and a conventional templating syntax, avoiding a custom emitter DSL or escaped f-string brace soup. Keep this a single rendering strategy. No custom Jinja extensions, template inheritance chains, dynamic template dispatch from manifest values, or generic AST infrastructure. One common envelope plus one operation body is the maximum composition depth; helper function definitions are ordinary Tcl source, not templates that duplicate themselves into each script.
+Use Jinja2 with `StrictUndefined` as the text renderer. This adds one host-side dependency and a conventional templating syntax, avoiding a custom emitter DSL or escaped f-string brace soup. Keep this a single rendering strategy. No custom Jinja extensions, template inheritance chains, dynamic template dispatch from manifest values, or generic AST infrastructure. One common envelope plus one operation body is the maximum composition depth; helper function definitions are ordinary Tcl source, not templates that duplicate themselves into each script.
 
 The Python operation preparer accepts a resolved model and returns a small typed context. It performs grouping, filtering, validation, and domain decisions in readable Python. The renderer only serializes/composes it; it neither reads project manifests nor runs commands. The executor accepts an operation/script/argv, not rendering callbacks or arbitrary template expressions.
 

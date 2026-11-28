@@ -1,6 +1,6 @@
 # Projects, components, and hardware handoff
 
-User decisions recorded 2026-11-02: one hardware image per Dutchman project; multiple projects may live in one repository; reusable IP can live outside projects and can be third-party packaged libraries or locally authored IP. XSA export has one command, with an explicit bitstream-inclusion flag. The 2026-11-04 revision uses one `build.sh` entry point with automatic resolution/generation, labeled workspaces, and ordered inspectable source inputs. Schema fragments below remain illustrative and do not specify the new source-group fields; no build system is implemented yet. See the [spec](spec.md) and [Phase 1 implementation detail](phase-1.md) for current contracts.
+User decisions recorded 2026-11-02: one hardware image per Dutchman project; multiple projects may live in one repository; reusable IP can live outside projects and can be third-party packaged libraries or locally authored IP. XSA export has one command, with an explicit bitstream-inclusion flag. The 2026-11-04 revision uses one `build.sh` entry point with automatic resolution/generation, labeled workspaces, and ordered inspectable source inputs. Schema fragments below remain illustrative. The Phase 1 parser, source/component resolver, project generation, source-IP packaging, and XSA export without bitstream are implemented; the runnable reference consumer supplies complete manifests. Software relationships are structurally validated, with execution reserved for Phase 4. See the [spec](spec.md) and [Phase 1 implementation detail](phase-1.md) for current contracts.
 
 ## Ownership and hierarchy
 
@@ -23,7 +23,7 @@ aimbot/                              consumer repository
   digilent/vivado-library/            pinned third-party source dependency
 ```
 
-These paths are an example layout, not mandatory directory names. Discovery searches configured directories for project manifests named `dutchman.toml`; component manifests are reached by explicit references, not mistaken for projects. An extra workspace manifest is not required initially. Project names are unique within the selected consumer; the build request selects the project and records it under a workspace label.
+These paths are an example layout, not mandatory directory names. Phase 1 discovery checks the consumer root, `prj/*/`, and `projects/*/` for `dutchman.toml`; an explicit consumer-relative manifest path can also be selected with `--project`. Component manifests are reached by explicit references, not mistaken for projects. An extra workspace manifest is not required initially. Project names are unique within the selected consumer; the build request selects the project and records it under a workspace label.
 
 | Entity | Meaning and owner |
 | --- | --- |

@@ -1,6 +1,6 @@
 # Phase 1 — Working project generation
 
-Implementation proposal revised 2026-11-04. Implementation has not started. This document specifies the first files, scripts, interfaces, workspaces, and review slices. The [spec](spec.md) defines architecture; [usage](usage-model.md) defines the proposed CLI; [the plan](plan.md#phase-1--working-project-generation) owns task completion.
+Implemented and qualified 2026-11-04. This document describes the Phase 1 files, scripts, interfaces, workspaces, and acceptance slices. The [spec](spec.md) defines architecture; [usage](usage-model.md) defines the CLI; [the plan](plan.md#phase-1--working-project-generation) owns task completion. See the [qualification record](evidence/phase-1/qualification.md) and [support matrix](evidence/phase-1/support-matrix.md) for measured results and limits.
 
 ## Outcome and phase boundary
 
@@ -38,9 +38,9 @@ Phase 1 executes `project` and `xsa --include-bitstream=0`; explicit XSA default
 
 Build/generate mutate owned state. Plan resolves in memory without creating a label/lock or running tools. Status/inspect read saved records and report stale or live-unchecked facts; they do not claim native reuse is already proven. Doctor may run bounded tool/version probes, but never starts a design build. The initial `--json` result envelope supports inspection/diagnostics and build outcomes; dedicated agent protocols and asynchronous services remain outside this phase.
 
-## Proposed repository structure
+## Repository structure
 
-Create files when their slice needs them; this is the Phase 1 end state, not a request to scaffold empty modules.
+These files implement the working slice. Later-stage modules are added when their operations are qualified; no empty hardware-run or Vitis scaffolding is included.
 
 ```text
 dutchman/
@@ -101,27 +101,22 @@ dutchman/
           package.tcl
       deps/vivado-boards/        explicitly provisioned pinned dependency
   tests/
+    conftest.py                 complete temporary project/software fixtures
     unit/
-      test_cli.py
-      test_config.py
+      test_model_and_sources.py
       test_components.py
-      test_sources.py
-      test_inputs.py
-      test_plan.py
-      test_workspace.py
-      test_records.py
-      test_process.py
-      test_artifacts.py
-      test_render.py
+      test_provenance.py
+      test_workspace_and_generation.py
+      test_artifacts_and_execution.py
+      test_cli_and_process.py
+      test_exported_bd.py
+      test_packaging_and_rendering.py
       test_quoting.py
-    fixtures/
-      projects/                 valid/invalid complete manifests
-      components/               dependency/visibility/conflict cases
-      generated/                small reviewed expected Tcl outputs
     integration/
+      conftest.py
       native_project_probe.tcl
+      aimbot_baseline.tcl        independent native comparison recipe
       test_vivado_project.py
-      test_vivado_xsa.py
       test_vivado_ip.py
       test_aimbot_equivalence.py
   docs/evidence/phase-1/
@@ -129,7 +124,7 @@ dutchman/
     support-matrix.md
 ```
 
-The minimal project initially uses native IP only. Add the second project and authored component in M1.3, retaining the first as the small baseline. The existing library fixture uses the explicitly supplied pinned library from the aimbot snapshot or a separately provisioned equivalent; do not introduce hidden downloads.
+The minimal project uses native IP only. The second project and the first project's `with_ip` profile consume the authored component, retaining `dev` as the small baseline. The existing library fixture uses the explicitly supplied pinned library from the aimbot snapshot or a separately provisioned equivalent; do not introduce hidden downloads.
 
 The existing specimen's placeholders must remain clearly marked until replaced deliberately. New fixture inputs are real sources; generated examples are retained under ignored build output, never written over versioned sources.
 
@@ -145,7 +140,7 @@ The existing specimen's placeholders must remain clearly marked until replaced d
 
 Provisioning is explicit: create the host environment, install the lockfile, and install Dutchman editable without dependency resolution/build isolation. Include the pinned packaging backend in the lockfile so the editable install is offline after provisioning. Document commands in README; no separate setup shell script is needed.
 
-Use ignored `<consumer>/.dutchman.local.toml` for tool executable/settings-script locations and optional local resource defaults. `tools.py` validates this small machine-only schema; it cannot override project sources, component selection, or native design settings. The host interpreter is selected by the launcher environment, not by parsing TOML in shell. Add no tracked machine paths.
+Use ignored `<consumer>/.dutchman.local.toml` for tool executable/settings-script locations. Resource options belong to the recorded request or versioned defaults. `tools.py` validates this small machine-only schema; it cannot override project sources, component selection, or native design settings. The host interpreter is selected by the launcher environment, not by parsing TOML in shell. Add no tracked machine paths.
 
 Direct use accepts `./build.sh --consumer-root <path> <command> ...`. That root may be outside Dutchman; it is not inferred from the Dutchman installation name. Relative `--consumer-root` is caller-relative, while project/component inputs remain manifest-relative and relative `--build-root` is consumer-relative. The consumer wrapper works from another cwd.
 
@@ -154,8 +149,8 @@ Direct use accepts `./build.sh --consumer-root <path> <command> ...`. That root 
 | Module | Owns | Must not own |
 | --- | --- | --- |
 | `cli.py`, `__main__.py` | Argparse subcommands, selectors, JSON/text formatting, exit mapping; call the application API. | Native commands or planning policy. |
-| `api.py` | Callable build/generate/plan/status/inspect/clean application functions, request loading/updates, transaction sequence. | Tcl text or a second implementation for machines. |
-| `model.py` | Small dataclasses/enums for requests, complete project/component definitions, resolved groups, plans, results. | I/O or string-based plugin dispatch. |
+| `api.py` | Callable build/generate/clean mutation boundary, request loading/updates, resolution and transaction sequence. Read-only application functions live in `diagnostics.py`. | Tcl text or a second implementation for machines. |
+| `model.py` | Small dataclasses for requests, selected components, resolved groups/projects, and operation plans. Validated definitions and result envelopes use ordinary JSON-compatible mappings. | I/O or string-based plugin dispatch. |
 | `config.py` | TOML parsing/structural validation, discovery, profile merging, complete software-reference checks. | Source scanning or native capability guesses. |
 | `components.py` | Selected closure, canonical identities, dependency order, explicit overrides, duplicate/cycle/VLNV checks. | Instantiating hardware or changing dependency revisions. |
 | `sources.py` | Ordered groups, conditions, include/define propagation, origins and selection reasons. | Globally merging incompatible settings to make an adapter pass. |
@@ -165,10 +160,10 @@ Direct use accepts `./build.sh --consumer-root <path> <command> ...`. That root 
 | `records.py` | Versioned JSON read/validation, atomic writes, generation/attempt/receipt identities. | Declaring native success from a JSON file alone. |
 | `tools.py` | Local tool configuration, child settings activation/environment, exact release/build probes. | Machine-specific design-source substitution. |
 | `process.py` | Argv-based process launch, process-group identity, logs, signals, bounded cancellation/wait. | Quality decisions or global process-name kills. |
-| `execute.py` | Execute planned operations, reconcile native observations, recheck inputs, call publisher. | Parsing manifests again or embedding vendor commands. |
-| `artifacts.py` | XSA/archive/package validation, hashes, stable publication and current-artifact manifest. | Guessing an arbitrary old XSA or native project. |
+| `execute.py` | Execute planned operations, reconcile native observations, recheck inputs, publish receipts and the current-artifact manifest. | Parsing manifests again or embedding vendor commands. |
+| `artifacts.py` | XSA/archive/package validation, quality checks, hashes, and stable file publication. | Guessing an arbitrary old XSA or native project. |
 | `diagnostics.py` | Discovery/doctor/status/inspection projections, actionable reason/category/log references. | Mutating workspace state during read-only commands. |
-| `vivado/project.py`, `ip.py`, `exports.py` | Typed operation contexts, native observation normalization and adapter-specific validation. | Profile merging, subprocess ownership, or source discovery. |
+| `vivado/project.py`, `ip.py`, `exports.py` | Typed operation contexts prepared from already resolved inputs. Native normalization is in the focused Tcl helper; host validation is in `execute.py`/`artifacts.py`. | Profile merging, subprocess ownership, or source discovery. |
 | `vivado/render.py`, `quoting.py` | Strict template composition and one Tcl word/list encoder. | Reading manifests, selecting dependencies, or executing tools. |
 
 These are ordinary modules/functions. Add only the specific operations needed by Phase 1; no generic registry/decorator/plugin framework or empty Vitis/run modules. Keep the native adapter independent of human presentation.
@@ -177,19 +172,19 @@ These are ordinary modules/functions. Add only the specific operations needed by
 
 ### Records and types
 
-Freeze schema version `1` with reviewed small fixtures before implementing the runner.
+Persisted host records use schema version `1`; native observations use protocol `1`. Request, source, component, resolved-project and plan records are dataclasses. Generation manifests, results and receipts are explicit JSON-compatible mappings, not a separate class hierarchy.
 
 | Record/type | Minimum content |
 | --- | --- |
 | `BuildRequest` | Canonical project manifest identity, consumer/build roots, label, profile, goals, explicit options/component overrides. Keep selectors separate from effective manifest values. |
 | `ResolvedProject` | Complete hardware/software model, selected component graph, ordered groups, effective settings/context, input origins and relevant fingerprints. |
 | `SourceGroup` | Component/fileset origin, ordered files with language/library/usage metadata, include visibility/order, definitions, selection context/reasons. |
-| `BuildPlan` | Operation keys/dependencies, expected products, ensure/reuse/recreate actions, reasons and live checks still needed. |
-| `GenerationManifest` | Request/resolved identities, generator/renderer/helper hashes, required tool release, scripts/context hashes and declared late-bound native products. |
-| `AttemptResult` | Invocation/operation/attempt identity, producing generation/inputs/tool, native outcome, logs, observations, artifacts and failure category. |
-| Success receipt | Validated outputs/hashes, predecessor identities, native/quality evidence, start/end/exit result and producing identities. |
+| `BuildPlan` | Operation keys/dependencies, reuse/create actions, reasons and live checks still needed. Product bindings live in typed contexts. |
+| Generation manifest | File hashes covering request/resolved/plan/contexts/scripts/helpers, engine identity and required tool release. |
+| Attempt records | Argv/cwd/process identity, start/end/exit status, native observations and failure context. Invocation results link operations, receipts and products. |
+| Success receipt | Validated outputs/hashes, predecessor identities, native/quality evidence, start/end timestamps and producing generation/input/tool identities. Native exit evidence remains in the linked attempt. |
 
-Use explicit error categories such as `invalid-request`, `unsupported-capability`, `tool-unavailable`, `workspace-busy`, `stale-input`, `native-failure`, and `invalid-artifact`. Document numeric exit mapping once in the CLI. `--json` emits a versioned result on stdout; progress/native output goes to stderr or saved logs. A machine driver never needs to scrape native stdout to locate products.
+Use explicit error categories such as `invalid-request`, `unsupported-capability`, `tool-unavailable`, `workspace-busy`, `stale-input`, `native-failure`, and `invalid-artifact`. The [usage model](usage-model.md#result-and-exit-contract) documents the CLI exit mapping. `--json` emits a versioned result on stdout; progress/native output goes to stderr or saved logs. A machine driver never needs to scrape native stdout to locate products.
 
 ### Owned layout
 
@@ -219,21 +214,22 @@ Use explicit error categories such as `invalid-request`, `unsupported-capability
       invocation.json
       results/                             initially empty; native writes here
     state/
-      receipts/<operation-key>/<attempt>.json
-      operations.json
+      active.json                          native process lifecycle/ownership
+      receipts/<operation-key>/<receipt-id>.json
     logs/<operation-key>/<attempt>/
       vivado.log
       vivado.jou
       console.log
-    reports/
     work/ip/<component>/
     work/vivado/
     artifacts/ip/<component>/<package-id>/
     artifacts/hardware/xsa/no-bitstream/design.xsa
-    artifacts/manifest.json
+    artifacts/manifest.json                sole current-success pointer map
 ```
 
 Exact operation keys are `project`, `inspect`, `ip/<component>`, and `xsa/no-bitstream`. The layout retains one public XSA operation while separating mode-specific receipts/products. No `work/vitis`, bitstream, or mode-1 product exists until the later phase needs it.
+
+`artifacts/manifest.json` maps operation keys to immutable success receipts. There is no second mutable operation-success index. Failed or invalidated operations lose their current advertisement while historical receipts/products/logs remain available. A failure that discovers changed or unresolvable inputs also withdraws affected accepted predecessors.
 
 Retain immutable generation packages. Publish a package completely, then atomically replace `current.json`; readers follow that pointer rather than independently reading mutable request/resolved files. Each invocation retains its actual request/plan/result, so a later generation does not change historical evidence. Compare inputs before and after resolution as well as across native execution.
 
@@ -251,7 +247,7 @@ Existing tasks: D010/D011/D012 portions, D018. Define the system before renderin
 
 ### Initial source-schema slice
 
-Retain existing `filesets.<name>.files` descriptors and add the following proposed group fields. Freeze these names with parser/specimen fixtures in this milestone before adding native support.
+The parser implements `filesets.<name>.files` descriptors and the following group fields, with ordered resolution and real-Tcl/native adapter tests. Directly consumed HDL groups must have compatible effective include/define settings; unsupported native scoping is rejected.
 
 ```toml
 [filesets.rtl]
@@ -317,7 +313,7 @@ The public `inspect` subcommand reads saved data without native tools. `inspect.
 
 Generate only operation types in the selected dependency closure. Record contexts as JSON beside scripts, with source origins/comments; keep attempt IDs/timestamps outside executable content. Each script accepts one existing empty attempt-results directory through `-tclargs`. Native commands stay visible in the operation body.
 
-For products whose exact native paths are unavailable offline, retain declared bindings and mark them pending. Python finalizes the consumer context after the producer's validated observations and retains the actual rendered revision used by the attempt. Tcl does not read project manifests or discover a different plan.
+Phase 1 computes expected project/package/output locations offline, then requires the producer's native observations to match those bindings. Native inventory and generated wrapper paths remain observed facts. If later operations need paths unavailable offline, their host-side binding and rendered revision will need separate qualification. Tcl does not read project manifests or discover a different plan.
 
 ### Build transaction
 
@@ -352,11 +348,11 @@ This proves packaging and reuse, not a CSI D-PHY implementation. Shared package 
 
 Complete language/library/usage/source properties, XDC order, include/define mapping, generics, native project/parameter/run properties, profiles/repositories and compile-order handling. Qualification must establish native scope; fail incompatible group settings instead of silently broadening visibility.
 
-Start hook support with ordered `post_project` Tcl while the project is open. Pass documented project/profile/label/source/build context. Track inputs and outputs under owned generated directories. Other phases/languages fail as unsupported until implemented. Required settings and hook failures stop the build.
+Start hook support with ordered `post_project` Tcl while the project is open. The open project is available through native commands; `::dutchman::source_root`, `::dutchman::build_root` (the label root), `::dutchman::profile`, and `::dutchman::label` expose context. Track declared inputs and relative outputs under `<label>/work/hooks/`. Before project recreation, remove declared old output files; after sourcing each hook, require fresh outputs. Record them in project receipts. Other phases/languages fail as unsupported until implemented. Required settings and hook failures stop the build.
 
 Require explicit BD entries with `name`, `format = "authored" | "vivado-export"`, `script` and declared included `inputs`. Authored scripts throw Tcl errors; their final return value remains ordinary data. Both adapters require expected design objects, validation, generated products and discovered wrapper paths.
 
-Qualify the actual exported-script success/failure contract: aimbot has both `return 1` and `return 3`. Test both; unknown outcomes fail conservatively. Set/restore declared origin overrides and Tcl caller state without editing aimbot to conceal export behavior. The current hand-prepared project candidate checks only `1`; correct the executable adapter and update its reviewed output fixture in this slice.
+Qualify the actual exported-script success/failure contract: aimbot has both `return 1` and `return 3`. Test both; unknown outcomes fail conservatively. Set/restore declared origin overrides and Tcl caller state without editing aimbot to conceal export behavior. The executable template and hand-prepared reference now reject every exported result except empty/`0`; authored final values remain ordinary data. Source the design in an isolated namespace while preserving the caller cwd and origin override.
 
 ### Aimbot comparison
 
@@ -404,4 +400,4 @@ Use pytest for meaningful host/process/publication tests and real `tclsh` for se
 | Qualification limits | Mode `1`, synthesis/P&R/software execution and stage restart fail as unsupported in Phase 1. Installed API presence alone never completes a gate. |
 | Aimbot equivalence | Exact pinned inputs and normalized inventories have no unexplained semantic change; existing edits survive. |
 
-Record exact commands/results in `docs/evidence/phase-1/qualification.md`. Update Dxxx completion only when its full scope passes; planning this file does not complete implementation tasks or authorize source commits/pushes.
+Exact commands/results are retained in [qualification](evidence/phase-1/qualification.md). Dxxx tasks spanning later phases stay unchecked. Phase 1 implementation does not authorize source commits or pushes.

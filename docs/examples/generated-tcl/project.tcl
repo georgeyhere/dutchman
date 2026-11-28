@@ -1,4 +1,4 @@
-# Dutchman reference output candidate; generator not implemented.
+# Hand-prepared Dutchman reference; executable Phase 1 templates live in src/dutchman/vivado/.
 # Operation: project; project: tpg_vdma; profile: dev; Vivado: 2025.2.
 # Input paths are illustrative. Runtime helpers are shipped beside this script.
 set script_dir [file dirname [file normalize [info script]]]
@@ -44,7 +44,7 @@ try {
     dutchman::require_file $bd_script
     cd $project_dir
     set bd_result [source $bd_script]
-    if {$bd_result eq "1"} {
+    if {$bd_result ne "" && $bd_result ne "0"} {
         error "Exported block-design script reported failure: $bd_script"
     }
     unset ::origin_dir_loc

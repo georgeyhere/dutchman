@@ -1,0 +1,15 @@
+    set_param board.repoPaths {{ ctx.boards | tcl }}
+    open_project {{ ctx.project_file | tcl }}
+    dutchman::require_project {{ ctx.name | tcl }} {{ ctx.part | tcl }}
+{% if ctx.board_part %}
+    dutchman::require_property [current_project] BOARD_PART {{ ctx.board_part | tcl }}
+{% endif %}
+    set bd_file [dutchman::require_one [get_files -all {{ ('*/' + ctx.bd_name + '.bd') | tcl }}] "declared block design"]
+    open_bd_design $bd_file
+    dutchman::require_unstarted_runs
+    set output [file join $attempt_dir design.xsa]
+    write_hw_platform -fixed -force -file $output
+    dutchman::require_file $output
+    set observed [dict create project {{ ctx.name | tcl }} part {{ ctx.part | tcl }} tool_version [version -short] include_bitstream false xsa $output]
+    close_project
+    dutchman::write_observation $observation_file "xsa" $observed

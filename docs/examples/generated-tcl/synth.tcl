@@ -1,4 +1,4 @@
-# Dutchman reference output candidate; generator not implemented.
+# Hand-prepared Dutchman reference; executable Phase 1 templates live in src/dutchman/vivado/.
 # Operation: synth; project: tpg_vdma; profile: dev; Vivado: 2025.2.
 # Input paths are illustrative. Runtime helpers are shipped beside this script.
 set script_dir [file dirname [file normalize [info script]]]

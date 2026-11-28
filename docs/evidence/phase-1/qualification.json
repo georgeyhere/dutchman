@@ -1,0 +1,152 @@
+{
+  "aimbot": {
+    "baseline_inventory_sha256": "ef92ec8e775d4430f813b7efbdf345a96b2008c5d840f5342264350a4f0320fb",
+    "cell_count": 24,
+    "diff_sha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "inventory_value_count": 5428,
+    "normalized_difference_count": 0,
+    "revision": "f0cf4ca0d5e555f1216d040d08f36b664445414d"
+  },
+  "documentation_baseline": "e4df0725688f583792b0d3e3ad58c6590306ec1b",
+  "engine_identity": "662df4d52d412a719b6be5918690aa09ab16f448c2012efe20cf96d5f50c20f8",
+  "host_junit": "build/qualification/host.xml",
+  "host_tests": {
+    "errors": "0",
+    "failures": "0",
+    "skipped": "3",
+    "tests": "49",
+    "time": "3.287",
+    "timestamp": "2026-11-04T22:48:49.857315-08:00"
+  },
+  "limits": [
+    "No synthesis/P&R/bitstream",
+    "No Vitis/BSP/ELF",
+    "No physical board/DDR qualification",
+    "No automatic orphan adoption",
+    "One BD per hardware project",
+    "Homogeneous direct HDL include/define context"
+  ],
+  "native_junit": "build/qualification/phase-1.xml",
+  "native_tests": {
+    "errors": "0",
+    "failures": "0",
+    "skipped": "0",
+    "tests": "3",
+    "time": "336.398",
+    "timestamp": "2026-11-04T22:43:41.785434-08:00"
+  },
+  "native_tool": {
+    "ip_build": "6300035",
+    "release": "2025.2",
+    "shared_data_build": "6298862",
+    "sw_build": "6299465"
+  },
+  "published_packages": {
+    "build/qualification/phase-1/test_two_projects_consume_owne0/native consumer with spaces/build/first/artifacts/ip/skid_buffer/ec768ac99e2e282258f341df47ed235f7e967587680b51c363411a94d977c2e8/component.xml": {
+      "component_xml_sha256": "f29cf96d9f519ceeaa8baddb4e61350b0d2761fbabf8b261e566e7c08d33e946",
+      "file_count": 3
+    },
+    "build/qualification/phase-1/test_two_projects_consume_owne0/native consumer with spaces/build/second/artifacts/ip/skid_buffer/68b9dd64b9e2511ce7bbc96c5d580c3a02f6adaf10451434d7bfdeb8c19801bd/component.xml": {
+      "component_xml_sha256": "d1337431e54368a7dc2a6d9a75389e251b289d954ab2627920973d4d882e4d09",
+      "file_count": 3
+    },
+    "build/qualification/phase-1/test_two_projects_consume_owne0/native consumer with spaces/build/second/artifacts/ip/skid_buffer/a7b312922fd8172533c5db901804c5d07994f9500db3bf235db3166120bee811/component.xml": {
+      "component_xml_sha256": "6e1c96ab6b64d9403e8a38ef47bdce1b249f7c39c89247ee2179b1272a6c7d25",
+      "file_count": 3
+    }
+  },
+  "qualified_local_date": "2026-11-04",
+  "raw_evidence_root": "build/qualification/phase-1",
+  "reference_project": {
+    "hardware_edit_actions": [
+      "created",
+      "exported"
+    ],
+    "initial_actions": [
+      "created",
+      "exported"
+    ],
+    "initial_xsa_sha256": "881dd4a25f6415351c9060c6161af227e16c7744a1e993cb14306caac02ba022",
+    "intentional_failure_category": "native-failure",
+    "repeat_actions": [
+      "reused",
+      "reused"
+    ],
+    "software_edit_actions": [
+      "reused",
+      "reused"
+    ]
+  },
+  "schema": 1,
+  "source_sha256": {
+    "build.sh": "4f63a29b07cbffc66f63111da00c5335709e5d57f02c3578ab5274301695059c",
+    "examples/zybo-z7-20-minimal/build.sh": "db1da1fe6fad0cd9f6fc22f225615f9c167692511e8aa27e6f0c7197eff2de14",
+    "examples/zybo-z7-20-minimal/components/skid_buffer/component.toml": "61bf906b24ea7cbc05e5c4a517242901e72df57bd095124393dccfa89e096fbf",
+    "examples/zybo-z7-20-minimal/components/skid_buffer/package.tcl": "d8d6665b40713c04a3ecae54b8c1c42943fdaffa835d2528e8af196a81e873ae",
+    "examples/zybo-z7-20-minimal/components/skid_buffer/rtl/skid_buffer.sv": "88e05e43edf224be913791a0fbe991467c75686030a120e7b7e49590ff82916a",
+    "examples/zybo-z7-20-minimal/prj/zybo_ip_reuse/bd/system.tcl": "e3e3c6fdf45648da9c213e12afc0dcc61a161b53985097ab0ab8b83866236828",
+    "examples/zybo-z7-20-minimal/prj/zybo_ip_reuse/dutchman.toml": "4b6d3e41dbf76b90d176c76550b632a32f5312e347e34d1b1e85fe86dd6fd952",
+    "examples/zybo-z7-20-minimal/prj/zybo_minimal/bd/system.tcl": "1f1c8b64b00c5b12adc68edbaf0fbcea7ed4bc3193b50b90749c7a5a603da867",
+    "examples/zybo-z7-20-minimal/prj/zybo_minimal/constr/leds.xdc": "c86ee1d711dcfbde63f777ce0d164e374ff90ede190a02a0e39ce49b34f9f9ed",
+    "examples/zybo-z7-20-minimal/prj/zybo_minimal/dutchman.toml": "6b25ed7765e49108da82c0ff1a7d4a01ca12a09cad46c031daea0889b050b2ed",
+    "pyproject.toml": "237df3b2f682277a58df7d5bd4d41e773d3ea6ad838615785589eecc07cd4060",
+    "requirements.lock": "1b995cd182a89c262f8bdb8e5393d0b473eb0e315e39816a77bcc112d0ef5bce",
+    "src/dutchman/__init__.py": "469f97edd27c951dc80c3700d1fae8cde931da20336a8d24a19aa4147a4854f3",
+    "src/dutchman/__main__.py": "4759cfa0f78f193aa0c933bac3cbc64dab25bb2418bd22a531c52735cb0f9f68",
+    "src/dutchman/api.py": "f327696d38f5451fb74b630ba027357be7fc4708b38a82ce3f5a6b6b3b6aede7",
+    "src/dutchman/artifacts.py": "02b7ef9c35792187c4a841757571903187e08dd4b2d3782065398855372c44ff",
+    "src/dutchman/cli.py": "94d9cc443f359d0ac56de49e915380eab49313831ec577d8ada3b3d86016785f",
+    "src/dutchman/components.py": "4446f8a1c59a9a37b249bc7fd8c6c03d8f4a58e8f205c3dccf04842985918a5f",
+    "src/dutchman/config.py": "1167bea69725578773032f8434bf2c8d8538ef4ea0ed9be53efc8571a73885db",
+    "src/dutchman/diagnostics.py": "8e500eda08893ce287975066ecbded7085ff821004b977864f71b6f20f5dac69",
+    "src/dutchman/execute.py": "0e70bd2b7f3bdf6e90279a867da63fde3ddcb3db55e326b205fa95dbf7f7bbb3",
+    "src/dutchman/inputs.py": "ec51565398095f5b8d7d1562b2e1d72a76d58f4459d856898fbcafb81a865dbe",
+    "src/dutchman/model.py": "8bad139f91197d0a932c65e6dccdf143535f543bbdd54bb170932e5e92a6199b",
+    "src/dutchman/plan.py": "79e00ccbcae4a77c526eb6cac01a48ac0b2d9beceaa88eb00faf54d2911fab87",
+    "src/dutchman/process.py": "1f7050915600407e7011c79c0115b71f601f573c37970f95d4901a006e74bf71",
+    "src/dutchman/records.py": "8cca121adfd8f95e0abc1abf1cc765b197cc95c7ee4e8ca7e0c55e7ae15e8c39",
+    "src/dutchman/sources.py": "7ef3e6880c473258ba209d0e012d88bb68bc758a651faf15eb3956ec9d33835e",
+    "src/dutchman/tools.py": "606c8095007199d89a7930ef45b25fff67912d91a1c5c34bd605217ae9d7fd85",
+    "src/dutchman/vivado/__init__.py": "6036c7a6775ae7a4418b1755fcecb6b65147edce5fa8120b6f9d14f1a5ddf731",
+    "src/dutchman/vivado/exports.py": "20eea0f7dc602e84cf8aee5871660031bc90e56aedeb9a43de972fe41425e3a5",
+    "src/dutchman/vivado/ip.py": "9c3ac6ec56b69d0859bd8b9c905a120ea44818029c43376ed02a1355e0aa2655",
+    "src/dutchman/vivado/project.py": "9ec31ee83e69065526138c9fecc50c0328d80e6a7622e8bb846470b910484267",
+    "src/dutchman/vivado/quoting.py": "86dbd7fc81d132a36638848338276592e923f2ee09b6ec82a9f359fae3ef4e8b",
+    "src/dutchman/vivado/render.py": "fae15ac5d4f177cd2acaed5192a492b0abcef7c4de5cfe3a7eaca0794d86471f",
+    "src/dutchman/vivado/runtime/checks.tcl": "90f25df7af1a700e27b406dbb89d498297a70aa6684c8fa2eccac87e2cde71c0",
+    "src/dutchman/vivado/runtime/observations.tcl": "6c9394cc80df3e69f376229511ab35ff19e3dc41640f60b673996b682272d959",
+    "src/dutchman/vivado/templates/inspect.tcl.j2": "beebc2f7330a462aa67bc493811ffcb28a7cceb0b964345d89c32adb46fa2a2b",
+    "src/dutchman/vivado/templates/ip_package.tcl.j2": "a2361feffac69b5f566e4d54353ac34b7a2c87913b78ade887aa75899cb3a42f",
+    "src/dutchman/vivado/templates/operation.tcl.j2": "cbf947209db2d40f57510b16ab239921e1827709b5e1aa66fcfaa6fea451664a",
+    "src/dutchman/vivado/templates/project.tcl.j2": "3ea803d4cd5bb02589df22bd99ab61eb7a3714326e3e340e7dbf959f228ccec2",
+    "src/dutchman/vivado/templates/xsa.tcl.j2": "f4b8c2b5a00dbccb2c48dde30b7af285c849d2f9619f84c8b3803f195712551f",
+    "src/dutchman/workspace.py": "b6608c971185c53da2095095710a23ca312ea627740036ec887dbc0f73afac1a",
+    "tests/conftest.py": "176686283055697c8e68f81cb458bead1c944ca8a288069e7e42aa4713193b97",
+    "tests/integration/aimbot_baseline.tcl": "a5cd818678e0ff4d28bb137ec9d6be28d3aed09d7c2b385dd9d9bce8999a2020",
+    "tests/integration/conftest.py": "8ca834b8f321b714ee22d7213ee9853dbfd33b716c4ed847924c0370ec8816c9",
+    "tests/integration/native_project_probe.tcl": "f12d02ea4868ae6e51268f12027b5cc458f7de7b7d3d186b68a8d5e370969151",
+    "tests/integration/test_aimbot_equivalence.py": "037827deafb2ceec24230ae8bce2652ec81a0e02b58f5f90c3defa3ba1a15c15",
+    "tests/integration/test_vivado_ip.py": "7458b03760c9b11450cf3f58df96c479ef01fe15e9d7bb01ed1dccfa175563f9",
+    "tests/integration/test_vivado_project.py": "dce1a30e4b964f09de5bc11b732e6361d545ac21c2fd9a30ee68b7607e661b48",
+    "tests/unit/test_artifacts_and_execution.py": "50be214d59af4a9ec411c805e8d69a03fc922e6538ce2a1b90b2066680d99bb3",
+    "tests/unit/test_cli_and_process.py": "9f8cf043537f83b6dbde3592640be180cd32ad51ca7a71d0209ad887ec2bd3c8",
+    "tests/unit/test_components.py": "984863763002d5b9baf195b9554576097813e0dfbb1b31c3dbc199dc422f0add",
+    "tests/unit/test_exported_bd.py": "07001649c7c693c23a6ce5ee64fad35d8718228a09773eb67d995f8e0283b1ee",
+    "tests/unit/test_model_and_sources.py": "778000e73da761f54b021f8265564678039eb79b8f55455cc9e183ea240bebf8",
+    "tests/unit/test_packaging_and_rendering.py": "374e00eb2bed5e4e69d58a1824ebaa3234ddc4665ae30b22622e7e2c381c4b49",
+    "tests/unit/test_provenance.py": "8521239e348d54eacd9cf6ae4c12c2c46f2094fdf327281ee57c595322cbbd85",
+    "tests/unit/test_quoting.py": "0ed0a0f104b8ea2b6ce5404f0a1f72a015e49876440a432bafc4378ed4456b23",
+    "tests/unit/test_workspace_and_generation.py": "b62981e20a43a8f701e45523f04183b094a7bb773139eabd4c3b110f7d61b77f"
+  },
+  "source_state": "uncommitted worktree after documentation baseline",
+  "xsa_sha256": {
+    "build/qualification/phase-1/test_aimbot_export_matches_ver0/aimbot-snapshot/build/baseline/baseline.xsa": "1d7e9d8518acb60aaf6813357206a1a0bc2eb46e793fea707f7599be79a45f44",
+    "build/qualification/phase-1/test_aimbot_export_matches_ver0/aimbot-snapshot/build/dutchman/artifacts/hardware/xsa/no-bitstream/design.xsa": "17ff1ddd98f4f61a7a1202b8eabf2984a9c5dc55f65908d61b5a73114fceb297",
+    "build/qualification/phase-1/test_aimbot_export_matches_ver0/aimbot-snapshot/build/dutchman/attempts/xsa/no-bitstream/ba88eada4f554948b1bee8819129156f/results/design.xsa": "17ff1ddd98f4f61a7a1202b8eabf2984a9c5dc55f65908d61b5a73114fceb297",
+    "build/qualification/phase-1/test_two_projects_consume_owne0/native consumer with spaces/build/first/artifacts/hardware/xsa/no-bitstream/design.xsa": "055c7c55e6226010c3f08394ad5682afbb90c094face7f47d3117b22445c73d5",
+    "build/qualification/phase-1/test_two_projects_consume_owne0/native consumer with spaces/build/first/attempts/xsa/no-bitstream/42b2141b4b9a4950920d8f3213449a1b/results/design.xsa": "055c7c55e6226010c3f08394ad5682afbb90c094face7f47d3117b22445c73d5",
+    "build/qualification/phase-1/test_two_projects_consume_owne0/native consumer with spaces/build/second/artifacts/hardware/xsa/no-bitstream/design.xsa": "2618e7d1a2168806b1af25f824c935f4f4b146aede11654daf77e1b05fd87b56",
+    "build/qualification/phase-1/test_two_projects_consume_owne0/native consumer with spaces/build/second/attempts/xsa/no-bitstream/008c13acd9a84bae80a9041c0b6d03e3/results/design.xsa": "19d3f6fad45710cae187a44b7b7c2aac5fd4efc169f4b408cb3a66aee718621b",
+    "build/qualification/phase-1/test_two_projects_consume_owne0/native consumer with spaces/build/second/attempts/xsa/no-bitstream/c6ead99acf8d4be08d529c010264e47f/results/design.xsa": "2618e7d1a2168806b1af25f824c935f4f4b146aede11654daf77e1b05fd87b56"
+  }
+}

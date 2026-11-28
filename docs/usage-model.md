@@ -1,6 +1,6 @@
 # Usage model
 
-Proposed CLI revised 2026-11-04. Commands below are not implemented. One `build.sh` entry point serves normal builds, optional offline generation, and diagnostics. [Phase 1](phase-1.md) defines the initial files and implementation slices.
+CLI revised 2026-11-04. Phase 1 implements all subcommands below for `project` and `xsa --include-bitstream=0`; aggregate hardware/software goals and stage controls remain planned. One `build.sh` entry point serves normal builds, optional offline generation, and diagnostics. [Phase 1](phase-1.md) defines the initial files and implementation slices.
 
 ## Consumer integration
 
@@ -17,7 +17,7 @@ consumer/
   build/<label>/                 ignored, disposable workspace
 ```
 
-Directory names and discovery roots are configurable. Project/component paths resolve relative to their manifests. The wrapper selects the consumer root from its own location, so another caller cwd cannot select a different consumer accidentally. Direct use of Dutchman's launcher accepts global `--consumer-root` before the subcommand.
+Phase 1 discovers `dutchman.toml` at the consumer root, `prj/*/`, and `projects/*/`. `--project` also accepts a consumer-relative manifest path for other layouts. Project/component paths resolve relative to their manifests. The wrapper selects the consumer root from its own location, so another caller cwd cannot select a different consumer accidentally. Direct use of Dutchman's launcher accepts global `--consumer-root` before the subcommand.
 
 ## One-shot builds and repeated work
 
@@ -60,11 +60,11 @@ Canonical form is `./build.sh <command> [options]`. Use `--help` at the top leve
 
 Build/generate/plan take request selectors; status/inspect/clean require an existing `--label`. Planning a new label needs project/target but does not create it. `inspect --kind context --operation project` selects the saved typed rendering context. Supported inspection/status/plan results have a versioned `--json` form; invalid input and failures use stable categories. JSON support does not imply a dedicated agent service.
 
-Initial controls include `--profile`, positive `--jobs`, `--include-bitstream=0|1`, and explicit named local `--component-override name=path` selections. Override paths resolve against the consumer root. Exact project native settings remain in versioned manifests. Unsupported goals/options fail clearly before execution; later stage controls use `--to` and `--restart` at qualified boundaries.
+Labels/project/component names use letters, digits, underscores, and hyphens, starting with a letter. Initial controls include `--profile`, positive `--jobs`, `--include-bitstream=0|1`, and explicit named local `--component-override name=path` selections. Override paths resolve against the consumer root. `--jobs` is validated and recorded; Phase 1 launches no synthesis/implementation runs to schedule. Exact project native settings remain in versioned manifests. Unsupported goals/options fail clearly before execution; later stage controls use `--to` and `--restart` at qualified boundaries.
 
 ## Goals and XSA
 
-| Goal | Intended outcome |
+| Goal | Intended outcome (only `project` and XSA mode `0` execute in Phase 1) |
 | --- | --- |
 | `project` | Selected component packages, Vivado project, BD/products/wrapper. |
 | `xsa` | One export operation, controlled by bitstream inclusion. |
@@ -72,7 +72,7 @@ Initial controls include `--profile`, positive `--jobs`, `--include-bitstream=0|
 | `sw` | XSA without bitstream, platform/domain/BSP, selected/default apps; no P&R. |
 | `all` | Compatible hardware and selected/default software products. |
 
-`include_bitstream` defaults to `0` for explicit XSA requests and changes prerequisites and archive contents. Mode `0` needs project preparation; mode `1` needs a matching completed bitstream. Both exports can coexist with separate receipts/products. There is no separate metadata-export goal.
+`include_bitstream` defaults to `0` for explicit XSA requests and changes prerequisites and archive contents. Mode `0` needs project preparation; mode `1` needs a matching completed bitstream. The full design permits both exports with separate receipts/products; mode `1` arrives in Phase 2. There is no separate metadata-export goal.
 
 Aggregate goals derive their modes: `sw` consumes mode `0`, `hw` requires mode `1`, and `all` ensures both declared branches with compatible hardware lineage. Contradictory overrides fail. Hardware-only projects may use `all` without applications. An explicit external XSA is a hashed software-only input. Building never implies deployment.
 
@@ -92,11 +92,28 @@ build/<label>/artifacts/
   manifest.json
 ```
 
-Status prints exact paths and producing identities. Platforms initially remain at their valid generated workspace paths, with exact `.xpfm` locations recorded. Disposable means recreatable from source definitions and provisioned dependencies; retaining the workspace enables incremental reuse/resume.
+Phase 1 creates only the IP and no-bitstream XSA entries above. `artifacts/manifest.json` is the single authoritative current-success pointer map; immutable receipts retain producing identities and hashes. Status prints exact product paths and generation identity. Planned Vitis platforms initially remain at their valid generated workspace paths, with exact `.xpfm` locations recorded. Disposable means recreatable from source definitions and provisioned dependencies; retaining the workspace enables incremental reuse/resume.
 
 Inspect resolved component graphs, ordered source groups, include precedence/private/exported headers, macro definitions, effective conditions, origins, and selection reasons. Native adapters reject unsupported scoping or conflicts. Dependency intent, exact pinned/path selection, and dirty working content remain separate. Local overrides are explicit recorded request fields. Normal builds do not fetch dependencies or update versions.
 
 Explicit setup provisions an ignored host environment and pinned dependencies. Ignored local tool configuration supplies vendor executable/settings paths; `DUTCHMAN_PYTHON` may select an already provisioned host interpreter. The launcher never installs packages. Host and vendor Python remain separate. GUI edits are retained only by exporting them into versioned inputs.
+
+## Result and exit contract
+
+`--json` emits one schema-1 result or failure object on stdout. Build progress goes to stderr; complete native output remains in per-attempt logs. Successful builds return operation actions, receipt paths, and product paths. Errors include `category`, `message`, and available operation/attempt/log context.
+
+| Exit | Category |
+| --- | --- |
+| 0 | Success |
+| 2 | `invalid-request` |
+| 3 | `tool-unavailable` |
+| 4 | `unsupported-capability` |
+| 5 | `native-failure` |
+| 6 | `quality-failure` |
+| 7 | `invalid-artifact` |
+| 8 | `workspace-busy` |
+| 9 | `stale-input` |
+| 130 | `interrupted` |
 
 ## Later workflows
 

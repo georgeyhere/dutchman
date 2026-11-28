@@ -3,3 +3,7 @@ __pycache__/
 .venv/
 build/
 .dutchman.local.toml
+*.egg-info/
+.pytest_cache/
+dist/
+examples/zybo-z7-20-minimal/deps/vivado-boards/

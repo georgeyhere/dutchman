@@ -1,8 +1,8 @@
 # Implementation plan and task tracker
 
-> **Interface revision, 2026-11-04:** One `build.sh` entry point handles normal one-shot builds, optional offline generation, and diagnostics. Labeled workspaces, automatic resolution/generation, ordered source inputs, and the concrete Phase 1 file layout are reflected below. Implementation task IDs and completion states are unchanged.
+> **Interface revision, 2026-11-04:** One `build.sh` entry point handles normal one-shot builds, optional offline generation, and diagnostics. Labeled workspaces, automatic resolution/generation, ordered source inputs, and the concrete Phase 1 file layout are reflected below. Phase 1 is implemented and qualified; full-scope task completion is recorded below.
 
-Planning baseline: 2026-10-31. Hardware-first roadmap selected by the user: 2026-11-02. This file owns task state; datashard retains requirements, evidence, decisions, and links here. All implementation milestones are **not started**. Existing reference scripts and API probes are design evidence, not a working generator or qualified build flow.
+Planning baseline: 2026-10-31. Hardware-first roadmap selected by the user: 2026-11-02. This file owns task state; datashard retains requirements, evidence, decisions, and links here. Phase 1 milestones **M1.0–M1.3 are complete** for the qualified slice. Phases 2 onward are not started. The [qualification record](evidence/phase-1/qualification.md) and [support matrix](evidence/phase-1/support-matrix.md) distinguish real native evidence from illustrative later-stage scripts.
 
 ## Direction and finish line
 
@@ -16,7 +16,7 @@ The implementation order is project/component definition and generation → clea
 
 ### Phase 1 — Working project generation
 
-Detailed work order, interfaces, fixture design, and acceptance matrix: [Phase 1 implementation proposal](phase-1.md). [Project/component ownership](project-model.md) and one parameterized `xsa` operation precede script generation. Phase 1 supports project generation and XSA mode `0`; Phase 2 adds hardware/mode `1`.
+Detailed work order, interfaces, fixture design, and acceptance matrix: [Phase 1 implementation detail](phase-1.md). [Project/component ownership](project-model.md) and one parameterized `xsa` operation precede script generation. Phase 1 supports project generation and XSA mode `0`; Phase 2 adds hardware/mode `1`.
 
 - **M1.0: Project and component model.** Define one hardware image plus software per project, multiple projects per repository, shared typed RTL/IP components, and their dependencies. Parse complete manifests before target selection; software sections do not block hardware commands.
 - **M1.1: Runnable reference consumer.** Create a minimal Zybo PS/UART design with versioned inputs and pinned dependencies. Qualify no-display Vivado startup, project/BD creation, generated products, wrappers, and XSA export without bitstream on the installed 2025.2 release. Record exact tool builds, prerequisites, and native commands.
@@ -110,12 +110,14 @@ Python owns configuration, orchestration, and focused Tcl/Vitis generation; narr
 Qualify each vendor operation before implementing a large layer around it. This work package is delivered incrementally: project/XSA mode `0` in Phase 1, clean hardware in Phase 2, continuation/reset in Phase 3, and firmware in Phase 4. The user selected hardware first; firmware qualification is not a prerequisite for the hardware milestones.
 
 - [ ] D001: Capture exact installed Vivado/Vitis builds, host prerequisites, supported ARM compiler, and required licenses. Confirm no-display startup. Record results in a support matrix.
-- [ ] D002: Recreate a minimal Zybo PS + UART hardware design using authored Tcl in a disposable output directory. Validate BD, wrappers, generated products, PS clocks/DDR/UART configuration, and fixed XSA export.
+- [x] D002: Recreate a minimal Zybo PS + UART hardware design using authored Tcl in a disposable output directory. Validate BD, wrappers, generated products, PS clocks/DDR/UART configuration, and fixed XSA export.
 - [ ] D003: Using the existing aimbot XSA as an explicitly external spike input, create a fresh 2025.2 standalone Cortex-A9 platform/domain, configure UART stdout, build BSP and a hello-world ELF, reopen, and rebuild without GUI. This XSA is not accepted as Dutchman's default handoff.
 - [ ] D004: Verify actual Vitis success/failure return values, generated `.xpfm`/ELF paths, source import/update/delete behavior, linker settings, and client/server cleanup. Intentionally break C input to verify nonzero failure propagation.
 - [ ] D005: Demonstrate native synth → place → route → bit progression across separate Vivado sessions. Test step reset from place/route, checkpoint preservation, disabled physopt, failed runs, and interruption. Distinguish API existence from supported resume semantics.
 - [x] D006: Record the Python-led generation direction and draft the capability inventory and illustrative TOML specimen.
 - [ ] D007: Validate the proposed platform/domain/app/fileset schema against aimbot needs and the installed vendor APIs; prove XSA without bitstream → BSP/ELF without P&R in the independent adapter spike.
+
+**Phase 1 evidence:** D002 passes project/products/wrapper and XSA checks without runs. D001 remains partial: the support matrix records the exact Vivado/host build and no-display behavior; Vitis/compiler/license qualification remains Phase 4. D007 software structure is parsed now, but its BSP/ELF recipe is unqualified.
 
 **Qualification gates:** D001/D002 establish the Phase 1 hardware recipe; the clean-build portion of D005 supports Phase 2 and its continuation/reset matrix completes in Phase 3. D003/D004/D007 establish the Phase 4 firmware/XSA-mode-0 recipe. The whole work package need not finish before other implementation starts. Fail unsupported operations clearly rather than building around unproven assumptions; do not rewrite the video design to make a spike pass.
 
@@ -124,16 +126,18 @@ Qualify each vendor operation before implementing a large layer around it. This 
 Depends on the relevant M0 findings. Covers R01–R02, R12–R13, R24–R27, Q02–Q05, Q07–Q08.
 
 - [ ] D010: Implement the named fileset/source-group/native-property/platform-domain-app schema, effective configuration, manifest-relative/consumer-relative paths, profile/app selection, recorded request overrides and automatic manifest refresh, tool settings discovery, and host/vendor Python separation. Supply a lean pinned bootstrap path.
-- [ ] D011: Implement one thin `build.sh` launcher, a consumer forwarding wrapper, and Python subcommands for build/generate/list/doctor/plan/status/inspect/clean. Normal builds resolve/generate automatically. Version the basic JSON boundary and exit categories; verify multiple goals and parallel invocations cannot race a label.
-- [ ] D012: Implement a small dependency planner, ordered input inventory/identity, label ownership, stable locks outside disposable labels, immutable generation records with an atomic current pointer, artifact freshness, atomic publication and safe clean. Native vendor runs remain authoritative; defer a general cache/scheduler.
-- [ ] D013: Implement local locking and owned subprocess lifecycle, cancellation, orphan detection/adoption policy, and failure preservation. Keep mutation out of plan/status.
+- [x] D011: Implement one thin `build.sh` launcher, a consumer forwarding wrapper, and Python subcommands for build/generate/list/doctor/plan/status/inspect/clean. Normal builds resolve/generate automatically. Version the basic JSON boundary and exit categories; verify multiple goals and parallel invocations cannot race a label.
+- [x] D012: Implement a small dependency planner, ordered input inventory/identity, label ownership, stable locks outside disposable labels, immutable generation records with an atomic current pointer, artifact freshness, atomic publication and safe clean. Native vendor runs remain authoritative; defer a general cache/scheduler.
+- [x] D013: Implement local locking and owned subprocess lifecycle, cancellation, orphan detection/adoption policy, and failure preservation. Keep mutation out of plan/status.
 - [ ] D014: Add meaningful vendor-free tests for config failures, file additions/deletions, dirty dependency input, graph invalidation, explicit later `--to`/`--restart`, artifact corruption, concurrency, cancellation, and path/symlink safety.
 
 - [ ] D015: Implement deterministic per-operation Tcl/Vitis script/request generation, safe value/list encoding, generated artifact retention and rerun commands. Test rendering without tools and qualify scripts against installed tools. `generate` must not start vendor processes.
 - [x] D016: Draft the [concrete generated-Tcl/Python contract](generated-tcl.md) with six reference operation files, two narrow helper candidates, typed context/template examples, result protocol and readability rules. Syntax/helper/escaping and native-property probes are documented; vendor run semantics remain unqualified.
-- [ ] D017: Review the reference output and Python organization with the user, then implement one typed-context → strict-template → readable-script → native-observation vertical slice before expanding the general generator. Verify quoting and error paths with real Tcl; avoid growing a generic DSL or universal stage dispatcher.
-- [ ] D018: Define and structurally validate the full project/component model before generation: one hardware image per project, multiple projects per repository, reusable typed components/dependencies, software bindings, and isolated labeled workspace identity. Include ordered source groups, include/define visibility, fixed source conditions, inspectable resolved contexts, exact dependency identities and explicit local component overrides.
-- [ ] D019: Consume existing IP libraries and package a tiny authored IP into owned complete output using focused native scripts. Verify dependency order, integrity/relocatability, two-project reuse, source immutability, and invalidation before project/catalog creation.
+- [x] D017: Review the reference output and Python organization with the user, then implement one typed-context → strict-template → readable-script → native-observation vertical slice before expanding the general generator. Verify quoting and error paths with real Tcl; avoid growing a generic DSL or universal stage dispatcher.
+- [x] D018: Define and structurally validate the full project/component model before generation: one hardware image per project, multiple projects per repository, reusable typed components/dependencies, software bindings, and isolated labeled workspace identity. Include ordered source groups, include/define visibility, fixed source conditions, inspectable resolved contexts, exact dependency identities and explicit local component overrides.
+- [x] D019: Consume existing IP libraries and package a tiny authored IP into owned complete output using focused native scripts. Verify dependency order, integrity/relocatability, two-project reuse, source immutability, and invalidation before project/catalog creation.
+
+**Phase 1 evidence:** [46 host tests and three native scenarios](evidence/phase-1/qualification.md) cover the completed tasks. D010 is partial (full schema and hardware path implemented; vendor software/app execution later). D014 retains its explicit later-stage control cases; D015 retains Vitis generation. D013 uses conservative orphan refusal, not automatic adoption. Recovery and the full hardware concurrency matrix remain Phase 3.
 
 **Gate:** two fixture consumers work from different directories, including spaces; dry planning does not require vendor tools; failure and parallel invocation cannot publish false success or delete source files.
 
@@ -141,10 +145,12 @@ Depends on the relevant M0 findings. Covers R01–R02, R12–R13, R24–R27, Q02
 
 Delivered in Phase 1 alongside the relevant M1 foundation and D002. Covers R03–R04 and the project portion of R14.
 
-- [ ] D020: Implement generated focused Vivado scripts plus a small request/result protocol and live-query helpers, controlled batch environment, Tcl exception/nonzero-return handling, and generated workspace ownership.
-- [ ] D021: Configure declared part, board/IP repositories, HDL/file sets, XDC ordering, top, compile order, and hooks. Fail on missing files, unavailable IPs, or wrong board/part.
-- [ ] D022: Support both exported and authored BD Tcl, remote/managed BD discovery, validation, output generation, and wrapper path discovery. Publish an inventory/address-map report.
-- [ ] D023: Recreate aimbot's existing BD unchanged in an isolated directory using its pinned Digilent dependencies. Compare cells, ports, clocks/resets, address map, constraints, and top against a captured baseline.
+- [x] D020: Implement generated focused Vivado scripts plus a small request/result protocol and live-query helpers, controlled batch environment, Tcl exception/nonzero-return handling, and generated workspace ownership.
+- [x] D021: Configure declared part, board/IP repositories, HDL/file sets, XDC ordering, top, compile order, and hooks. Fail on missing files, unavailable IPs, or wrong board/part.
+- [x] D022: Support both exported and authored BD Tcl, remote/managed BD discovery, validation, output generation, and wrapper path discovery. Publish an inventory/address-map report.
+- [x] D023: Recreate aimbot's existing BD unchanged in an isolated directory using its pinned Digilent dependencies. Compare cells, ports, clocks/resets, address map, constraints, and top against a captured baseline.
+
+**Phase 1 evidence:** the authored two-project reference and the unchanged aimbot export pass. Native source/constraint membership, cell/configuration properties, connectivity, addressing, and run states match the independent aimbot baseline with zero normalized differences. See [qualification](evidence/phase-1/qualification.md).
 
 **Gate:** `build.sh build --target project` works headlessly for a minimal independent consumer and the aimbot design. Repeated calls reuse valid state; BD errors fail clearly. No design upgrade occurs implicitly.
 
@@ -155,7 +161,7 @@ Delivered across Phases 2–3 after project recreation, with early export of XSA
 - [ ] D030: Implement synth, opt, place, optional physopt, route, and bit using the qualified native run mapping. Expose jobs and declared run settings.
 - [ ] D031: Implement cross-session continuation, automatic native-state resume, `--to`, and qualified explicit `--restart` stage reset. Reconcile receipts with native state and artifacts after interruption or lost publication.
 - [ ] D032: Collect checkpoints, utilization, timing, routing, and DRC evidence; enforce quality policy and explicit waivers. Resolve aimbot's recorded PS DDR warnings before migration acceptance.
-- [ ] D033: Implement one `xsa` operation with `include_bitstream=0|1`, flag-dependent prerequisites, mode-specific identities/outputs, atomic publication, XSA/bit association, hashes/provenance, and a stable handoff. Mode `0` begins in Phase 1; mode `1` is qualified in Phase 2.
+- [ ] D033: **Partial: mode `0` implemented and qualified in Phase 1.** Implement one `xsa` operation with `include_bitstream=0|1`, flag-dependent prerequisites, mode-specific identities/outputs, atomic publication, XSA/bit association, hashes/provenance, and a stable handoff. Mode `0` begins in Phase 1; mode `1` is qualified in Phase 2.
 - [ ] D034: Execute clean/repeated/interrupted/failed/stale/restarted integration scenarios. Change place settings, XDC, BD/IP inputs, and corrupt outputs to test real invalidation behavior.
 
 **Gate:** `build.sh build --target hw` produces a validated `.bit` and `.xsa`; stop/resume across every advertised stage works in separate processes; no false success or unnecessary synthesis in valid later-stage resumes. A reproducible build here means controlled inputs and traceable outputs, not byte-identical bitstreams.
@@ -234,4 +240,4 @@ Depends on a stable XSA handoff and board/UART access. Covers R17.
 | Repository license and remote | Private remote and initial planning commit exist. License decision precedes any external publication. |
 | Linux backend | Undecided until D080 verifies Zynq-7000 support. |
 
-**Next work:** follow the [Phase 1 implementation slices](phase-1.md#implementation-slices-and-acceptance): model/request/source contracts, native reference recipe, single entry point and state, rendering, execution/publication, components, then aimbot equivalence. Implementation has not started.
+**Next work:** Phase 2, starting with M2.1: qualify clean synthesis → optimization → placement → routing → bitstream on the minimal consumer before adding adapter operations. Then qualify mode-1 XSA, timing/DRC gates and the aimbot handoff. Fine-grained resume/recovery and Vitis remain Phases 3 and 4.

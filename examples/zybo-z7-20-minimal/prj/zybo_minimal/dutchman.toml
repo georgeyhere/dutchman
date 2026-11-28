@@ -1,0 +1,62 @@
+schema = 1
+name = "zybo_minimal"
+description = "Zybo Z7-20 PS7, UART1, and four AXI GPIO LEDs"
+consumer_root = "../.."
+
+[toolchain]
+vivado = "2025.2"
+
+[components.skid_buffer]
+manifest = "../../components/skid_buffer/component.toml"
+
+[filesets.constraints]
+files = ["constr/leds.xdc"]
+
+[hardware]
+part = "xc7z020clg400-1"
+board_part = "digilentinc.com:zybo-z7-20:part0:1.2"
+top = "system_wrapper"
+constraint_sets = ["constraints"]
+source_sets = []
+components = []
+block_designs = [{ name = "system", format = "authored", script = "bd/system.tcl", inputs = [] }]
+
+[hardware.repositories]
+boards = [{ path = "deps/vivado-boards/new/board_files", base = "consumer" }]
+
+[profiles.dev]
+jobs = 2
+threads = 2
+
+[profiles.with_ip]
+jobs = 2
+threads = 2
+
+[profiles.with_ip.hardware]
+components = ["skid_buffer"]
+block_designs = [{ name = "system", format = "authored", script = "../zybo_ip_reuse/bd/system.tcl", inputs = ["bd/system.tcl"] }]
+
+[software.platforms.zybo]
+
+[software.domains.standalone]
+platform = "zybo"
+cpu = "ps7_cortexa9_0"
+os = "standalone"
+
+[software.apps.hello]
+domain = "standalone"
+source_sets = []
+source_mode = "reference"
+
+[provenance]
+allow_dirty = true
+
+[quality]
+# Preserve the pinned board preset's DQS skew values. These narrow waivers allow
+# project/XSA preparation only; physical DDR/board operation is still unqualified.
+critical_warning_waivers = [
+  { id = "PSU-1", reason = "Pinned Digilent PS preset DQS skew; preserve vendor value; board DDR unqualified" },
+  { id = "PSU-2", reason = "Pinned Digilent PS preset DQS skew; preserve vendor value; board DDR unqualified" },
+  { id = "PSU-3", reason = "Pinned Digilent PS preset DQS skew; preserve vendor value; board DDR unqualified" },
+  { id = "PSU-4", reason = "Pinned Digilent PS preset DQS skew; preserve vendor value; board DDR unqualified" },
+]

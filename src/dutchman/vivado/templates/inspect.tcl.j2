@@ -1,0 +1,16 @@
+    set_param board.repoPaths {{ ctx.boards | tcl }}
+    open_project {{ ctx.project_file | tcl }}
+    dutchman::require_project {{ ctx.name | tcl }} {{ ctx.part | tcl }}
+    dutchman::require_property [get_filesets sources_1] top {{ ctx.top | tcl }}
+{% if ctx.board_part %}
+    dutchman::require_property [current_project] BOARD_PART {{ ctx.board_part | tcl }}
+{% endif %}
+    set bd_file [dutchman::require_one [get_files -all {{ ('*/' + ctx.bd.name + '.bd') | tcl }}] "declared block design"]
+    open_bd_design $bd_file
+    dutchman::require_unstarted_runs
+    foreach ip [get_ips -all -quiet] {
+        if {[get_property IS_LOCKED $ip]} { error "Locked IP in existing project: $ip" }
+    }
+    set observed [dutchman::project_observation $bd_file $attempt_dir]
+    close_project
+    dutchman::write_observation $observation_file "inspect" $observed

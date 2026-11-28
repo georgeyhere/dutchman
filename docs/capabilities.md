@@ -1,6 +1,6 @@
 # Dutchman capabilities
 
-This inventory groups Dutchman's requirements and planned delivery. The [spec](spec.md), [project/component model](project-model.md), and [roadmap](plan.md) define behavior and acceptance. Revision: 2026-11-04. The single-entry CLI and detailed first implementation are specified in [usage](usage-model.md) and [Phase 1](phase-1.md). Runtime implementation has not begun.
+This inventory groups Dutchman's requirements and planned delivery. The [spec](spec.md), [project/component model](project-model.md), and [roadmap](plan.md) define behavior and acceptance. Revision: 2026-11-04. The single-entry CLI and detailed first implementation are specified in [usage](usage-model.md) and [Phase 1](phase-1.md). The [support matrix](evidence/phase-1/support-matrix.md) records the implemented Phase 1 subset; this inventory also includes later work.
 
 | ID | Capability | Contract | Delivery |
 | --- | --- | --- | --- |

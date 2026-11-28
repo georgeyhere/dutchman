@@ -1,6 +1,6 @@
 # Requirements
 
-High-level baseline revised 2026-11-04. These requirements describe intended behavior; implementation and migration have not begun. The [technical specification](spec.md) defines the architecture. The [implementation plan](plan.md) tracks delivery; [Phase 1](phase-1.md) details the first implementation.
+High-level baseline revised 2026-11-04. These requirements describe the full intended behavior. The Phase 1 project/IP/XSA-without-bitstream slice is implemented; hardware implementation, firmware, and consumer migration remain later work. The [technical specification](spec.md) defines the architecture. The [implementation plan](plan.md) tracks delivery; [Phase 1](phase-1.md) details the first implementation.
 
 ## Purpose and scope
 
@@ -66,7 +66,7 @@ Initial delivery covers project/components, hardware, XSA, and standalone firmwa
 
 A general remote package/version resolver, shared IP cache, arbitrary build plugins, RTL-parser-based pruning, a BD DSL, automatic IP upgrades, Non-Project Mode, distributed execution, HLS/accelerator packaging, RTOS support, simulation regression extraction, and video algorithm changes are outside initial delivery. Source conditions do not require introducing a general expression language upfront.
 
-Current documentation defines Dutchman directly and remains self-contained. The usage model defines the proposed single-entry CLI; Phase 1 gives the file/module/script layout and first source-schema slice. These are design contracts awaiting implementation and qualification.
+Current documentation defines Dutchman directly and remains self-contained. The usage model defines the single-entry CLI; Phase 1 gives its implemented file/module/script layout and source-schema slice. The [support matrix](evidence/phase-1/support-matrix.md) distinguishes qualified support from the remaining design contracts.
 
 ## Acceptance scenarios
 

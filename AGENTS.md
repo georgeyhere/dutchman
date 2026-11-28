@@ -1,6 +1,6 @@
 # Dutchman working instructions
 
-Read `/home/george/.llms/AGENTS.md` and the planning documents before substantial work. This repository is currently a planning draft; distinguish proposals from tested behavior.
+Read `/home/george/.llms/AGENTS.md` and the planning documents before substantial work. Phase 1 project/IP generation and XSA export without bitstream are implemented and native-qualified. Distinguish that supported slice from later-phase proposals; consult docs/evidence/phase-1/ for exact limits.
 
 Use this repository's `.llmwiki.json` binding (`project_id: dutchman`) with the configured datashard memory root. Read `memory://policy`, search before writing, and preserve evidence. The personal namespace is not this project's store.
 

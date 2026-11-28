@@ -1,0 +1,31 @@
+    create_project {{ ctx.name | tcl }} {{ ctx.project_dir | tcl }} -part {{ ctx.part | tcl }}
+    set_property ip_repo_paths {{ ctx.ip_repos | tcl }} [current_project]
+    update_ip_catalog
+{% for group in ctx.groups %}
+    # Packaging source group: {{ group.origin }}
+{% for file in group.files %}
+    add_files -fileset {{ ('constrs_1' if group.role == 'constraints' else 'sources_1') | tcl }} -norecurse {{ [file.path] | tcl }}
+{% for key, value in file.properties.items() %}
+    set_property {{ key | tcl }} {{ value | tcl }} [get_files {{ [file.path] | tcl }}]
+    dutchman::require_property [get_files {{ [file.path] | tcl }}] {{ key | tcl }} {{ value | tcl }}
+{% endfor %}
+{% endfor %}
+{% endfor %}
+    set_property top {{ ctx.top | tcl }} [get_filesets sources_1]
+    set_property include_dirs {{ ctx.include_dirs | tcl }} [get_filesets sources_1]
+    set_property verilog_define {{ ctx.defines | tcl }} [get_filesets sources_1]
+    update_compile_order -fileset sources_1
+    set package_dir [file join $attempt_dir package]
+    ipx::package_project -root_dir $package_dir -vendor {{ ctx.vlnv[0] | tcl }} -library {{ ctx.vlnv[1] | tcl }} -taxonomy /UserIP -import_files -set_current true
+    set core [ipx::current_core]
+    set_property name {{ ctx.vlnv[2] | tcl }} $core
+    set_property version {{ ctx.vlnv[3] | tcl }} $core
+{% if ctx.script %}
+    source {{ ctx.script | tcl }}
+{% endif %}
+    ipx::check_integrity $core
+    ipx::save_core $core
+    dutchman::require_file [file join $package_dir component.xml]
+    set observed [dict create component {{ ctx.name | tcl }} package $package_dir part [get_property PART [current_project]] tool_version [version -short]]
+    close_project
+    dutchman::write_observation $observation_file "ip" $observed

@@ -1,6 +1,6 @@
 # Technical specification
 
-High-level contract revised 2026-11-04. This specifies behavior to implement and qualify. [Requirements](requirements.md) define acceptance; [research](research.md) records evidence. The [usage model](usage-model.md) defines the proposed CLI and [Phase 1](phase-1.md) supplies its initial implementation layout. All runtime behavior remains to be implemented and qualified.
+High-level contract revised 2026-11-04. This specifies the full behavior and architecture, delivered incrementally. [Requirements](requirements.md) define acceptance; [research](research.md) records evidence. The [usage model](usage-model.md) defines the CLI and [Phase 1](phase-1.md) supplies its initial implementation layout. The Phase 1 project/IP/XSA-without-bitstream slice is implemented and [native-qualified](evidence/phase-1/qualification.md); later-phase operations remain planned.
 
 ## System model and ownership
 
@@ -81,7 +81,7 @@ Dependency intent, exact selection, and working-tree content are separate record
 
 ## Configuration contract
 
-The existing manifest structure remains the starting point; the [project/component examples](project-model.md) and [specimen](../examples/zybo-z7-20/dutchman.toml) illustrate it. The [Phase 1 source-schema slice](phase-1.md#initial-source-schema-slice) proposes the first include/define/condition fields; parser/native qualification freezes their executable support.
+The existing manifest structure remains the starting point; the [project/component examples](project-model.md) and [specimen](../examples/zybo-z7-20/dutchman.toml) illustrate it. The [Phase 1 source-schema slice](phase-1.md#initial-source-schema-slice) defines the implemented include/define/condition fields. The current adapter requires compatible effective include/define settings across directly consumed HDL groups and rejects unsupported scoping.
 
 | Area | Declared information |
 | --- | --- |

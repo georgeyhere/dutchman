@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=80", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dutchman-fpga"
+version = "0.1.0"
+description = "Headless, inspectable Vivado project and XSA builds"
+requires-python = ">=3.10"
+dependencies = ["Jinja2==3.1.6", "tomli==2.2.1; python_version < '3.11'"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+"dutchman.vivado" = ["templates/*.j2", "runtime/*.tcl"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["native: requires explicitly configured Vivado and board/IP dependencies"]

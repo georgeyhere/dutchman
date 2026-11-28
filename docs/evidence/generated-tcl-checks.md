@@ -28,3 +28,7 @@ After this revision, the existing real-Tcl syntax/assertion/observation harness 
 The six illustrative operation files now use `/work/video/build/tpg-dev/`, matching the labeled workspace contract. This revision changes only their path literals. The existing real-Tcl syntax/assertion/observation harness passed again, including a JSON round trip with ASCII controls, Tcl metacharacters, and Unicode. All six missing-argument guards still fail with a usage error before accessing example project paths.
 
 The documentation review checks relative links and section anchors, Markdown fences, TOML/shell snippets, stable requirement/task IDs, and removal of obsolete frontend/workspace conventions from current design documents. No vendor tools were invoked. The single `build.sh` interface, Python modules, and new Phase 1 source-schema fields remain proposals; these checks do not establish a working generator or native build.
+
+## Implemented Phase 1 slice — 2026-11-04
+
+The earlier entries record historical reference-only checks. The working Python/Jinja generator now emits project, native inspection, IP packaging and no-bitstream XSA operations. Its Tcl encoder passes real interpreter round trips; authored/exported BD adapters have separate result contracts. The reference project check now also rejects `3` and unknown exported results. Actual native project/IP/XSA and aimbot comparison evidence is in [Phase 1 qualification](phase-1/qualification.md). Synthesis, placement, restart and XSA-with-bitstream reference candidates remain unqualified.

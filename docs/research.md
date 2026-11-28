@@ -4,6 +4,8 @@ Inspected 2026-10-31. The starting source revision is `f0cf4ca0d5e555f1216d040d0
 
 User scope evidence: `user:2026-10-31:dutchman-headless-soc-build-planning` — separate generic build logic from aimbot, retain one-shot Make commands, support hardware re-entry and XSA, complete the headless firmware path, plan board interaction/Linux, and track Dutchman in datashard. The architecture and milestone split are proposed responses to that request.
 
+The audit below is historical. The [Phase 1 qualification](evidence/phase-1/qualification.md) records the implemented generated flow and a native comparison using these pinned design inputs. Formal migration and hardware implementation remain later work.
+
 ## Existing behavior and gaps
 
 | Observation | Precise source locator | Consequence for Dutchman |
