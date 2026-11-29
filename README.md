@@ -63,6 +63,8 @@ demos that share `common/constr/zybo_leds.xdc`:
 `ps_gpio` needs the
 [Digilent board files](https://github.com/Digilent/vivado-boards) at
 `examples/zybo_demo/deps/vivado-boards` (clone or symlink; it is git-ignored).
+The scripts each demo generates are checked in under
+`examples/zybo_demo/reference-tcl/` for reading.
 
 ```sh
 make -C examples/zybo_demo list

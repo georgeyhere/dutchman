@@ -1,6 +1,7 @@
 import os
 import shutil
 import subprocess
+import sys
 import unittest
 
 from dutchman.config import load_project
@@ -155,3 +156,12 @@ class ExampleScriptsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReferenceTclTests(unittest.TestCase):
+    def test_checked_in_reference_tcl_is_current(self):
+        if not os.path.isdir(os.path.join(EXAMPLES, "deps", "vivado-boards")):
+            self.skipTest("needs the Digilent board files for ps_gpio")
+        proc = subprocess.run([sys.executable, os.path.join(REPO, "tools", "update_reference_tcl.py"),
+                               "--check"], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stdout)

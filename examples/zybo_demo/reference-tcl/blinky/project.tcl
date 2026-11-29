@@ -1,0 +1,25 @@
+# Dutchman stage: project
+# Project: blinky  (<repo>/examples/zybo_demo/blinky/dutchman.toml)
+# Create the Vivado project, add sources, build block designs, write the early XSA.
+#
+# Generated from the project config; edit dutchman.toml, not this file.
+# Rerun by hand from any folder:
+#   vivado -mode batch -notrace -source <repo>/examples/zybo_demo/build/blinky/scripts/project.tcl
+
+set_param general.maxThreads 4
+create_project -force blinky <repo>/examples/zybo_demo/build/blinky/project -part xc7z020clg400-1
+
+# Hook point project.pre: no hooks declared
+
+# HDL sources
+add_files -norecurse -fileset sources_1 [list <repo>/examples/zybo_demo/blinky/rtl/blinky.sv]
+# Constraints, in the order declared
+add_files -norecurse -fileset constrs_1 [list <repo>/examples/zybo_demo/blinky/constr/clock.xdc <repo>/examples/zybo_demo/common/constr/zybo_leds.xdc]
+
+set_property top blinky [current_fileset]
+update_compile_order -fileset sources_1
+
+# Hook point project.post: no hooks declared
+
+close_project
+puts "DUTCHMAN: project finished"
