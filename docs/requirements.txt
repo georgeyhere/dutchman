@@ -1,0 +1,5 @@
+# Documentation build only. Dutchman itself needs nothing beyond Python 3.11+.
+sphinx==8.2.3
+myst-parser==4.0.1
+furo==2025.7.19
+sphinxcontrib-mermaid==1.0.0
