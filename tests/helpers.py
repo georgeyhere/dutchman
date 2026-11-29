@@ -5,7 +5,7 @@ import textwrap
 import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-EXAMPLES = os.path.join(REPO, "examples", "consumer")
+EXAMPLES = os.path.join(REPO, "examples", "zybo_demo")
 
 MINIMAL = """\
 name = "demo"

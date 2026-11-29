@@ -157,7 +157,7 @@ class MakeTests(unittest.TestCase):
             proc = subprocess.run(["make", "--no-print-directory", *args, "list"], cwd="/",
                                   capture_output=True, text=True)
             self.assertEqual(proc.returncode, 0, proc.stderr)
-            self.assertIn("zybo_blinky", proc.stdout)
+            self.assertIn("blinky", proc.stdout)
 
     def test_make_reports_errors_with_nonzero_exit(self):
         proc = subprocess.run(["make", "-C", EXAMPLES, "status"], capture_output=True, text=True)

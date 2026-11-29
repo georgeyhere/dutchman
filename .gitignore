@@ -4,5 +4,5 @@ __pycache__/
 build/
 .dutchman.local.toml
 *.egg-info/
-# Digilent board files for the example consumer; link or clone them locally.
-examples/consumer/deps/vivado-boards
+# Digilent board files for the zybo_demo example; link or clone them locally.
+examples/zybo_demo/deps/vivado-boards

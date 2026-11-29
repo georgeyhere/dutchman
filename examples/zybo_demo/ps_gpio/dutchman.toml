@@ -1,4 +1,4 @@
-name = "zybo_minimal"
+name = "ps_gpio"
 description = "Zybo Z7-20: PS7, UART1 and four AXI GPIO LEDs"
 
 [tools]
@@ -10,7 +10,7 @@ part = "xc7z020clg400-1"
 board_part = "digilentinc.com:zybo-z7-20:part0:1.2"
 
 [repositories]
-boards = ["../../deps/vivado-boards/new/board_files"]
+boards = ["../deps/vivado-boards/new/board_files"]
 
 [sources]
 top = "system_wrapper"

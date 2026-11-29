@@ -108,7 +108,7 @@ class ConfigTests(TempConsumer):
 
 class ExampleConfigTests(unittest.TestCase):
     def test_blinky_example_loads(self):
-        p = load_project(os.path.join(EXAMPLES, "prj/zybo_blinky/dutchman.toml"))
+        p = load_project(os.path.join(EXAMPLES, "blinky/dutchman.toml"))
         self.assertTrue(p.step("phys_opt").enabled)
         self.assertEqual(len(p.step("place").hooks.pre), 1)
         self.assertEqual(len(p.constraints), 2)

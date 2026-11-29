@@ -1,4 +1,4 @@
-name = "zybo_blinky"
+name = "blinky"
 description = "Zybo Z7-20: RTL-only LED counter, with a hook and phys_opt"
 
 [tools]

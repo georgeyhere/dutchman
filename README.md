@@ -42,7 +42,7 @@ script by hand. Every script also starts with that command in a comment.
 
 ## Config
 
-See `examples/consumer/prj/*/dutchman.toml`. Tables: `[tools]`, `[device]`,
+See `examples/zybo_demo/*/dutchman.toml`. Tables: `[tools]`, `[device]`,
 `[repositories]`, `[sources]`, `[build]`, `[project]`, `[synth]`, `[opt]`,
 `[place]`, `[phys_opt]`, `[route]`, `[bitstream]`, `[quality]`, `[platform]`,
 `[apps.*]`. Each step table takes `directive` and `hooks.pre` / `hooks.post`
@@ -52,15 +52,21 @@ starts.
 
 ## Example
 
-`examples/consumer` holds two projects: `zybo_blinky` (RTL only, with a place
-hook and phys_opt) and `zybo_minimal` (Zynq PS7, UART1 and AXI GPIO block
-design). `zybo_minimal` needs the
+`examples/zybo_demo` is laid out like a consumer repo, with two Zybo Z7-20
+demos that share `common/constr/zybo_leds.xdc`:
+
+| Demo | What it builds |
+| --- | --- |
+| `blinky` | RTL only: an LED counter on the 125 MHz clock, with a place hook and phys_opt |
+| `ps_gpio` | Block design: Zynq PS7 with UART1 and an AXI GPIO driving the LEDs, plus early and final XSA |
+
+`ps_gpio` needs the
 [Digilent board files](https://github.com/Digilent/vivado-boards) at
-`examples/consumer/deps/vivado-boards` (clone or symlink; it is git-ignored).
+`examples/zybo_demo/deps/vivado-boards` (clone or symlink; it is git-ignored).
 
 ```sh
-make -C examples/consumer list
-make -C examples/consumer hw PROJECT=zybo_blinky
+make -C examples/zybo_demo list
+make -C examples/zybo_demo hw PROJECT=blinky
 ```
 
 ## Tests

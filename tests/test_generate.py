@@ -140,9 +140,9 @@ class ExampleScriptsTests(unittest.TestCase):
     """Exit gate: the two sample projects generate stable, readable scripts."""
 
     def test_examples_generate_stable_scripts(self):
-        for name in ("zybo_blinky", "zybo_minimal"):
-            cfg = os.path.join(EXAMPLES, "prj", name, "dutchman.toml")
-            if name == "zybo_minimal" and not os.path.isdir(os.path.join(EXAMPLES, "deps", "vivado-boards")):
+        for name in ("blinky", "ps_gpio"):
+            cfg = os.path.join(EXAMPLES, name, "dutchman.toml")
+            if name == "ps_gpio" and not os.path.isdir(os.path.join(EXAMPLES, "deps", "vivado-boards")):
                 continue  # needs the Digilent board files checked out
             p = load_project(cfg)
             first = [s.text for s in generate_all(Layout("/b", p))]
