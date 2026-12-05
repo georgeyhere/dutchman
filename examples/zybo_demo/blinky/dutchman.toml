@@ -2,7 +2,7 @@ name = "blinky"
 description = "Zybo Z7-20: RTL-only LED counter, with a hook and phys_opt"
 
 [tools]
-vivado = "2025.2"
+vivado = "2026.2"
 
 [device]
 part = "xc7z020clg400-1"

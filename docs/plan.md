@@ -21,6 +21,28 @@ The requirements and the phased implementation plan are shared Claude docs:
   remove the old ELF first: a failed build returns 1, Vitis exits 0 and the
   old ELF stays.
 
+## Retarget to Vivado 2026.2 and single-session `make hw` (2026-11-29)
+
+- The qualified version is now 2026.2 (adapter `v2026_2`), on the-closet; the
+  2025.2 adapter is gone. The Phase 0 results above were on 2025.2.
+- `make hw` runs `scripts/<attempt>/hw.tcl`, which sources every stage script
+  in one Vivado session. Stages still write their checkpoints. The project
+  stays open from project to synth, and the routed/placed design stays open
+  from opt to bitstream; opt always reopens synth.dcp, because in project
+  mode `write_hw_platform -include_bit` looks for impl_1's bitstream and
+  fails. `[build] hw_session = "per_stage"` restores one process per stage;
+  single-stage targets always use a fresh process.
+- Measured on the-closet (20 threads, clean build, `make hw`):
+
+  | Demo | per_stage | single | Saved |
+  | --- | --- | --- | --- |
+  | blinky | 250 s | 127 s | 49% |
+  | ps_gpio | 330 s | 234 s | 29% |
+
+  Both modes met timing with identical route WNS/WHS (blinky 5.436/0.252 ns,
+  ps_gpio 3.671/0.098 ns). A bare Vivado start is about 4 s here, so most of
+  the saving is per-process design and part loading, not launch.
+
 ## Phase 1 notes for Phase 2
 
 - `make hw` runs every stage in order each time; skipping unchanged stages is

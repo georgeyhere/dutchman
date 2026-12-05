@@ -2,8 +2,8 @@ name = "ps_gpio"
 description = "Zybo Z7-20: PS7, UART1 and four AXI GPIO LEDs"
 
 [tools]
-vivado = "2025.2"
-vitis = "2025.2"
+vivado = "2026.2"
+vitis = "2026.2"
 
 [device]
 part = "xc7z020clg400-1"

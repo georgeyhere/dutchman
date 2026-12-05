@@ -19,6 +19,7 @@ class ConfigTests(TempConsumer):
         self.assertEqual(p.name, "demo")
         self.assertEqual(p.jobs, 4)
         self.assertTrue(p.require_timing_met)
+        self.assertEqual(p.hw_session, "single")
         self.assertFalse(p.step("phys_opt").enabled)
         self.assertTrue(p.step("place").enabled)
         self.assertEqual(p.rtl, (os.path.join(self.root, "prj/demo/rtl/top.v"),))
@@ -39,10 +40,14 @@ class ConfigTests(TempConsumer):
 
     def test_all_problems_reported_together(self):
         cfg = MINIMAL.replace('part = "xc7z020clg400-1"', "part = 7") + "[build]\njobs = 0\n"
-        probs = self.problems(cfg.replace('vivado = "2025.2"\n', ""))
+        probs = self.problems(cfg.replace('vivado = "2026.2"\n', ""))
         self.assertIn("[tools] vivado: is required", probs)
         self.assertIn("[device] part: must be a string, got an integer", probs)
         self.assertIn("[build] jobs: must be at least 1", probs)
+
+    def test_hw_session_must_be_known(self):
+        self.assertIn("[build] hw_session: must be one of 'single', 'per_stage'",
+                      self.problems(MINIMAL + '[build]\nhw_session = "chained"\n'))
 
     def test_bool_is_not_an_integer(self):
         self.assertIn("[build] jobs: must be an integer, got true/false",

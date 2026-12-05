@@ -3,7 +3,8 @@
 build/<project>/
   scripts/project.tcl, synth.tcl, opt.tcl          shared stages
   scripts/<attempt>/place.tcl ... bitstream.tcl    per-attempt stages
-  logs/<stage>.log, logs/<attempt>/<stage>.log
+  scripts/<attempt>/hw.tcl                          make hw in one session
+  logs/<stage>.log, logs/<attempt>/<stage>.log, logs/<attempt>/hw.log
   project/<project>.xpr                             the Vivado project
   xsa/early.xsa                                     metadata-only XSA
   synth/synth.dcp, opt/opt.dcp                      shared checkpoints
@@ -21,6 +22,9 @@ DEFAULT_ATTEMPT = "default"
 SHARED_STAGES = ("project", "synth", "opt")
 ATTEMPT_STAGES = ("place", "phys_opt", "route", "bitstream")
 STAGES = SHARED_STAGES + ATTEMPT_STAGES
+# The chained script for `make hw`. It covers an attempt, so it lives with the
+# attempt's scripts and logs.
+HW = "hw"
 
 
 def check_attempt(name):
@@ -67,12 +71,12 @@ class Layout:
         return os.path.join(self.stage_dir(stage), f"{stage}_{kind}.rpt")
 
     def script(self, stage):
-        if stage in ATTEMPT_STAGES:
+        if stage in ATTEMPT_STAGES or stage == HW:
             return self.path("scripts", self.attempt, f"{stage}.tcl")
         return self.path("scripts", f"{stage}.tcl")
 
     def log(self, stage):
-        if stage in ATTEMPT_STAGES:
+        if stage in ATTEMPT_STAGES or stage == HW:
             return self.path("logs", self.attempt, f"{stage}.log")
         return self.path("logs", f"{stage}.log")
 

@@ -10,8 +10,14 @@ from dataclasses import dataclass
 from typing import Tuple
 
 from .adapters import adapter_for
-from .layout import ATTEMPT_STAGES, STAGES, Layout
+from .layout import ATTEMPT_STAGES, HW, STAGES, Layout
 from .tcl import quote, tcl_list
+
+# hw.tcl sets this variable before it sources the stage scripts. A stage then
+# keeps its design open for the next stage, and opens its input only when no
+# earlier stage in the same session left it open.
+CHAIN_VAR = "dutchman_chain"
+CHAIN_OPEN = f"if {{![info exists {CHAIN_VAR}]}} {{"
 
 
 @dataclass(frozen=True)
@@ -61,6 +67,17 @@ class _Script:
 
     def text(self):
         return "\n".join(self.lines).rstrip("\n") + "\n"
+
+
+def _open_input(script, command, note):
+    """Open a stage's input, unless hw.tcl's previous stage left it open."""
+    script.add(f"# {note}", CHAIN_OPEN, f"    {command}", "}")
+
+
+def _close_for_next(script, what):
+    """Close at the end of a stage, unless hw.tcl hands the design to the next."""
+    script.add(f"# A chained make hw (hw.tcl) keeps the {what} open for the next stage.",
+               CHAIN_OPEN, "    close_project", "}")
 
 
 def _mkdir(script, *paths):
@@ -134,7 +151,8 @@ def stage_project(layout):
         s.add(f"write_hw_platform -fixed -force -file {quote(layout.early_xsa)}")
         outputs.append(layout.early_xsa)
     s.blank()
-    s.add("close_project", 'puts "DUTCHMAN: project finished"')
+    _close_for_next(s, "project")
+    s.add('puts "DUTCHMAN: project finished"')
     return s, (p.config_path,), tuple(outputs)
 
 
@@ -143,7 +161,9 @@ def stage_synth(layout):
     step = p.step("synth")
     s = _Script(layout, "synth", "Synthesise as a project run, then save a linked checkpoint for opt.")
     _board_repos(s, p)
-    s.add(f"open_project {quote(layout.xpr)}", "set run [get_runs synth_1]")
+    _open_input(s, f"open_project {quote(layout.xpr)}",
+                "In a chained make hw, the project stage left the project open.")
+    s.add("set run [get_runs synth_1]")
     for prop, value in step.args:
         s.add(f"set_property {quote('STEPS.SYNTH_DESIGN.ARGS.' + prop)} {quote(value)} $run")
     s.blank()
@@ -164,7 +184,12 @@ def stage_synth(layout):
     _mkdir(s, layout.stage_dir("synth"))
     s.add(f"write_checkpoint -force {quote(layout.checkpoint('synth'))}")
     s.reports("synth")
-    s.add("close_project", 'puts "DUTCHMAN: synth finished"')
+    s.add("# Always close, even in a chained make hw: opt reopens the checkpoint so",
+          "# every later stage works on a checkpoint design outside the project, as",
+          "# a single-stage run does. (In project mode write_hw_platform -include_bit",
+          "# looks for the bitstream of the project's impl_1 run and fails.)",
+          "close_project")
+    s.add('puts "DUTCHMAN: synth finished"')
     return s, (layout.xpr,), (layout.checkpoint("synth"),)
 
 
@@ -182,7 +207,12 @@ def stage_checkpoint_step(layout, stage):
     step = p.step(stage)
     src = layout.routed_input() if stage == "route" else layout.checkpoint(_STEP_INPUT[stage])
     s = _Script(layout, stage, _STEP_SUMMARY[stage])
-    s.add(f"open_checkpoint {quote(src)}")
+    if stage == "opt":
+        s.add("# opt always opens the synth checkpoint; synth closes its project.",
+              f"open_checkpoint {quote(src)}")
+    else:
+        _open_input(s, f"open_checkpoint {quote(src)}",
+                    "In a chained make hw, the previous stage left this design open.")
     s.blank()
     s.hooks(f"{stage}.pre", step.hooks.pre)
     s.blank()
@@ -203,7 +233,8 @@ def stage_bitstream(layout):
     p = layout.project
     hooks = p.bitstream_hooks
     s = _Script(layout, "bitstream", "Write the bitstream and final XSA from the routed checkpoint.")
-    s.add(f"open_checkpoint {quote(layout.checkpoint('route'))}")
+    _open_input(s, f"open_checkpoint {quote(layout.checkpoint('route'))}",
+                "In a chained make hw, route left the routed design open.")
     s.blank()
     s.hooks("bitstream.pre", hooks.pre)
     s.blank()
@@ -257,8 +288,45 @@ def generate(layout, stage):
     return StageScript(stage, layout.script(stage), s.text(), tuple(ins), tuple(outs))
 
 
+def generate_hw(layout, stage_scripts=None):
+    """hw.tcl: every enabled stage in one Vivado session, in order.
+
+    Each stage script still writes its checkpoint and reports; the chain only
+    skips closing the design at the end of one stage and reopening it at the
+    start of the next. The one reopen left is synth.dcp at opt, so that opt
+    and later stages run outside the project, exactly as single-stage runs do.
+    Its outputs are all the stage outputs.
+    """
+    p = layout.project
+    stage_scripts = stage_scripts or [generate(layout, st) for st in stages_for(p)]
+    lines = [
+        f"# Dutchman: make hw in one Vivado session (attempt {layout.attempt})",
+        f"# Project: {p.name}  ({p.config_path})",
+        "# Runs each stage script in order. Each still writes its checkpoint; the",
+        "# design stays open between stages instead of being closed and reopened,",
+        "# except that opt opens the synth checkpoint (see synth.tcl).",
+        "# Set [build] hw_session = \"per_stage\" to run one process per stage.",
+        "#",
+        "# Generated from the project config; edit dutchman.toml, not this file.",
+        "# Rerun by hand from any folder:",
+        f"#   vivado -mode batch -notrace -source {quote(layout.script(HW))}",
+        "",
+        f"set {CHAIN_VAR} 1",
+    ]
+    for sc in stage_scripts:
+        lines += [f'puts "DUTCHMAN: {sc.stage} starting"', f"source -notrace {quote(sc.path)}"]
+    lines.append('puts "DUTCHMAN: hw finished"')
+    outputs = tuple(o for sc in stage_scripts for o in sc.outputs)
+    return StageScript(HW, layout.script(HW), "\n".join(lines) + "\n",
+                       stage_scripts[0].inputs, outputs)
+
+
 def generate_all(layout):
-    return [generate(layout, st) for st in stages_for(layout.project)]
+    """Every stage script, plus hw.tcl when make hw runs as one session."""
+    scripts = [generate(layout, st) for st in stages_for(layout.project)]
+    if layout.project.hw_session == "single":
+        scripts.append(generate_hw(layout, scripts))
+    return scripts
 
 
 def write_scripts(scripts):
