@@ -8,12 +8,12 @@ from environment variables, never from the project config:
     install_root = "/tools/Xilinx"           # each adapter knows its layout below it
 
     [tools.vivado]
-    "2025.2" = "/opt/other/Vivado/bin/vivado"  # optional explicit executable
+    "2026.2" = "/opt/other/Vivado/bin/vivado"  # optional explicit executable
 
 Environment variables win over the file:
     DUTCHMAN_XILINX_ROOT          install root for every version
-    DUTCHMAN_VIVADO_2025_2        explicit vivado executable for 2025.2
-    DUTCHMAN_VITIS_2025_2         explicit vitis executable for 2025.2
+    DUTCHMAN_VIVADO_2026_2        explicit vivado executable for 2026.2
+    DUTCHMAN_VITIS_2026_2         explicit vitis executable for 2026.2
 """
 
 import os

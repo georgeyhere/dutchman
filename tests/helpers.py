@@ -10,7 +10,7 @@ EXAMPLES = os.path.join(REPO, "examples", "zybo_demo")
 MINIMAL = """\
 name = "demo"
 [tools]
-vivado = "2025.2"
+vivado = "2026.2"
 [device]
 part = "xc7z020clg400-1"
 [sources]

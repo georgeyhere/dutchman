@@ -7,6 +7,7 @@
 #   vivado -mode batch -notrace -source <repo>/examples/zybo_demo/build/ps_gpio/scripts/opt.tcl
 
 set_param general.maxThreads 8
+# opt always opens the synth checkpoint; synth closes its project.
 open_checkpoint <repo>/examples/zybo_demo/build/ps_gpio/synth/synth.dcp
 
 # Hook point opt.pre: no hooks declared

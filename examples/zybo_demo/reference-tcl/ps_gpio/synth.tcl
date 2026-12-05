@@ -9,7 +9,10 @@
 set_param general.maxThreads 8
 # Board repositories must be set before a project is created or opened.
 set_param board.repoPaths [list <repo>/examples/zybo_demo/deps/vivado-boards/new/board_files]
-open_project <repo>/examples/zybo_demo/build/ps_gpio/project/ps_gpio.xpr
+# In a chained make hw, the project stage left the project open.
+if {![info exists dutchman_chain]} {
+    open_project <repo>/examples/zybo_demo/build/ps_gpio/project/ps_gpio.xpr
+}
 set run [get_runs synth_1]
 
 # Hook point synth.pre: no hooks declared
@@ -30,5 +33,9 @@ file mkdir <repo>/examples/zybo_demo/build/ps_gpio/synth
 write_checkpoint -force <repo>/examples/zybo_demo/build/ps_gpio/synth/synth.dcp
 report_timing_summary -file <repo>/examples/zybo_demo/build/ps_gpio/synth/synth_timing.rpt
 report_utilization -file <repo>/examples/zybo_demo/build/ps_gpio/synth/synth_utilization.rpt
+# Always close, even in a chained make hw: opt reopens the checkpoint so
+# every later stage works on a checkpoint design outside the project, as
+# a single-stage run does. (In project mode write_hw_platform -include_bit
+# looks for the bitstream of the project's impl_1 run and fails.)
 close_project
 puts "DUTCHMAN: synth finished"

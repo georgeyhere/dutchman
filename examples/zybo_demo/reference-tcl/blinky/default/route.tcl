@@ -7,7 +7,10 @@
 #   vivado -mode batch -notrace -source <repo>/examples/zybo_demo/build/blinky/scripts/default/route.tcl
 
 set_param general.maxThreads 4
-open_checkpoint <repo>/examples/zybo_demo/build/blinky/attempts/default/phys_opt.dcp
+# In a chained make hw, the previous stage left this design open.
+if {![info exists dutchman_chain]} {
+    open_checkpoint <repo>/examples/zybo_demo/build/blinky/attempts/default/phys_opt.dcp
+}
 
 # Hook point route.pre: no hooks declared
 

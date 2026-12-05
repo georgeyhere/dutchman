@@ -9,9 +9,9 @@ import os
 
 from ..errors import DutchmanError
 from .base import ToolAdapter
-from .v2025_2 import Adapter2025_2
+from .v2026_2 import Adapter2026_2
 
-ADAPTERS = {a.version: a for a in (Adapter2025_2(),)}
+ADAPTERS = {a.version: a for a in (Adapter2026_2(),)}
 
 
 def adapter_for(version):

@@ -7,7 +7,10 @@
 #   vivado -mode batch -notrace -source <repo>/examples/zybo_demo/build/ps_gpio/scripts/default/bitstream.tcl
 
 set_param general.maxThreads 8
-open_checkpoint <repo>/examples/zybo_demo/build/ps_gpio/attempts/default/route.dcp
+# In a chained make hw, route left the routed design open.
+if {![info exists dutchman_chain]} {
+    open_checkpoint <repo>/examples/zybo_demo/build/ps_gpio/attempts/default/route.dcp
+}
 
 # Hook point bitstream.pre: no hooks declared
 

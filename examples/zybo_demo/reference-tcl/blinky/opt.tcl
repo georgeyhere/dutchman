@@ -7,6 +7,7 @@
 #   vivado -mode batch -notrace -source <repo>/examples/zybo_demo/build/blinky/scripts/opt.tcl
 
 set_param general.maxThreads 4
+# opt always opens the synth checkpoint; synth closes its project.
 open_checkpoint <repo>/examples/zybo_demo/build/blinky/synth/synth.dcp
 
 # Hook point opt.pre: no hooks declared

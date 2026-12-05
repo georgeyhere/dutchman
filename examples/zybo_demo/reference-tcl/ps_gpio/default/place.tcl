@@ -7,7 +7,10 @@
 #   vivado -mode batch -notrace -source <repo>/examples/zybo_demo/build/ps_gpio/scripts/default/place.tcl
 
 set_param general.maxThreads 8
-open_checkpoint <repo>/examples/zybo_demo/build/ps_gpio/opt/opt.dcp
+# In a chained make hw, the previous stage left this design open.
+if {![info exists dutchman_chain]} {
+    open_checkpoint <repo>/examples/zybo_demo/build/ps_gpio/opt/opt.dcp
+}
 
 # Hook point place.pre: no hooks declared
 

@@ -1,7 +1,10 @@
 # Stand-in for Vivado under plain tclsh: records each Vivado command with its
 # arguments, one Tcl list per line, so tests can check exactly what a generated
-# script would ask Vivado to do. Usage: tclsh fake_vivado.tcl <script> <bd_result>
-lassign $argv script ::bd_result
+# script would ask Vivado to do.
+# Usage: tclsh fake_vivado.tcl <script> <bd_result> [<follow prefix>]
+# A sourced file under <follow prefix> is really run (hw.tcl's stage scripts);
+# any other sourced file (hooks, BD scripts) is only recorded.
+lassign $argv script ::bd_result ::follow
 set ::bd_queries 0
 
 proc record {args} { puts stdout [list CALL {*}$args]; return "" }
@@ -30,7 +33,15 @@ proc get_files args {
 }
 rename source _real_source
 rename file _real_file
-proc source {path} { record source $path; return $::bd_result }
+proc source {args} {
+    set path [lindex $args end]
+    if {$::follow ne "" && [string first $::follow $path] == 0} {
+        record source {*}$args
+        return [uplevel #0 [list _real_source $path]]
+    }
+    record source $path
+    return $::bd_result
+}
 proc file {sub args} {
     if {$sub eq "mkdir"} { record file mkdir {*}$args; return }
     uplevel 1 [list ::_real_file $sub {*}$args]

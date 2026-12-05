@@ -1,8 +1,13 @@
-"""Run one generated script in a fresh tool process, keep its log, report the result."""
+"""Run one generated script in a fresh tool process, keep its log, report the result.
+
+The script is a single stage, or hw.tcl, which chains every stage in the one
+process; its declared outputs are then every stage's outputs.
+"""
 
 import errno
 import fcntl
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -60,6 +65,23 @@ class RunResult:
         return self.returncode == 0 and not self.missing_outputs
 
 
+_MARK = re.compile(r"^DUTCHMAN: (\S+) (starting|finished)\s*$")
+
+
+def failed_stage(log):
+    """In a chained hw log, the stage that started but never finished, if any."""
+    started = None
+    try:
+        with open(log, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = _MARK.match(line)
+                if m:
+                    started = m.group(1) if m.group(2) == "starting" else None
+    except OSError:
+        return None
+    return started
+
+
 def rerun_command(cwd, argv):
     return f"cd {shlex.quote(cwd)} && " + " ".join(shlex.quote(a) for a in argv)
 
@@ -95,6 +117,9 @@ def run_stage(script, layout, vivado, adapter, out=None, environ=None):
         why = (f"exit status {proc.returncode}" if proc.returncode
                else "missing outputs: " + ", ".join(missing))
         print(f"dutchman: {layout.project.name}: {script.stage} FAILED ({why})", file=out)
+        inner = failed_stage(log) if script.stage == "hw" else None
+        if inner:
+            print(f"  stage:  {inner} (the stage running when the session stopped)", file=out)
         print(f"  log:    {log}", file=out)
         print(f"  rerun:  {rerun_command(cwd, argv)}", file=out)
     return result

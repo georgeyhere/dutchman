@@ -5,7 +5,7 @@ import sys
 import unittest
 
 from dutchman.config import load_project
-from dutchman.generate import generate, generate_all, stages_for, write_scripts
+from dutchman.generate import generate, generate_all, generate_hw, stages_for, write_scripts
 from dutchman.layout import Layout
 
 from helpers import EXAMPLES, MINIMAL, REPO, TempConsumer
@@ -45,9 +45,17 @@ class GenerateTests(TempConsumer):
         return generate(self.layout, stage).text
 
     def run_fake(self, stage, bd_result=""):
-        sc = generate(self.layout, stage)
-        write_scripts([sc])
-        proc = subprocess.run([TCLSH, HARNESS, sc.path, bd_result], capture_output=True, text=True)
+        if stage == "hw":
+            scripts = generate_all(self.layout)
+            sc = scripts[-1]
+            write_scripts(scripts)
+            follow = os.path.join(self.layout.root, "scripts") + os.sep
+        else:
+            sc = generate(self.layout, stage)
+            write_scripts([sc])
+            follow = ""
+        proc = subprocess.run([TCLSH, HARNESS, sc.path, bd_result, follow],
+                              capture_output=True, text=True)
         calls = [self._parse(line) for line in proc.stdout.splitlines()]
         return proc.returncode, calls
 
@@ -104,6 +112,54 @@ class GenerateTests(TempConsumer):
             self.assertEqual(rc, 0, f"{stage}: {calls[-1:]}")
             self.assertTrue(calls, stage)
 
+    def test_hw_script_sources_every_stage_in_order(self):
+        hw = generate_hw(self.layout)
+        self.assertEqual(hw.path, self.layout.script("hw"))
+        self.assertIn(os.path.join("scripts", "edh", "hw.tcl"), hw.path)
+        sourced = [line for line in hw.text.splitlines() if line.startswith("source ")]
+        self.assertEqual(len(sourced), len(stages_for(self.p)))
+        for line, stage in zip(sourced, stages_for(self.p)):
+            self.assertIn(generate(self.layout, stage).path.split(os.sep)[-1], line)
+        self.assertIn(self.layout.checkpoint("route"), hw.outputs)
+        self.assertIn(self.layout.bitstream, hw.outputs)
+
+    def test_per_stage_session_has_no_hw_script(self):
+        self.assertEqual(generate_all(self.layout)[-1].stage, "hw")
+        cfg = FULL + "[build]\nhw_session = \"per_stage\"\n"
+        p = load_project(self.project(config=cfg, files=()))
+        stages = [s.stage for s in generate_all(Layout(os.path.join(self.root, "build"), p))]
+        self.assertNotIn("hw", stages)
+
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
+    def test_standalone_stages_open_and_close_their_design(self):
+        names = lambda stage: [c[1] for c in self.run_fake(stage)[1] if c[0] == "CALL"]
+        self.assertIn("open_project", names("synth"))
+        self.assertIn("close_project", names("synth"))
+        self.assertIn("close_project", names("project"))
+        for stage in ("opt", "place", "phys_opt", "route", "bitstream"):
+            self.assertIn("open_checkpoint", names(stage), stage)
+
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
+    def test_hw_chain_keeps_the_design_open_and_writes_every_checkpoint(self):
+        rc, calls = self.run_fake("hw")
+        self.assertEqual(rc, 0, calls[-1:])
+        names = [c[1] for c in calls if c[0] == "CALL"]
+        self.assertEqual(names.count("create_project"), 1)
+        self.assertNotIn("open_project", names)
+        # synth closes its project; opt reopens synth.dcp; nothing else reopens.
+        self.assertEqual(names.count("close_project"), 1)
+        opened = [c[-1] for c in calls if c[1] == "open_checkpoint"]
+        self.assertEqual(opened, [self.layout.checkpoint("synth")])
+        written = [c[-1] for c in calls if c[1] == "write_checkpoint"]
+        self.assertEqual(written, [self.layout.checkpoint(st) for st in
+                                   ("synth", "opt", "place", "phys_opt", "route")])
+        steps = [n for n in names if n in ("launch_runs", "opt_design", "place_design",
+                                           "phys_opt_design", "route_design", "write_bitstream")]
+        self.assertEqual(steps, ["launch_runs", "opt_design", "place_design",
+                                 "phys_opt_design", "route_design", "write_bitstream"])
+        # Hooks are still sourced (recorded), not followed.
+        self.assertIn(["CALL", "source", os.path.join(self.p.root, "hooks", "pre place.tcl")], calls)
+
     @unittest.skipUnless(TCLSH, "tclsh not installed")
     def test_place_hooks_are_sourced_in_order_around_the_step(self):
         rc, calls = self.run_fake("place")
@@ -150,7 +206,7 @@ class ExampleScriptsTests(unittest.TestCase):
             second = [s.text for s in generate_all(Layout("/b", p))]
             self.assertEqual(first, second)
             for text in first:
-                self.assertTrue(text.startswith("# Dutchman stage:"))
+                self.assertTrue(text.startswith(("# Dutchman stage:", "# Dutchman: make hw")))
                 self.assertIn("Rerun by hand", text)
 
 

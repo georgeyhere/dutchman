@@ -1,11 +1,12 @@
 # Dutchman
 
 A headless, modular build flow for Xilinx FPGA and SoC projects. Python reads
-a `dutchman.toml`, validates it and writes one plain Tcl script per stage;
-each stage runs in a fresh batch Vivado. Linux only. Vivado 2025.2 qualified.
+a `dutchman.toml`, validates it and writes one plain Tcl script per stage.
+A single-stage target runs its stage in a fresh batch Vivado; `make hw` runs
+every stage in one Vivado session. Linux only. Vivado 2026.2 qualified.
 
-Status: Phase 1 (foundation). Stage scripts generate and run one at a time;
-`make hw` runs every stage in order. Skipping unchanged stages, named-attempt
+Status: Phase 1 (foundation). Stage scripts generate and run one at a time,
+or chained by `make hw`. Skipping unchanged stages, named-attempt
 status, firmware and the later modules come in Phases 2 to 4.
 
 ## Use it from a project
@@ -30,15 +31,33 @@ install_root = "/tools/Xilinx"
 | `make list` | Lists the projects found under `DUTCHMAN_PROJECTS` |
 | `make generate` | Writes the stage scripts without running any tool |
 | `make project`, `synth`, `opt`, `place`, `phys_opt`, `route`, `bit` | Runs that one stage from the previous stage's output |
-| `make hw` | Runs every stage in order |
+| `make hw` | Runs every stage in order, in one Vivado session (see below) |
 | `make clean` | Empties the project's build folder |
 
 `PROJECT=<name>` or `PROJECT=all` picks projects (one project needs no name;
 `DUTCHMAN_DEFAULT_PROJECT` sets a default). `ATTEMPT=<name>` keeps place,
 phys_opt, route and bitstream outputs for that attempt beside the others.
 
+`make hw` runs a generated `scripts/<attempt>/hw.tcl`, which sources each
+stage script in turn in one batch Vivado. Each stage still writes its
+checkpoint and reports, but the design stays open from one stage to the next
+instead of being closed and reopened, and Vivado starts once. The whole run
+logs to `logs/<attempt>/hw.log`. For a design large enough that holding one
+session through every stage costs too much memory, set
+
+```toml
+[build]
+hw_session = "per_stage"   # default "single"
+```
+
+and `make hw` runs each stage in its own fresh Vivado instead, logging each
+stage separately. Single-stage targets such as `make place` or
+`make route ATTEMPT=x` always use a fresh process and open their input
+checkpoint.
+
 When a stage fails, Dutchman prints its log and the exact command to rerun the
-script by hand. Every script also starts with that command in a comment.
+script by hand (for a failed `make hw` session, also the stage that was
+running). Every script also starts with that command in a comment.
 
 ## Config
 

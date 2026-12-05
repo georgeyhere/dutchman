@@ -21,6 +21,11 @@ NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 # Implementation steps that run from a checkpoint, in flow order.
 CHECKPOINT_STEPS = ("opt", "place", "phys_opt", "route")
 
+# How `make hw` runs the stages: "single" chains them in one Vivado session
+# (hw.tcl), handing the open design from stage to stage; "per_stage" runs each
+# stage in its own fresh process, as single-stage targets always do.
+HW_SESSIONS = ("single", "per_stage")
+
 # synth_design arguments settable on a project synthesis run. Each maps to the
 # run property STEPS.SYNTH_DESIGN.ARGS.<NAME>, using Vivado's own names.
 SYNTH_ARGS = {
@@ -113,6 +118,7 @@ class Project:
     require_timing_met: bool = True
     platform: Optional[Platform] = None
     apps: Tuple[App, ...] = ()
+    hw_session: str = "single"
 
     def step(self, name):
         return self.steps[name]
@@ -308,6 +314,10 @@ def load_project(path):
     if isinstance(jobs, int) and jobs < 1:
         build.problem("jobs", "must be at least 1")
         jobs = 1
+    hw_session = build.string("hw_session", "single")
+    if hw_session not in HW_SESSIONS:
+        build.problem("hw_session", f"must be one of {', '.join(repr(m) for m in HW_SESSIONS)}")
+        hw_session = "single"
     build.finish()
 
     project_table = top.table("project")
@@ -399,5 +409,5 @@ def load_project(path):
         rtl=tuple(rtl), constraints=tuple(constraints), ip=tuple(ip),
         block_designs=tuple(bds), jobs=jobs, project_hooks=project_hooks, steps=steps,
         bitstream_hooks=bitstream_hooks, require_timing_met=require_timing_met,
-        platform=platform, apps=tuple(apps),
+        platform=platform, apps=tuple(apps), hw_session=hw_session,
     )

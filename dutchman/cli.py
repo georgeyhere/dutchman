@@ -4,7 +4,9 @@
                 [--attempt NAME] [--default-project NAME] [--build-dir DIR]
 
 Commands: list, generate, project, synth, opt, place, phys_opt, route, bit, hw,
-clean. sw, all and status arrive in later phases and say so.
+clean. hw runs every stage in one Vivado session through hw.tcl, unless the
+project sets [build] hw_session = "per_stage"; single-stage commands always
+run in their own fresh Vivado. sw, all and status arrive in later phases and say so.
 """
 
 import argparse
@@ -15,7 +17,7 @@ import sys
 from . import adapters
 from .discovery import load_projects, select
 from .errors import DutchmanError
-from .generate import generate, generate_all, stages_for, write_scripts
+from .generate import generate, generate_all, generate_hw, stages_for, write_scripts
 from .layout import DEFAULT_ATTEMPT, STAGES, Layout
 from .local import load_local
 from .runner import ProjectLock, run_stage
@@ -103,8 +105,12 @@ def _run(args, out, environ):
             raise DutchmanError(f"{p.name}: stage '{stages[0]}' is disabled in the config.")
         with ProjectLock(layout.lock, p.name):
             write_scripts(generate_all(layout))
-            for stage in stages:
-                script = generate(layout, stage)
+            if cmd == "hw" and p.hw_session == "single":
+                # One Vivado session runs every stage through hw.tcl.
+                scripts = [generate_hw(layout)]
+            else:
+                scripts = [generate(layout, stage) for stage in stages]
+            for script in scripts:
                 if cmd != "hw":
                     _require_inputs(p, script)
                 result = run_stage(script, layout, vivado, adapter, out=out, environ=environ)

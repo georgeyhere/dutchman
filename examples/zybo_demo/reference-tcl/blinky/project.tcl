@@ -21,5 +21,8 @@ update_compile_order -fileset sources_1
 
 # Hook point project.post: no hooks declared
 
-close_project
+# A chained make hw (hw.tcl) keeps the project open for the next stage.
+if {![info exists dutchman_chain]} {
+    close_project
+}
 puts "DUTCHMAN: project finished"

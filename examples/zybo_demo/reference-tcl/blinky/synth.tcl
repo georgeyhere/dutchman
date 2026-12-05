@@ -7,7 +7,10 @@
 #   vivado -mode batch -notrace -source <repo>/examples/zybo_demo/build/blinky/scripts/synth.tcl
 
 set_param general.maxThreads 4
-open_project <repo>/examples/zybo_demo/build/blinky/project/blinky.xpr
+# In a chained make hw, the project stage left the project open.
+if {![info exists dutchman_chain]} {
+    open_project <repo>/examples/zybo_demo/build/blinky/project/blinky.xpr
+}
 set run [get_runs synth_1]
 set_property STEPS.SYNTH_DESIGN.ARGS.DIRECTIVE Default $run
 set_property STEPS.SYNTH_DESIGN.ARGS.FLATTEN_HIERARCHY rebuilt $run
@@ -30,5 +33,9 @@ file mkdir <repo>/examples/zybo_demo/build/blinky/synth
 write_checkpoint -force <repo>/examples/zybo_demo/build/blinky/synth/synth.dcp
 report_timing_summary -file <repo>/examples/zybo_demo/build/blinky/synth/synth_timing.rpt
 report_utilization -file <repo>/examples/zybo_demo/build/blinky/synth/synth_utilization.rpt
+# Always close, even in a chained make hw: opt reopens the checkpoint so
+# every later stage works on a checkpoint design outside the project, as
+# a single-stage run does. (In project mode write_hw_platform -include_bit
+# looks for the bitstream of the project's impl_1 run and fails.)
 close_project
 puts "DUTCHMAN: synth finished"
