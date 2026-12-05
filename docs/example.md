@@ -9,8 +9,9 @@ constraints file:
 | `blinky` | An RTL-only LED counter on the 125 MHz clock | Globs, shared constraints, synth options, directives, a hook, phys_opt, the timing gate |
 | `ps_gpio` | A block design: Zynq PS7 with UART1 and an AXI GPIO driving the LEDs | Board files, a board part, block designs, early and final XSA, the `[platform]` table for later firmware |
 
-Both were built end to end with `make hw` on Vivado 2025.2 at the Phase 1 exit
-gate, with timing met.
+Both were built end to end with `make hw` on Vivado 2026.2, in one session
+and with one process per stage, with timing met. (The Phase 1 exit gate ran on
+2025.2.)
 
 ## Layout
 
@@ -56,7 +57,7 @@ The project names come from each `dutchman.toml`'s `name`, not from the folder.
 make -C examples/zybo_demo list
 make -C examples/zybo_demo generate PROJECT=all
 
-# needs Vivado 2025.2 (see Getting started for .dutchman.local.toml)
+# needs Vivado 2026.2 (see Getting started for .dutchman.local.toml)
 make -C examples/zybo_demo hw                     # blinky, the default
 make -C examples/zybo_demo hw PROJECT=ps_gpio
 make -C examples/zybo_demo place ATTEMPT=explore  # a second placement attempt
@@ -80,7 +81,7 @@ name = "blinky"
 description = "Zybo Z7-20: RTL-only LED counter, with a hook and phys_opt"
 
 [tools]
-vivado = "2025.2"
+vivado = "2026.2"
 
 [device]
 part = "xc7z020clg400-1"
@@ -152,8 +153,8 @@ name = "ps_gpio"
 description = "Zybo Z7-20: PS7, UART1 and four AXI GPIO LEDs"
 
 [tools]
-vivado = "2025.2"
-vitis = "2025.2"
+vivado = "2026.2"
+vitis = "2026.2"
 
 [device]
 part = "xc7z020clg400-1"

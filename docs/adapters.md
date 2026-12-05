@@ -10,7 +10,7 @@ behaviour.
 
 Xilinx tools change between releases in ways a build system has to care about:
 
-- **Install layout.** 2025.2 installs as `<root>/2025.2/Vivado/bin/vivado`.
+- **Install layout.** 2026.2 installs as `<root>/2026.2/Vivado/bin/vivado`.
   Older releases used `<root>/Vivado/<version>/bin/vivado`.
 - **Command-line flags and environment.** What it takes to run headless and
   never open a GUI.
@@ -27,7 +27,7 @@ versions with a registered adapter are **qualified**. Any other version fails
 before anything runs:
 
 ```text
-dutchman: error: Tool version '2024.1' is not qualified. Qualified versions: 2025.2.
+dutchman: error: Tool version '2024.1' is not qualified. Qualified versions: 2026.2.
 ```
 
 ## The pieces
@@ -41,11 +41,11 @@ classDiagram
         child_environment(environ)
         max_threads(jobs)
     }
-    class Adapter2025_2 {
-        version = "2025.2"
+    class Adapter2026_2 {
+        version = "2026.2"
         executable_under(tool, install_root)
     }
-    ToolAdapter <|-- Adapter2025_2
+    ToolAdapter <|-- Adapter2026_2
 ```
 
 `adapters/base.py`
@@ -53,15 +53,15 @@ classDiagram
   has a default here. Only `executable_under()` has no default, because there
   is no layout every version shares.
 
-`adapters/v2025_2.py`
-: `Adapter2025_2`, which sets `version = "2025.2"` and supplies the 2025.2
+`adapters/v2026_2.py`
+: `Adapter2026_2`, which sets `version = "2026.2"` and supplies the 2026.2
   install layout. It inherits everything else.
 
 `adapters/__init__.py`
 : The registry and the two functions the rest of the code calls:
 
   ```python
-  ADAPTERS = {a.version: a for a in (Adapter2025_2(),)}
+  ADAPTERS = {a.version: a for a in (Adapter2026_2(),)}
 
   def adapter_for(version): ...
   def resolve_executable(tool, version, local, environ=None): ...
@@ -107,7 +107,7 @@ flowchart LR
 stops at the first hit:
 
 1. An explicit path for that tool and version: the environment variable
-   `DUTCHMAN_<TOOL>_<VERSION>` (for example `DUTCHMAN_VIVADO_2025_2`), then
+   `DUTCHMAN_<TOOL>_<VERSION>` (for example `DUTCHMAN_VIVADO_2026_2`), then
    `[tools.<tool>] "<version>" = …` in `.dutchman.local.toml`. If an explicit
    path is set but isn't an executable file, that is an error. Dutchman does
    not fall back, because you said exactly where the tool is.
@@ -118,9 +118,9 @@ If nothing is found, the error lists every path tried and where each setting
 came from, and names the variables you could set:
 
 ```text
-dutchman: error: Cannot find vivado 2025.2.
-  tried: /tools/Xilinx/2025.2/Vivado/bin/vivado (install root from /work/.dutchman.local.toml)
-Set install_root in .dutchman.local.toml, or DUTCHMAN_XILINX_ROOT, or DUTCHMAN_VIVADO_2025_2.
+dutchman: error: Cannot find vivado 2026.2.
+  tried: /tools/Xilinx/2026.2/Vivado/bin/vivado (install root from /work/.dutchman.local.toml)
+Set install_root in .dutchman.local.toml, or DUTCHMAN_XILINX_ROOT, or DUTCHMAN_VIVADO_2026_2.
 ```
 
 Because the install root is version-neutral and each adapter knows its own

@@ -6,7 +6,7 @@
 - Python 3.11 or newer, or Python 3.10 with the `tomli` package. Dutchman has
   no other Python dependencies.
 - GNU Make, since `dutchman.mk` is the interface you call.
-- Vivado 2025.2 to actually build. Generating scripts, listing projects and
+- Vivado 2026.2 to actually build. Generating scripts, listing projects and
   running the tests need no Xilinx tools.
 
 ## Add Dutchman to a repository
@@ -39,7 +39,7 @@ install_root = "/tools/Xilinx"
 
 # Optional: an explicit executable for one version
 [tools.vivado]
-"2025.2" = "/opt/other/Vivado/bin/vivado"
+"2026.2" = "/opt/other/Vivado/bin/vivado"
 ```
 
 Or use environment variables, which win over the file:
@@ -47,8 +47,8 @@ Or use environment variables, which win over the file:
 | Variable | Meaning |
 | --- | --- |
 | `DUTCHMAN_XILINX_ROOT` | Install root for every version |
-| `DUTCHMAN_VIVADO_2025_2` | Explicit `vivado` executable for 2025.2 |
-| `DUTCHMAN_VITIS_2025_2` | Explicit `vitis` executable for 2025.2 |
+| `DUTCHMAN_VIVADO_2026_2` | Explicit `vivado` executable for 2026.2 |
+| `DUTCHMAN_VITIS_2026_2` | Explicit `vitis` executable for 2026.2 |
 
 The lookup order is described in {ref}`finding-the-executable`.
 
@@ -59,7 +59,7 @@ The lookup order is described in {ref}`finding-the-executable`.
 | `make list` | Lists the projects found under `DUTCHMAN_PROJECTS` |
 | `make generate` | Writes the stage scripts without running any tool |
 | `make project`, `synth`, `opt`, `place`, `phys_opt`, `route`, `bit` | Runs that one stage from the previous stage's output |
-| `make hw` | Runs every stage in order |
+| `make hw` | Runs every stage in order, in one Vivado session (`[build] hw_session = "per_stage"` for one process per stage) |
 | `make clean` | Empties the project's build folder |
 
 `sw`, `all` and `status` are reserved. They print which phase brings them and
@@ -83,8 +83,11 @@ by hand:
 ```text
 dutchman: blinky: route FAILED (exit status 1)
   log:    /work/build/blinky/logs/default/route.log
-  rerun:  cd /work/build/blinky/logs/default && /tools/Xilinx/2025.2/Vivado/bin/vivado -mode batch ...
+  rerun:  cd /work/build/blinky/logs/default && /tools/Xilinx/2026.2/Vivado/bin/vivado -mode batch ...
 ```
+
+A failed `make hw` session logs to `logs/<attempt>/hw.log` and also prints
+`stage:` with the stage that was running.
 
 Every generated script also starts with a comment that holds a rerun command,
 so you can open the script, read exactly what Vivado was asked to do, and run

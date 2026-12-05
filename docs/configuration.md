@@ -20,7 +20,7 @@ disagree, the code is right.
 
 | Key | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `vivado` | string | yes | Vivado version, such as `"2025.2"`. Must have an adapter. |
+| `vivado` | string | yes | Vivado version, such as `"2026.2"`. Must have an adapter. |
 | `vitis` | string | no | Vitis version, for the firmware flow |
 
 ## `[device]`
@@ -64,6 +64,7 @@ Either way, the script must create at least one block design.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `jobs` | integer ≥ 1 | 4 | `launch_runs -jobs`, and `general.maxThreads` clamped by the adapter |
+| `hw_session` | `"single"` or `"per_stage"` | `"single"` | How `make hw` runs the stages: in one Vivado session through `hw.tcl`, or each in its own fresh Vivado. Single-stage targets always use a fresh process. See {doc}`stages`. |
 
 ## Step tables and hooks
 
@@ -136,8 +137,8 @@ Machine-local, untracked, in the consumer root. See {doc}`getting-started`.
 install_root = "/tools/Xilinx"
 
 [tools.vivado]
-"2025.2" = "/opt/other/Vivado/bin/vivado"
+"2026.2" = "/opt/other/Vivado/bin/vivado"
 
 [tools.vitis]
-"2025.2" = "/opt/other/Vitis/bin/vitis"
+"2026.2" = "/opt/other/Vitis/bin/vitis"
 ```

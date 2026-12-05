@@ -39,7 +39,7 @@ together.
 .. autoclass:: dutchman.adapters.base.ToolAdapter
    :members:
 
-.. autoclass:: dutchman.adapters.v2025_2.Adapter2025_2
+.. autoclass:: dutchman.adapters.v2026_2.Adapter2026_2
    :members:
 ```
 
@@ -54,7 +54,7 @@ together.
 
 ```{eval-rst}
 .. automodule:: dutchman.generate
-   :members: StageScript, generate, generate_all, stages_for, write_scripts,
+   :members: StageScript, generate, generate_all, generate_hw, stages_for, write_scripts,
              stage_project, stage_synth, stage_checkpoint_step, stage_bitstream
 ```
 
@@ -68,7 +68,7 @@ together.
 
 ```{eval-rst}
 .. automodule:: dutchman.runner
-   :members: run_stage, rerun_command, ProjectLock, RunResult
+   :members: run_stage, failed_stage, rerun_command, ProjectLock, RunResult
 ```
 
 ## `dutchman.errors`

@@ -1,8 +1,10 @@
 # Stages and generated scripts
 
-A build is a fixed sequence of stages. Each stage is one generated Tcl script,
-run in its own Vivado process, that reads the previous stage's output from
-disk and writes its own.
+A build is a fixed sequence of stages. Each stage is one generated Tcl script
+that writes its output to disk. Run on its own (`make place`), a stage starts
+a fresh Vivado and reads the previous stage's output from disk. `make hw` runs
+the stage scripts in one Vivado session instead, keeping the design open
+between them (see [One session for make hw](#one-session-for-make-hw)).
 
 ## The stage sequence
 
@@ -82,7 +84,10 @@ the example, with the paths shortened:
 #   vivado -mode batch -notrace -source /work/examples/zybo_demo/build/blinky/scripts/default/place.tcl
 
 set_param general.maxThreads 4
-open_checkpoint /work/examples/zybo_demo/build/blinky/opt/opt.dcp
+# In a chained make hw, the previous stage left this design open.
+if {![info exists dutchman_chain]} {
+    open_checkpoint /work/examples/zybo_demo/build/blinky/opt/opt.dcp
+}
 
 # Hook point place.pre
 source /work/examples/zybo_demo/blinky/timing/report_before_place.tcl
@@ -105,7 +110,9 @@ The parts:
 - **`set_param general.maxThreads`.** From `[build] jobs`, clamped by the
   adapter to what Vivado accepts.
 - **Input.** `open_checkpoint` for checkpoint stages, `open_project` for
-  synth, `create_project` for project.
+  synth, `create_project` for project. Except at project and opt, the open is
+  skipped when `dutchman_chain` is set, because in a `make hw` session the
+  previous stage left the design open.
 - **Hook points.** `<stage>.pre` before the main command and `<stage>.post`
   after it. Each hook file is `source`d in the order declared, inside the same
   Vivado process, so it sees the open design. A comment marks hook points that
@@ -135,14 +142,16 @@ paths, then:
 6. for block designs, writes `xsa/early.xsa` with
    `write_hw_platform -fixed`. This metadata-only XSA lets firmware build
    before synthesis finishes;
-7. closes the project.
+7. closes the project, unless it runs in a `make hw` session, where synth
+   uses the open project.
 
 ### synth
 
 Opens the `.xpr`, sets the `STEPS.SYNTH_DESIGN.ARGS.*` properties from
 `[synth]`, runs `synth.pre` hooks, then `reset_runs`, `launch_runs -jobs N` and
 `wait_on_runs` on `synth_1`. It checks the run reached 100%, then
-`open_run synth_1` before `synth.post` hooks and `write_checkpoint`.
+`open_run synth_1` before `synth.post` hooks and `write_checkpoint`, then
+closes the project, even in a `make hw` session.
 
 The `open_run` matters. The project run's own checkpoint leaves IP as black
 boxes; the checkpoint written after `open_run` has them linked. This was found
@@ -152,7 +161,8 @@ in the Phase 0 spikes.
 
 The same template for all four: open the input checkpoint, pre hooks, the
 command with an optional `-directive`, post hooks, write the checkpoint and
-reports.
+reports. opt always opens `synth.dcp`; place, phys_opt and route skip the open
+in a `make hw` session.
 
 ### bitstream
 
@@ -171,7 +181,50 @@ The runner treats each stage as a function from input files to output files:
 - After it runs, it succeeded only if Vivado exited 0 **and** every declared
   output exists.
 - A single stage run (`make route`) first checks that its inputs exist.
+- A `make hw` session is one script whose declared outputs are every stage's
+  outputs, so the same rule covers the whole run.
 
 So the files in `build/` always mean what they say. If `route.dcp` is there,
 the last route run succeeded. This contract is also what Phase 3's stage
 skipping will build on.
+
+## One session for make hw
+
+`make hw` writes `scripts/<attempt>/hw.tcl` and runs it in one batch Vivado,
+logging to `logs/<attempt>/hw.log`. The script sets `dutchman_chain` and
+sources each enabled stage script in order:
+
+```tcl
+set dutchman_chain 1
+puts "DUTCHMAN: project starting"
+source -notrace /work/examples/zybo_demo/build/blinky/scripts/project.tcl
+puts "DUTCHMAN: synth starting"
+source -notrace /work/examples/zybo_demo/build/blinky/scripts/synth.tcl
+...
+puts "DUTCHMAN: hw finished"
+```
+
+Each stage still writes its checkpoint and reports, so any stage can be rerun
+on its own afterwards. What the session saves is the Vivado start-up and the
+reopen of the design between stages: the project stays open from project to
+synth, and the design stays open from opt through bitstream.
+
+opt is the one stage that always reopens its input. synth works inside the
+Vivado project, and in project mode `write_hw_platform -include_bit` looks for
+the bitstream of the project's own `impl_1` run and fails. Closing the project
+after synth and opening `synth.dcp` at opt means opt onward run outside the
+project, exactly as single-stage runs do.
+
+On a failure, Dutchman names the stage that was running, from the
+`DUTCHMAN: <stage> starting` and `finished` lines in the log.
+
+Measured with a clean `make hw` of the example projects on Vivado 2026.2:
+
+| Project | One process per stage | One session |
+| --- | --- | --- |
+| blinky | 250 s | 127 s |
+| ps_gpio | 330 s | 234 s |
+
+Both modes produced the same timing results. A large design can hold a lot
+of memory through a long session; set `[build] hw_session = "per_stage"` to
+run each stage in its own process instead.

@@ -20,10 +20,14 @@ One plain script per stage
   There is no shared library of Tcl procs to learn, so you can open
   `build/<project>/scripts/route.tcl` and see exactly what will happen.
 
-One fresh tool process per stage
-: Every stage runs in its own `vivado -mode batch`. Stages hand work to each
-  other only through files on disk: the `.xpr` project and design checkpoints
-  (`.dcp`). A stage can therefore be rerun on its own, by Dutchman or by hand.
+Every stage leaves its result on disk
+: Every stage writes its project or design checkpoint (`.dcp`), and every
+  stage script opens its input from disk when run on its own, so a stage can
+  be rerun alone, by Dutchman or by hand, in a fresh `vivado -mode batch`.
+  `make hw` saves time by running the stage scripts in one Vivado session
+  through a generated `hw.tcl`, which keeps the design open from one stage to
+  the next (see the walk-through below). `[build] hw_session = "per_stage"`
+  runs one process per stage instead.
 
 Config values reach Tcl only through `dutchman/tcl.py`
 : A path with spaces, brackets or `$` signs can never change what a script
@@ -87,7 +91,7 @@ flowchart TD
     generate --> layout
     generate --> tcl
     adapters --> base["adapters/base.py"]
-    adapters --> v["adapters/v2025_2.py"]
+    adapters --> v["adapters/v2026_2.py"]
     v --> base
     config -.-> errors
     runner -.-> errors
@@ -98,7 +102,7 @@ flowchart TD
 
 The layering is simple. `config`, `local` and `toml` turn files into plain
 data. `layout` and `adapters` answer questions about that data ("where does
-the place checkpoint go?", "how do I start Vivado 2025.2?"). `generate` turns
+the place checkpoint go?", "how do I start Vivado 2026.2?"). `generate` turns
 data into text. `runner` turns text into a tool run. `cli` is the only module
 that knows the order of all of these.
 
@@ -215,19 +219,20 @@ sequenceDiagram
     CLI->>Disc: load_projects(root, search paths)
     Disc-->>CLI: [Project(blinky), Project(ps_gpio)] or every problem at once
     CLI->>Disc: select(projects, "blinky")
-    CLI->>Ad: adapter_for("2025.2")
-    CLI->>Ad: resolve_executable("vivado", "2025.2", local settings)
+    CLI->>Ad: adapter_for("2026.2")
+    CLI->>Ad: resolve_executable("vivado", "2026.2", local settings)
     CLI->>Run: take ProjectLock(build/blinky/.lock)
     CLI->>Gen: generate_all(layout) and write_scripts()
-    loop each stage: project, synth, opt, place, phys_opt, route, bitstream
-        CLI->>Gen: generate(layout, stage)
-        CLI->>Run: run_stage(script, layout, vivado, adapter)
-        Run->>Run: delete the stage's old outputs
-        Run->>V: adapter.vivado_batch_command(...)
-        V-->>Run: exit status, log
-        Run->>Run: check every declared output exists
-        Run-->>CLI: RunResult (stop at the first failure)
+    CLI->>Gen: generate_hw(layout)
+    CLI->>Run: run_stage(hw script, layout, vivado, adapter)
+    Run->>Run: delete every stage's old outputs
+    Run->>V: adapter.vivado_batch_command(..., hw.tcl)
+    loop inside Vivado: project, synth, opt, place, phys_opt, route, bitstream
+        V->>V: source the stage script, write its checkpoint
     end
+    V-->>Run: exit status, hw.log
+    Run->>Run: check every stage's declared outputs exist
+    Run-->>CLI: RunResult (names the failed stage)
 ```
 
 Step by step:
@@ -249,17 +254,29 @@ Step by step:
    `adapters.resolve_executable()` finds the `vivado` binary.
 6. **Lock.** `runner.ProjectLock` takes an exclusive `flock` on
    `build/blinky/.lock`, so two builds of the same project can't overlap.
-7. **Generate.** Every stage script is regenerated and written. Only files
-   whose text changed are touched, so their timestamps stay meaningful.
-8. **Run each stage.** For each stage in order, `runner.run_stage()` deletes
-   the stage's previous outputs, starts a fresh Vivado with the adapter's
-   command line and environment, waits, and checks that every declared output
-   now exists. The first failure stops the run, and the rerun command is
-   printed.
+7. **Generate.** Every stage script is regenerated and written, plus
+   `scripts/<attempt>/hw.tcl`, which sources them in order. Only files whose
+   text changed are touched, so their timestamps stay meaningful.
+8. **Run the session.** `runner.run_stage()` runs `hw.tcl` as one script:
+   it deletes every stage's previous outputs, starts one Vivado with the
+   adapter's command line and environment, waits, and checks that every
+   stage's declared outputs now exist. `hw.tcl` sets `dutchman_chain`, so
+   each stage script skips closing its design at the end and reopening it at
+   the start of the next stage. The one exception is opt, which always opens
+   `synth.dcp`: synth closes its project so that opt onward run outside the
+   project, as single-stage runs do. On failure, Dutchman prints the log, the
+   rerun command and the stage that was running, found from the
+   `DUTCHMAN: <stage> starting` lines in `hw.log`.
 
-For a single stage such as `make route`, the loop runs once, and `cli` first
-checks that the stage's inputs exist (for route, the place or phys_opt
-checkpoint). If they don't, it says which earlier stage to run.
+With `[build] hw_session = "per_stage"`, step 8 is a loop instead: each stage
+script runs in its own fresh Vivado, logs to its own file, and the first
+failure stops the run. On the zybo_demo projects the single session was 29 to
+49% faster.
+
+For a single stage such as `make route`, one stage script runs in a fresh
+Vivado, and `cli` first checks that the stage's inputs exist (for route, the
+place or phys_opt checkpoint). If they don't, it says which earlier stage to
+run.
 
 `make generate` stops after step 7 and needs no tools. `make list` stops after
 step 2.

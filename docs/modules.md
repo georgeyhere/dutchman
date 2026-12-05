@@ -43,8 +43,11 @@ It:
    `adapters.adapter_for()`;
 5. handles `clean` and `generate`, which need no tools;
 6. for stage commands and `hw`: resolves the `vivado` executable, takes the
-   project lock, writes all scripts, then runs the requested stages through
-   `runner.run_stage()`, stopping at the first failure.
+   project lock, writes all scripts, then runs them through
+   `runner.run_stage()`. A stage command runs its one script. `hw` runs
+   `hw.tcl` (from `generate.generate_hw()`) as one script, or with
+   `hw_session = "per_stage"` each stage script in turn, stopping at the first
+   failure.
 
 `STAGE_TARGETS` maps Make target names to stage names. The only difference is
 `bit`, which runs the `bitstream` stage.
@@ -130,7 +133,7 @@ list of problems, one per line.
 environment variables taking priority:
 
 - `explicit(tool, version)` returns an explicit executable path from
-  `DUTCHMAN_<TOOL>_<VERSION>` (for example `DUTCHMAN_VIVADO_2025_2`) or from
+  `DUTCHMAN_<TOOL>_<VERSION>` (for example `DUTCHMAN_VIVADO_2026_2`) or from
   `[tools.<tool>]` in the file.
 - `root()` returns the install root from `DUTCHMAN_XILINX_ROOT` or
   `[tools] install_root`.
@@ -217,7 +220,8 @@ double-quoted error message.
 
 ## `runner.py`: running a stage
 
-`run_stage(script, layout, vivado, adapter)` runs one `StageScript`:
+`run_stage(script, layout, vivado, adapter)` runs one `StageScript`, which is
+one stage or the chained `hw.tcl` (whose outputs are every stage's outputs):
 
 1. Deletes the stage's declared outputs, after checking each is inside the
    build folder. A failed run can never leave an older result looking
@@ -230,6 +234,9 @@ double-quoted error message.
    status 0 and nothing missing. Vivado sometimes exits 0 after a failure, so
    the output check matters.
 5. On failure, prints why, the log path, and a `rerun:` line you can paste.
+   For `hw.tcl` it also prints the stage that was running, which
+   `failed_stage(log)` reads from the `DUTCHMAN: <stage> starting` and
+   `finished` markers.
 
 `ProjectLock` is a context manager around an exclusive, non-blocking `flock`
 on `build/<project>/.lock`. A second build of the same project fails at once
