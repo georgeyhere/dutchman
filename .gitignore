@@ -6,3 +6,6 @@ build/
 *.egg-info/
 # Digilent board files for the zybo_demo example; link or clone them locally.
 examples/zybo_demo/deps/vivado-boards
+
+# Sphinx output
+docs/_build/
