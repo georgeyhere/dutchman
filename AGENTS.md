@@ -1,9 +1,11 @@
 # Dutchman working instructions
 
-Read `/home/george/.llms/AGENTS.md` and the planning documents before substantial work. This repository is currently a planning draft; distinguish proposals from tested behavior.
+Read `/home/george/.llms/AGENTS.md` before substantial work. This branch is the ground-up restart. The requirements and the phased implementation plan live in two shared Claude docs; `docs/plan.md` links them and records phase status. Phase 0 (vendor spikes) and Phase 1 (foundation) are done; distinguish what is tested from what later phases propose.
+
+The first implementation attempt is preserved on the `archive/phase1-attempt` branch and in the commits before the restart. It is historical evidence, not a build contract.
 
 Use this repository's `.llmwiki.json` binding (`project_id: dutchman`) with the configured datashard memory root. Read `memory://policy`, search before writing, and preserve evidence. The personal namespace is not this project's store.
 
-Keep generic build logic here and video logic in the consumer. Keep generated vendor workspaces, machine paths, and board connection details out of version control. Update `docs/plan.md` as tasks advance. Review this repository and datashard separately. Do not commit or push without the user's explicit instruction.
+Keep generic build logic here and design logic in the consumer. Keep generated vendor workspaces, machine paths, tool install paths and board connection details out of version control. Update `docs/plan.md` as phases advance. Review this repository and datashard separately. Do not commit or push without the user's explicit instruction.
 
-Adopt Hog features/schema concepts with an independent implementation. Python owns configuration, orchestration, and script generation; generated Tcl and small focused helpers handle live Vivado operations. Do not vendor Hog or make it a runtime backend. See docs/hog-feature-map.md and the revised spec.
+Python owns config parsing and validation, stage selection, script generation and running the tools. Each stage is one plain, readable Tcl file with the Vivado commands visible and no shared proc library; config values reach Tcl only through `dutchman/tcl.py`. Version-specific behaviour lives in `dutchman/adapters/`. `dutchman.mk` is the consumer interface and calls the single entry point `dutchman.py`. Tests run without Xilinx tools: `python3 -m unittest discover -s tests -t tests`.

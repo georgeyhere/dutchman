@@ -1,24 +1,108 @@
 # Dutchman
 
-Headless, resumable AMD/Xilinx SoC builds, reusable as a Git submodule. Hog-inspired features/schema with an independent Python-led script-generation implementation.
+A headless, modular build flow for Xilinx FPGA and SoC projects. Python reads
+a `dutchman.toml`, validates it and writes one plain Tcl script per stage.
+A single-stage target runs its stage in a fresh batch Vivado; `make hw` runs
+every stage in one Vivado session. Linux only. Vivado 2026.2 qualified.
 
-**Status: planning draft, 2026-10-31.** This repository contains requirements and a proposed design; the commands below are the intended interface, not an implemented build system.
+Status: Phase 1 (foundation). Stage scripts generate and run one at a time,
+or chained by `make hw`. Skipping unchanged stages, named-attempt
+status, firmware and the later modules come in Phases 2 to 4.
 
-The first target is a Digilent Zybo Z7-20 (`xc7z020clg400-1`) with Vivado and Vitis 2025.2 on Linux. Dutchman will recreate a Vivado project and block design, build hardware, export an XSA, generate a standalone platform/BSP, and build firmware through Make commands. Later milestones add JTAG/UART interaction, SD boot packaging, and Linux integration.
+## Use it from a project
 
-The consuming project owns its RTL, block-design Tcl, constraints, firmware, board/IP dependencies, and configuration. Dutchman owns orchestration, vendor-tool adapters, build state, and artifact contracts. Aimbot is the first migration target; video behavior stays there.
+```make
+# Makefile in the consumer repo, with Dutchman as a submodule at ./dutchman
+HERE := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
+DUTCHMAN_PROJECTS := prj/*
+include $(HERE)dutchman/dutchman.mk
+```
 
-Read these documents in order:
+Tell Dutchman where the tools are, in an untracked `.dutchman.local.toml`
+beside the Makefile (or set `DUTCHMAN_XILINX_ROOT`):
 
-1. [Requirements](docs/requirements.md): scope, priorities, and acceptance criteria.
-2. [Usage model](docs/usage-model.md): submodule integration and intended commands.
-3. [Technical specification](docs/spec.md): configuration, stage graph, resume semantics, and adapters.
-4. [Implementation plan](docs/plan.md): ordered work packages and verification gates.
-5. [Research and aimbot audit](docs/research.md): observed issues, evidence, and open questions.
-6. [Hog feature/schema map](docs/hog-feature-map.md): capabilities adopted as design concepts and the illustrative [manifest](examples/zybo-z7-20/dutchman.toml).
-7. [Historical Hog review](docs/hog-review.md): source evidence, caveats, and the superseded backend-adoption recommendation.
-8. [Generated Tcl and Python organization](docs/generated-tcl.md): concrete output examples, proposed source/template layout, and readability criteria for both languages.
+```toml
+[tools]
+install_root = "/tools/Xilinx"
+```
 
-The proposed core uses a thin Make interface, Python orchestration/generation, focused Vivado runtime Tcl, and the Vitis Unified Python API. Generated scripts are readable, retained, and directly rerunnable. Software uses a fresh metadata-only XSA so BSP/application builds do not require P&R. Exported block-design Tcl remains supported; hand-authored Tcl is an equal input option. Vivado Project Mode supplies the initial run/checkpoint mechanism.
+| Target | Does |
+| --- | --- |
+| `make list` | Lists the projects found under `DUTCHMAN_PROJECTS` |
+| `make generate` | Writes the stage scripts without running any tool |
+| `make project`, `synth`, `opt`, `place`, `phys_opt`, `route`, `bit` | Runs that one stage from the previous stage's output |
+| `make hw` | Runs every stage in order, in one Vivado session (see below) |
+| `make clean` | Empties the project's build folder |
 
-Project memory is bound by `.llmwiki.json` to the `dutchman` namespace in the separate datashard repository. Implementation task status belongs in [the plan](docs/plan.md). No toolchain build or board validation has been performed for Dutchman yet.
+`PROJECT=<name>` or `PROJECT=all` picks projects (one project needs no name;
+`DUTCHMAN_DEFAULT_PROJECT` sets a default). `ATTEMPT=<name>` keeps place,
+phys_opt, route and bitstream outputs for that attempt beside the others.
+
+`make hw` runs a generated `scripts/<attempt>/hw.tcl`, which sources each
+stage script in turn in one batch Vivado. Each stage still writes its
+checkpoint and reports, but the design stays open from one stage to the next
+instead of being closed and reopened, and Vivado starts once. The whole run
+logs to `logs/<attempt>/hw.log`. For a design large enough that holding one
+session through every stage costs too much memory, set
+
+```toml
+[build]
+hw_session = "per_stage"   # default "single"
+```
+
+and `make hw` runs each stage in its own fresh Vivado instead, logging each
+stage separately. Single-stage targets such as `make place` or
+`make route ATTEMPT=x` always use a fresh process and open their input
+checkpoint.
+
+When a stage fails, Dutchman prints its log and the exact command to rerun the
+script by hand (for a failed `make hw` session, also the stage that was
+running). Every script also starts with that command in a comment.
+
+## Config
+
+See `examples/zybo_demo/*/dutchman.toml`. Tables: `[tools]`, `[device]`,
+`[repositories]`, `[sources]`, `[build]`, `[project]`, `[synth]`, `[opt]`,
+`[place]`, `[phys_opt]`, `[route]`, `[bitstream]`, `[quality]`, `[platform]`,
+`[apps.*]`. Each step table takes `directive` and `hooks.pre` / `hooks.post`
+(Tcl files sourced at that point). Paths are relative to the `dutchman.toml`.
+Unknown keys, missing files and wrong types are all reported before any tool
+starts.
+
+## Example
+
+`examples/zybo_demo` is laid out like a consumer repo, with two Zybo Z7-20
+demos that share `common/constr/zybo_leds.xdc`:
+
+| Demo | What it builds |
+| --- | --- |
+| `blinky` | RTL only: an LED counter on the 125 MHz clock, with a place hook and phys_opt |
+| `ps_gpio` | Block design: Zynq PS7 with UART1 and an AXI GPIO driving the LEDs, plus early and final XSA |
+
+`ps_gpio` needs the
+[Digilent board files](https://github.com/Digilent/vivado-boards) at
+`examples/zybo_demo/deps/vivado-boards` (clone or symlink; it is git-ignored).
+The scripts each demo generates are checked in under
+`examples/zybo_demo/reference-tcl/` for reading.
+
+```sh
+make -C examples/zybo_demo list
+make -C examples/zybo_demo hw PROJECT=blinky
+```
+
+## Tests
+
+```sh
+python3 -m unittest discover -s tests -t tests
+```
+
+They need no Xilinx tools (Python 3.11+, or 3.10 with `tomli`; `tclsh` makes
+the quoting and script checks run against real Tcl).
+
+## Layout
+
+`dutchman/config.py` config schema · `discovery.py` projects and selection ·
+`local.py` machine settings · `adapters/` one module per tool version ·
+`tcl.py` the quoting function · `layout.py` build folder · `generate.py` one
+template function per stage · `runner.py` tool process, log and lock ·
+`cli.py` the entry point behind `dutchman.mk`.

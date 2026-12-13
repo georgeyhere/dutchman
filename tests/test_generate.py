@@ -1,0 +1,223 @@
+import os
+import shutil
+import subprocess
+import sys
+import unittest
+
+from dutchman.config import load_project
+from dutchman.generate import generate, generate_all, generate_hw, stages_for, write_scripts
+from dutchman.layout import Layout
+
+from helpers import EXAMPLES, MINIMAL, REPO, TempConsumer
+
+TCLSH = shutil.which("tclsh")
+HARNESS = os.path.join(REPO, "tests", "fake_vivado.tcl")
+
+FULL = MINIMAL.replace('rtl = ["rtl/top.v"]',
+                       'rtl = ["rtl/top.v"]\nblock_designs = ["bd/system.tcl"]').replace(
+    'part = "xc7z020clg400-1"', 'part = "xc7z020clg400-1"\nboard_part = "digilentinc.com:zybo-z7-20:part0:1.2"') + """
+[repositories]
+boards = ["boards"]
+[synth]
+directive = "Default"
+[place]
+directive = "ExtraNetDelay_high"
+hooks.pre = ["hooks/pre place.tcl"]
+hooks.post = ["hooks/post.tcl"]
+[phys_opt]
+enabled = true
+"""
+
+
+class GenerateTests(TempConsumer):
+    # Spaces, brackets and a dollar sign in every path the scripts mention.
+    folder_name = "my consumer [x] $y"
+
+    def setUp(self):
+        super().setUp()
+        os.makedirs(os.path.join(self.root, "prj/demo/boards"))
+        path = self.project(config=FULL, files=("rtl/top.v", "c/a.xdc", "bd/system.tcl",
+                                                "hooks/pre place.tcl", "hooks/post.tcl"))
+        self.p = load_project(path)
+        self.layout = Layout(os.path.join(self.root, "build"), self.p, "edh")
+
+    def text(self, stage):
+        return generate(self.layout, stage).text
+
+    def run_fake(self, stage, bd_result=""):
+        if stage == "hw":
+            scripts = generate_all(self.layout)
+            sc = scripts[-1]
+            write_scripts(scripts)
+            follow = os.path.join(self.layout.root, "scripts") + os.sep
+        else:
+            sc = generate(self.layout, stage)
+            write_scripts([sc])
+            follow = ""
+        proc = subprocess.run([TCLSH, HARNESS, sc.path, bd_result, follow],
+                              capture_output=True, text=True)
+        calls = [self._parse(line) for line in proc.stdout.splitlines()]
+        return proc.returncode, calls
+
+    def _parse(self, line):
+        # Lines are Tcl lists; let Tcl split them so quoting is checked by Tcl itself.
+        out = subprocess.run([TCLSH], input=f"puts [join {{{line}}} \\x1f]", capture_output=True,
+                             text=True).stdout.rstrip("\n")
+        return out.split("\x1f")
+
+    def test_stage_order_includes_enabled_phys_opt(self):
+        self.assertEqual(stages_for(self.p),
+                         ["project", "synth", "opt", "place", "phys_opt", "route", "bitstream"])
+
+    def test_deterministic(self):
+        a = [s.text for s in generate_all(self.layout)]
+        b = [s.text for s in generate_all(Layout(os.path.join(self.root, "build"), self.p, "edh"))]
+        self.assertEqual(a, b)
+
+    def test_write_only_touches_changed_files(self):
+        scripts = generate_all(self.layout)
+        self.assertEqual(len(write_scripts(scripts)), len(scripts))
+        self.assertEqual(write_scripts(scripts), [])
+
+    def test_scripts_name_the_vivado_commands(self):
+        place = self.text("place")
+        self.assertIn("place_design -directive ExtraNetDelay_high", place)
+        self.assertIn("open_checkpoint", place)
+        self.assertIn("write_checkpoint -force", place)
+        self.assertNotIn("proc ", place)
+
+    def test_route_reads_phys_opt_when_enabled(self):
+        self.assertIn(self.layout.checkpoint("phys_opt"), generate(self.layout, "route").inputs)
+
+    def test_attempt_folders(self):
+        self.assertIn(os.path.join("attempts", "edh", "place.dcp"), self.layout.checkpoint("place"))
+        self.assertTrue(self.layout.checkpoint("opt").endswith(os.path.join("opt", "opt.dcp")))
+
+    def test_synth_writes_linked_checkpoint_after_open_run(self):
+        t = self.text("synth")
+        self.assertLess(t.index("open_run synth_1"), t.index("write_checkpoint"))
+        self.assertLess(t.index("set_param board.repoPaths"), t.index("open_project"))
+
+    def test_timing_gate_can_be_disabled(self):
+        self.assertIn("Timing not met", self.text("bitstream"))
+        cfg = FULL + "[quality]\nrequire_timing_met = false\n"
+        p = load_project(self.project(config=cfg, files=()))
+        t = generate(Layout(os.path.join(self.root, "build"), p), "bitstream").text
+        self.assertNotIn("Timing not met", t)
+
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
+    def test_every_script_runs_under_tcl_with_paths_intact(self):
+        for stage in stages_for(self.p):
+            rc, calls = self.run_fake(stage)
+            self.assertEqual(rc, 0, f"{stage}: {calls[-1:]}")
+            self.assertTrue(calls, stage)
+
+    def test_hw_script_sources_every_stage_in_order(self):
+        hw = generate_hw(self.layout)
+        self.assertEqual(hw.path, self.layout.script("hw"))
+        self.assertIn(os.path.join("scripts", "edh", "hw.tcl"), hw.path)
+        sourced = [line for line in hw.text.splitlines() if line.startswith("source ")]
+        self.assertEqual(len(sourced), len(stages_for(self.p)))
+        for line, stage in zip(sourced, stages_for(self.p)):
+            self.assertIn(generate(self.layout, stage).path.split(os.sep)[-1], line)
+        self.assertIn(self.layout.checkpoint("route"), hw.outputs)
+        self.assertIn(self.layout.bitstream, hw.outputs)
+
+    def test_per_stage_session_has_no_hw_script(self):
+        self.assertEqual(generate_all(self.layout)[-1].stage, "hw")
+        cfg = FULL + "[build]\nhw_session = \"per_stage\"\n"
+        p = load_project(self.project(config=cfg, files=()))
+        stages = [s.stage for s in generate_all(Layout(os.path.join(self.root, "build"), p))]
+        self.assertNotIn("hw", stages)
+
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
+    def test_standalone_stages_open_and_close_their_design(self):
+        names = lambda stage: [c[1] for c in self.run_fake(stage)[1] if c[0] == "CALL"]
+        self.assertIn("open_project", names("synth"))
+        self.assertIn("close_project", names("synth"))
+        self.assertIn("close_project", names("project"))
+        for stage in ("opt", "place", "phys_opt", "route", "bitstream"):
+            self.assertIn("open_checkpoint", names(stage), stage)
+
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
+    def test_hw_chain_keeps_the_design_open_and_writes_every_checkpoint(self):
+        rc, calls = self.run_fake("hw")
+        self.assertEqual(rc, 0, calls[-1:])
+        names = [c[1] for c in calls if c[0] == "CALL"]
+        self.assertEqual(names.count("create_project"), 1)
+        self.assertNotIn("open_project", names)
+        # synth closes its project; opt reopens synth.dcp; nothing else reopens.
+        self.assertEqual(names.count("close_project"), 1)
+        opened = [c[-1] for c in calls if c[1] == "open_checkpoint"]
+        self.assertEqual(opened, [self.layout.checkpoint("synth")])
+        written = [c[-1] for c in calls if c[1] == "write_checkpoint"]
+        self.assertEqual(written, [self.layout.checkpoint(st) for st in
+                                   ("synth", "opt", "place", "phys_opt", "route")])
+        steps = [n for n in names if n in ("launch_runs", "opt_design", "place_design",
+                                           "phys_opt_design", "route_design", "write_bitstream")]
+        self.assertEqual(steps, ["launch_runs", "opt_design", "place_design",
+                                 "phys_opt_design", "route_design", "write_bitstream"])
+        # Hooks are still sourced (recorded), not followed.
+        self.assertIn(["CALL", "source", os.path.join(self.p.root, "hooks", "pre place.tcl")], calls)
+
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
+    def test_place_hooks_are_sourced_in_order_around_the_step(self):
+        rc, calls = self.run_fake("place")
+        names = [c[1] for c in calls]
+        pre = [c for c in calls if c[1] == "source"][0][2]
+        self.assertEqual(pre, os.path.join(self.p.root, "hooks", "pre place.tcl"))
+        self.assertLess(names.index("source"), names.index("place_design"))
+        self.assertEqual(names[names.index("place_design") + 1], "source")
+
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
+    def test_project_adds_files_as_one_list_argument_each(self):
+        rc, calls = self.run_fake("project")
+        self.assertEqual(rc, 0)
+        add = [c for c in calls if c[1] == "add_files" and "constrs_1" in c]
+        # A one-element Tcl list: Vivado file commands need a list, not a bare word.
+        self.assertEqual(self._parse(add[0][-1]), [os.path.join(self.p.root, "c", "a.xdc")])
+        board = [c for c in calls if c[1:3] == ["set_param", "board.repoPaths"]][0]
+        self.assertEqual(self._parse(board[3]), [os.path.join(self.p.root, "boards")])
+
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
+    def test_exported_bd_failure_result_stops_the_script(self):
+        rc, calls = self.run_fake("project", bd_result="1")
+        self.assertEqual(rc, 1)
+        self.assertEqual(calls[-1][0], "ERROR")
+        self.assertIn("returned 1", calls[-1][1])
+        self.assertNotIn("write_hw_platform", [c[1] for c in calls if c[0] == "CALL"])
+
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
+    def test_exported_bd_object_result_is_not_failure(self):
+        rc, _ = self.run_fake("project", bd_result="/gen/system.bd")
+        self.assertEqual(rc, 0)
+
+
+class ExampleScriptsTests(unittest.TestCase):
+    """Exit gate: the two sample projects generate stable, readable scripts."""
+
+    def test_examples_generate_stable_scripts(self):
+        for name in ("blinky", "ps_gpio"):
+            cfg = os.path.join(EXAMPLES, name, "dutchman.toml")
+            if name == "ps_gpio" and not os.path.isdir(os.path.join(EXAMPLES, "deps", "vivado-boards")):
+                continue  # needs the Digilent board files checked out
+            p = load_project(cfg)
+            first = [s.text for s in generate_all(Layout("/b", p))]
+            second = [s.text for s in generate_all(Layout("/b", p))]
+            self.assertEqual(first, second)
+            for text in first:
+                self.assertTrue(text.startswith(("# Dutchman stage:", "# Dutchman: make hw")))
+                self.assertIn("Rerun by hand", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class ReferenceTclTests(unittest.TestCase):
+    def test_checked_in_reference_tcl_is_current(self):
+        if not os.path.isdir(os.path.join(EXAMPLES, "deps", "vivado-boards")):
+            self.skipTest("needs the Digilent board files for ps_gpio")
+        proc = subprocess.run([sys.executable, os.path.join(REPO, "tools", "update_reference_tcl.py"),
+                               "--check"], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stdout)

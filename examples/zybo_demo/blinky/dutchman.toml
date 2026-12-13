@@ -1,0 +1,31 @@
+name = "blinky"
+description = "Zybo Z7-20: RTL-only LED counter, with a hook and phys_opt"
+
+[tools]
+vivado = "2026.2"
+
+[device]
+part = "xc7z020clg400-1"
+
+[sources]
+top = "blinky"
+rtl = ["rtl/*.sv"]
+constraints = ["constr/clock.xdc", "../common/constr/zybo_leds.xdc"]
+
+[build]
+jobs = 4
+
+[synth]
+directive = "Default"
+flatten_hierarchy = "rebuilt"
+
+[place]
+directive = "ExtraNetDelay_high"
+hooks.pre = ["timing/report_before_place.tcl"]
+
+[phys_opt]
+enabled = true
+directive = "Explore"
+
+[quality]
+require_timing_met = true

@@ -3,3 +3,6 @@ __pycache__/
 .venv/
 build/
 .dutchman.local.toml
+*.egg-info/
+# Digilent board files for the zybo_demo example; link or clone them locally.
+examples/zybo_demo/deps/vivado-boards
