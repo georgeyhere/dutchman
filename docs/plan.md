@@ -4,9 +4,10 @@
 This roadmap records engineering constraints, phase exits and qualification
 evidence. Orca owns assignments, dependencies, worker reports and task status.
 
-**Phase 2 is planned.** The Phase 1 baseline at `ce261df` passed 82 tool-free
-tests. It still runs every hardware stage and ignores `DRYRUN=1`, even on
-cleanup. Use disposable consumers for safety tests.
+**Phase 2 is underway.** 2A–2E and 2N are integrated and reviewed (the
+guarded CLI now honours previews and refuses obsolete `ATTEMPT` selectors);
+2F and 2G1 are next. The Phase 1 baseline at `ce261df` passed 82 tool-free
+tests. Use disposable consumers for safety tests.
 
 ## Phase 2 — safe commands and verified hardware results
 
