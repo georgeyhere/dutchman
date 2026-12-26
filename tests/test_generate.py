@@ -7,8 +7,8 @@ import unittest
 from dutchman_core.configuration.config import load_project
 from dutchman_core.vivado.generate import (CHAIN_VAR, _BANNER_WIDTH, _Script, _section_banner,
                                            generate, generate_all, generate_driver, marker,
-                                           required_products, stages_for, write_scripts)
-from dutchman_core.artifacts.layout import Layout
+                                           stages_for, write_scripts)
+from dutchman_core.artifacts.layout import Layout, required_products
 from dutchman_core.vivado.tcl import quote
 
 from helpers import EXAMPLES, MINIMAL, REPO, TempConsumer

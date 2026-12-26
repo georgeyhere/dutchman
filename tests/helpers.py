@@ -88,7 +88,7 @@ def record_success(layout, stage, content=b"product\n", upstream=None):
     Returns the new result run id.
     """
     from dutchman_core.artifacts.evidence import file_identity, store
-    from dutchman_core.vivado.generate import required_products
+    from dutchman_core.artifacts.layout import required_products
     from dutchman_core.artifacts.results import SUCCESS
     from dutchman_core.artifacts.workspace import workspace_writer
     with workspace_writer(os.path.dirname(layout.root), layout.project):

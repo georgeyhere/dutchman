@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Tuple
 
 from ..adapters import adapter_for
-from ..artifacts.layout import HW, STAGES
+from ..artifacts.layout import HW, REPORT_KINDS, STAGES, required_products
 from .tcl import quote, tcl_list
 
 # A single-session run driver sets this variable before it sources the stage
@@ -25,40 +25,9 @@ CHAIN_VAR = "dutchman_chain"
 CHAIN_OPEN = f"if {{![info exists {CHAIN_VAR}]}} {{"
 
 
-# Reports each stage must write beside its checkpoint. A missing one fails the
-# stage that produces it. Dutchman only requires the reports to exist; it sets
-# no thresholds on what they say.
-_REPORT_KINDS = {
-    "synth": ("timing", "utilization"),
-    "opt": ("timing", "utilization"),
-    "place": ("timing", "utilization"),
-    "phys_opt": ("timing", "utilization"),
-    "route": ("timing", "utilization", "route_status", "drc"),
-}
+# The Vivado report command for each report kind in layout.REPORT_KINDS.
 _REPORT_COMMANDS = {"timing": "report_timing_summary", "utilization": "report_utilization",
                     "route_status": "report_route_status", "drc": "report_drc"}
-
-
-def required_products(layout, stage):
-    """Every file a successful `stage` must leave, as ordered (kind, path) pairs.
-
-    One source of truth for the stage scripts, their declared outputs and the
-    chained hw script. The early XSA (project stage) and the bit-inclusive
-    final XSA (bitstream stage) are separate products in separate folders.
-    """
-    p = layout.project
-    if stage == "project":
-        found = [("project", layout.xpr)]
-        if p.block_designs:
-            found.append(("early_xsa", layout.early_xsa))
-        return tuple(found)
-    if stage == "bitstream":
-        found = [("bitstream", layout.bitstream)]
-        if p.block_designs:
-            found.append(("final_xsa", layout.final_xsa))
-        return tuple(found)
-    return ((("checkpoint", layout.checkpoint(stage)),)
-            + tuple((f"report:{k}", layout.report(stage, k)) for k in _REPORT_KINDS[stage]))
 
 
 def _outputs(layout, stage):
@@ -137,8 +106,8 @@ class _Script:
     def reports(self, stage):
         """Write the stage's required reports, then fail unless each one exists."""
         self.section("Reports", f"{__name__}._Script.reports")
-        paths = [self.layout.report(stage, k) for k in _REPORT_KINDS[stage]]
-        for kind, path in zip(_REPORT_KINDS[stage], paths):
+        paths = [self.layout.report(stage, k) for k in REPORT_KINDS[stage]]
+        for kind, path in zip(REPORT_KINDS[stage], paths):
             self.add(f"{_REPORT_COMMANDS[kind]} -file {quote(path)}")
         self.add(f"foreach rpt {tcl_list(paths)} {{",
                  "    if {![file exists $rpt]} {",

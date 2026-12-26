@@ -35,11 +35,10 @@ from typing import Optional, Tuple
 from .. import __version__
 from ..errors import DutchmanError
 from ..artifacts.evidence import file_identity, record_problem, store
-from ..vivado.generate import StageScript, generate_driver, required_products, write_scripts
-from ..artifacts.layout import HW, new_run_id
+from ..vivado.generate import StageScript, generate_driver, write_scripts
+from ..artifacts.layout import HW, new_run_id, required_products
 from ..artifacts.results import FAILED, SUCCESS, ResultStore, Run
-# ProjectLock is re-exported.
-from ..artifacts.workspace import ProjectLock, owned_path, remove_owned  # noqa: F401
+from ..artifacts.workspace import owned_path, remove_owned
 
 
 @dataclass(frozen=True)

@@ -21,8 +21,8 @@ from ..artifacts.checkpoint import check_input
 from ..configuration.config import Project
 from ..errors import DutchmanError
 from ..artifacts.evidence import MISSING, record_problem, stage_status
-from ..vivado.generate import generate, generate_all, required_products, stages_for
-from ..artifacts.layout import Layout
+from ..vivado.generate import generate, generate_all, stages_for
+from ..artifacts.layout import Layout, required_products
 from .request import DCP_STAGES, STAGE_OF, Request
 from ..artifacts.workspace import ABSENT, EMPTY, clean_workspace, inspect_workspace
 
