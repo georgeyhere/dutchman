@@ -9,3 +9,9 @@ examples/zybo_demo/deps/vivado-boards
 
 # Sphinx output
 docs/_build/
+
+# Development tooling
+.ruff_cache/
+
+# Consumer-owned shell setup
+setup.env

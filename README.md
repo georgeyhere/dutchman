@@ -5,8 +5,7 @@ a `dutchman.toml`, validates it and writes one plain Tcl script per stage.
 A single-stage target runs its stage in a fresh batch Vivado; `make hw` runs
 every stage in one Vivado session. Linux only. Vivado 2026.2 qualified.
 
-Status: Phase 1 (foundation). Stage scripts generate and run one at a time,
-or chained by `make hw`. Skipping unchanged stages, status, firmware and the later modules come in Phases 2 to 4.
+Phase 2 supports hardware builds. Incremental reuse, status and firmware are future work.
 
 Full documentation, including the architecture, adapters, the example and
 how to add a tool version, is in [`docs/`](docs/index.md) and builds with
@@ -26,13 +25,18 @@ DUTCHMAN_PROJECTS := prj/*
 include $(subst $(dutchman_sp),\ ,$(DUTCHMAN_ROOT))/dutchman/dutchman.mk
 ```
 
-Tell Dutchman where the tools are, in an untracked `.dutchman.local.toml`
-beside the Makefile (or set `DUTCHMAN_XILINX_ROOT`):
+Copy the template into your consumer root once. Edit the quoted path to
+point at the vendor settings script for the release in `dutchman.toml`.
 
-```toml
-[tools]
-install_root = "/tools/Xilinx"
+```sh
+cp dutchman/setup.env.example setup.env
+# Edit setup.env, then source it in each new shell.
+source ./setup.env
+make check GOAL=hw
 ```
+
+Keep `setup.env` out of Git. Dutchman reads `XILINX_VIVADO` and
+`XILINX_VITIS` from the shell. It never executes your setup file.
 
 | Target | Does |
 | --- | --- |
@@ -49,7 +53,7 @@ the build root. Relative `DUTCHMAN_BUILD_DIR`, `DCP=` and `XSA=` paths
 resolve from make's working folder: the folder you ran make in, or the `-C`
 folder with `make -C` (the rule make itself uses for `-f`). Dutchman never
 uses an inherited `PWD`, which can be stale; set `DUTCHMAN_CALLER_DIR=<dir>`
-to choose another folder, or give absolute paths. Append `DRYRUN=1` to any writer to see its decisions
+to choose another folder, or give absolute paths. Append `DRYRUN=1` to any writer to see its ops
 without writing, locking or launching anything; a blocked preview exits
 nonzero. Dutchman writes only into build folders it owns and refuses
 unmarked output, symlink escapes, overlap with sources and a second writer

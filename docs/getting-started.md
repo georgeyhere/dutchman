@@ -30,28 +30,27 @@ are searched for `dutchman.toml` files. It defaults to `.`.
 
 ## Tell Dutchman where the tools are
 
-Tool install paths are machine-specific, so they never go in `dutchman.toml`.
-Put them in an untracked `.dutchman.local.toml` beside the Makefile:
+Copy the template into your consumer root once. Edit the quoted path to
+point at the vendor settings script for the release in `dutchman.toml`.
 
-```toml
-[tools]
-install_root = "/tools/Xilinx"
-
-# Optional: an explicit executable for one version
-[tools.vivado]
-"2026.2" = "/opt/other/Vivado/bin/vivado"
+```sh
+cp dutchman/setup.env.example setup.env
+# Edit setup.env, then source it in each new shell.
+source ./setup.env
+make check GOAL=hw
 ```
 
-Or use environment variables, which win over the file:
+Keep `setup.env` out of Git. Dutchman reads `XILINX_VIVADO` and
+`XILINX_VITIS` from the shell. It never executes your setup file.
 
-| Variable | Meaning |
-| --- | --- |
-| `DUTCHMAN_XILINX_ROOT` | Install root for every version |
-| `DUTCHMAN_VIVADO_2026_2` | Explicit `vivado` executable for 2026.2 |
-| `DUTCHMAN_VITIS_2026_2` | Explicit `vitis` executable for 2026.2 |
+For the Dutchman checkout itself, copy `setup.env.example` from its root.
+The shipped example can then be checked from that directory with
+`make -C examples/zybo_demo check GOAL=hw PROJECT=blinky`.
 
-The lookup order is described in {ref}`finding-the-executable`.
-
+When migrating, replace `.dutchman.local.toml` and Dutchman-specific tool
+path overrides with the sourced setup. Old files are ignored and left
+untouched. The vendor roots must be absolute. An unsourced shell can still
+list projects, generate Tcl and run the tool-free suite.
 ## Make targets
 
 | Target | Does |

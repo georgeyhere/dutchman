@@ -51,9 +51,9 @@ locks or tool processes.
   path overrides (`DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR`) consistently
   from the caller's working directory. Validate only the inputs needed for
   that operation. `GOAL` belongs to `check`. No plan target.
-* **Decision.** For each requested result return its scope, predecessor
+* **Op.** For each requested result return its scope, predecessor
   identities, action, reason and expected outputs. Preview and execution
-  consume the same ordered decisions. Revalidate under lock before writes.
+  consume the same ordered ops. Revalidate under lock before writes.
   The executor alone starts tools. Offline inspection flags unknown facts.
 * **Evidence.** Key by canonical build root, project, stage and result name.
   Include schema version, run identity, state, effective inputs, producer

@@ -36,14 +36,14 @@ dutchman: error: Tool version '2024.1' is not qualified. Qualified versions: 202
 classDiagram
     class ToolAdapter {
         version = None
-        executable_under(tool, install_root)*
+        executable_under(tool, tool_root)*
         vivado_batch_command(vivado, script, log)
         child_environment(environ)
         max_threads(jobs)
     }
     class Adapter2026_2 {
         version = "2026.2"
-        executable_under(tool, install_root)
+        executable_under(tool, tool_root)
     }
     ToolAdapter <|-- Adapter2026_2
 ```
@@ -64,7 +64,7 @@ classDiagram
   ADAPTERS = {a.version: a for a in (Adapter2026_2(),)}
 
   def adapter_for(version): ...
-  def resolve_executable(tool, version, local, environ=None): ...
+  def resolve_executable(tool, version, environ=None): ...
   ```
 
 ## The adapter interface
@@ -75,9 +75,9 @@ differ, between versions.
 | Method | Used by | Default |
 | --- | --- | --- |
 | `version` | registry | `None`; each adapter sets its version string |
-| `executable_under(tool, install_root)` | `resolve_executable()` | none, must be implemented |
-| `vivado_batch_command(vivado, script, log)` | `runner.run_stage()` | `[vivado, -mode, batch, -notrace, -nojournal, -log, <log>, -source, <script>]` |
-| `child_environment(environ)` | `runner.run_stage()` | a copy of the environment with `DISPLAY` removed, so nothing can open a GUI |
+| `executable_under(tool, tool_root)` | `resolve_executable()` | none, must be implemented |
+| `vivado_batch_command(vivado, script, log)` | `runner.run_vivado_session()` | `[vivado, -mode, batch, -notrace, -nojournal, -log, <log>, -source, <script>]` |
+| `child_environment(environ)` | `runner.run_vivado_session()` | a copy of the environment with `DISPLAY` removed, so nothing can open a GUI |
 | `max_threads(jobs)` | `generate._Script` header | `jobs` clamped to 1 to 8, the range Vivado on Linux accepts |
 
 ## Where adapters are used
@@ -103,29 +103,11 @@ flowchart LR
 (finding-the-executable)=
 ## Finding the executable
 
-`resolve_executable(tool, version, local, environ)` looks in this order and
-stops at the first hit:
-
-1. An explicit path for that tool and version: the environment variable
-   `DUTCHMAN_<TOOL>_<VERSION>` (for example `DUTCHMAN_VIVADO_2026_2`), then
-   `[tools.<tool>] "<version>" = …` in `.dutchman.local.toml`. If an explicit
-   path is set but isn't an executable file, that is an error. Dutchman does
-   not fall back, because you said exactly where the tool is.
-2. The adapter's layout under the install root: `DUTCHMAN_XILINX_ROOT`, then
-   `[tools] install_root`, passed to `executable_under()`.
-
-If nothing is found, the error lists every path tried and where each setting
-came from, and names the variables you could set:
-
-```text
-dutchman: error: Cannot find vivado 2026.2.
-  tried: /tools/Xilinx/2026.2/Vivado/bin/vivado (install root from /work/.dutchman.local.toml)
-Set install_root in .dutchman.local.toml, or DUTCHMAN_XILINX_ROOT, or DUTCHMAN_VIVADO_2026_2.
-```
-
-Because the install root is version-neutral and each adapter knows its own
-layout, one `install_root` covers every version installed under it.
-
+`resolve_executable(tool, version, environ)` selects the pinned adapter and
+requires an absolute `XILINX_VIVADO` or `XILINX_VITIS` root. The 2026.2
+adapter reads `data/version.sh` as text and compares the version to the
+manifest before accepting `bin/vivado` or `bin/vitis`. No subprocess is
+needed. Missing, ambiguous or mismatched metadata blocks the request.
 ## What an adapter should and shouldn't hold
 
 Put in an adapter:
@@ -140,7 +122,7 @@ Keep out of an adapter:
 - design logic, which belongs in the consumer's config and hooks;
 - stage templates that are the same for every version, which belong in
   `generate.py`;
-- machine paths, which belong in `.dutchman.local.toml`.
+- machine paths, which belong in `setup.env`.
 
 If a later release needs a template to differ, add a narrow adapter method
 that returns the piece that differs (one command, one flag), and call it from

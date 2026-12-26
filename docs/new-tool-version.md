@@ -68,10 +68,9 @@ from .base import ToolAdapter
 class Adapter2027_1(ToolAdapter):
     version = "2027.1"
 
-    def executable_under(self, tool, install_root):
-        # 2027.1 installs as <root>/<Tool>/2027.1/bin/<tool>  (example only)
-        folder = {"vivado": "Vivado", "vitis": "Vitis"}[tool]
-        return os.path.join(install_root, folder, self.version, "bin", tool)
+    def executable_under(self, tool, tool_root):
+        # Implement the new release's offline version check here.
+        raise NotImplementedError
 ```
 
 Keep the docstring accurate. It is the record of which build was qualified and
@@ -121,10 +120,10 @@ the only change needed for a project to use the version.
 Add tests to `tests/test_tools.py` next to the 2026.2 ones. At minimum:
 
 ```python
-def test_2027_1_layout_under_install_root(self):
-    exe = make_exe(os.path.join(self.root, "x", "2027.1", "Vivado", "bin", "vivado"))
-    local = LocalSettings(install_root=os.path.join(self.root, "x"))
-    self.assertEqual(adapters.resolve_executable("vivado", "2027.1", local, environ={}), exe)
+def test_2027_1_vendor_root(self):
+    exe = make_exe(os.path.join(self.root, "bin", "vivado"))
+    env = {"XILINX_VIVADO": vendor_root(exe, version="2027.1")}
+    self.assertEqual(adapters.resolve_executable("vivado", "2027.1", env), exe)
 ```
 
 Test any method you overrode, and any new adapter method with both its base and
@@ -146,13 +145,9 @@ make -C examples/zybo_demo generate PROJECT=all   # on your branch
 diff -r /tmp/before examples/zybo_demo/build
 ```
 
-The explicit-executable variable follows from the version string with no extra
-code: `DUTCHMAN_VIVADO_2027_1`.
-
 ## 5. Qualify it on the example
 
-Point a copy of each example config at the new version, set up
-`.dutchman.local.toml`, and build both:
+Update the example pins, source the matching `setup.env` and build both.
 
 ```sh
 sed -i 's/vivado = "2026.2"/vivado = "2027.1"/' examples/zybo_demo/*/dutchman.toml

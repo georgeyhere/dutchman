@@ -31,31 +31,17 @@ needs installing.
 `cli.main()` parses arguments and turns any `DutchmanError` into a one-line
 `dutchman: error: …` message and exit status 2. A failed stage returns 1.
 
-`_run()` is the whole program in one function, and it's worth reading first.
-It:
+Start at `cli._run()` and follow the request through these functions.
 
-1. rejects reserved commands (`sw`, `all`, `status`) with the phase that
-   brings them, and unknown commands with the list of known ones;
-2. loads every project with `discovery.load_projects()`, excluding the
-   Dutchman checkout and the build folder from the search;
-3. answers `list` straight away;
-4. selects projects, and checks each project's tool version with
-   `adapters.adapter_for()`;
-5. handles `clean` and `generate`, which need no tools;
-6. for stage commands and `hw`: resolves the `vivado` executable, takes the
-   project lock, writes all scripts, then runs them through
-   `runner.run_stage()`. A stage command runs its one script. `hw` runs
-   `hw.tcl` (from `generate.generate_hw()`) as one script, or with
-   `hw_session = "per_stage"` each stage script in turn, stopping at the first
-   failure.
-
-`STAGE_TARGETS` maps Make target names to stage names. The only difference is
-`bit`, which runs the `bitstream` stage.
-
-`_clean()` removes everything in `build/<project>/` except the `.lock` file,
-and does it while holding the lock, so it can't pull files out from under a
-running build.
-
+1. `request.decode_request()` validates command selectors, resolves paths
+   and selects projects. The CLI handles listing and checking directly.
+2. `ops.resolve_ops()` collects the ordered `Op` records returned by
+   `resolve_project_ops()`. Each describes an action, its inputs, outputs,
+   reason and blockers. Dry runs call `display_ops()` and stop.
+3. `cli.dispatch()` selects cleanup, generation or hardware execution.
+   Writers recheck the selected project's ops under its workspace lock.
+4. `runner.run_vivado_session()` runs one Vivado process for the selected
+   stage scripts. A build can require more than one such process.
 ## `discovery.py`: finding and picking projects
 
 `find_configs(consumer_root, search_paths, exclude)` returns every
@@ -113,9 +99,6 @@ A few rules worth knowing:
 If any problem was recorded, `load_project()` raises one `ConfigError` that
 lists them all.
 
-`local.py` reuses `_Table` for `.dutchman.local.toml`, so the machine file gets
-the same unknown-key and type checks.
-
 ## `toml.py` and `errors.py`: small helpers
 
 `toml.load()` uses `tomllib` on Python 3.11+ and falls back to `tomli` on 3.10.
@@ -125,21 +108,6 @@ Syntax errors and unreadable files become a `ConfigError`.
 `DutchmanError` is any failure the user can act on, and its message is printed
 as is. `ConfigError` is a `DutchmanError` that carries a source file and a
 list of problems, one per line.
-
-## `local.py`: machine settings
-
-`load_local(consumer_root)` reads the optional `.dutchman.local.toml` into a
-`LocalSettings`. Its two methods answer the adapter's questions, with
-environment variables taking priority:
-
-- `explicit(tool, version)` returns an explicit executable path from
-  `DUTCHMAN_<TOOL>_<VERSION>` (for example `DUTCHMAN_VIVADO_2026_2`) or from
-  `[tools.<tool>]` in the file.
-- `root()` returns the install root from `DUTCHMAN_XILINX_ROOT` or
-  `[tools] install_root`.
-
-Each answer comes with where it came from, so error messages can say which
-setting pointed at the wrong place.
 
 ## `adapters/`: version-specific behaviour
 
@@ -218,27 +186,11 @@ That's a rule, not a convention: if you add a template, use them.
 `generate._tcl_msg()` is the one other escape, for text inside a
 double-quoted error message.
 
-## `runner.py`: running a stage
+## `runner.py` and `workspace.py`
 
-`run_stage(script, layout, vivado, adapter)` runs one `StageScript`, which is
-one stage or the chained `hw.tcl` (whose outputs are every stage's outputs):
-
-1. Deletes the stage's declared outputs, after checking each is inside the
-   build folder. A failed run can never leave an older result looking
-   current.
-2. Builds the command line with `adapter.vivado_batch_command()` and the
-   environment with `adapter.child_environment()`.
-3. Runs Vivado from the log folder, with stdin closed and the console output
-   saved to `<log>.stdout`. Vivado's own log goes to `<log>`.
-4. Checks every declared output exists. The result is `ok` only with exit
-   status 0 and nothing missing. Vivado sometimes exits 0 after a failure, so
-   the output check matters.
-5. On failure, prints why, the log path, and a `rerun:` line you can paste.
-   For `hw.tcl` it also prints the stage that was running, which
-   `failed_stage(log)` reads from the `DUTCHMAN: <stage> starting` and
-   `finished` markers.
-
-`ProjectLock` is a context manager around an exclusive, non-blocking `flock`
-on `build/<project>/.lock`. A second build of the same project fails at once
-with a clear message. The kernel releases the lock if the process dies, so a
-crashed build never leaves a stale lock behind.
+`workspace_writer()` holds an exclusive project lock. Within it, `begin_run()`
+creates the run directories. `run_vivado_session()` verifies ownership,
+prepares records and outputs for the selected stages, launches Vivado and
+checks stage markers and required products. Each stage gets separate
+evidence even when several share a process. A failure reports the stage,
+log and replay command.

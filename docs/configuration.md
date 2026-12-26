@@ -128,17 +128,7 @@ cflags = ["-O2"]
 
 `[apps.*]` need a `[platform]` table.
 
-## `.dutchman.local.toml`
+## Tool locations
 
-Machine-local, untracked, in the consumer root. See {doc}`getting-started`.
-
-```toml
-[tools]
-install_root = "/tools/Xilinx"
-
-[tools.vivado]
-"2026.2" = "/opt/other/Vivado/bin/vivado"
-
-[tools.vitis]
-"2026.2" = "/opt/other/Vitis/bin/vitis"
-```
+Keep version pins in `[tools]`. Source your local `setup.env` before
+building. See {doc}`getting-started` for setup and migration.

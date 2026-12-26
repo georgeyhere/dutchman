@@ -36,7 +36,7 @@ The example consumer has two designs. `controller` is a Zybo SoC with a block
 design, a UART application called `console` and a second app called `selftest`.
 `blinky` is RTL only. They share an LED constraint file. The consumer pins
 Dutchman as a submodule and keeps tool locations in an untracked
-`.dutchman.local.toml` or the environment.
+`setup.env` or the environment.
 
 This Phase 1 include example assumes paths without spaces. The Make
 integration must pass the path tests below before that restriction is lifted.

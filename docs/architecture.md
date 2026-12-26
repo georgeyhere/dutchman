@@ -61,7 +61,7 @@ with no third-party dependencies. The entry points sit beside it.
 | `dutchman/discovery.py` | Finds `dutchman.toml` files under the search paths and picks the projects for `PROJECT=` |
 | `dutchman/config.py` | The config schema. Reads one `dutchman.toml`, validates it, resolves paths, returns a frozen `Project` |
 | `dutchman/toml.py` | Loads TOML with `tomllib` (3.11+) or `tomli` (3.10) |
-| `dutchman/local.py` | Machine-local settings: tool install root and explicit executables |
+| `dutchman/ops.py` | Resolve the validated request into ordered ops |
 | `dutchman/adapters/` | One `ToolAdapter` per qualified Vivado/Vitis version, plus executable lookup |
 | `dutchman/layout.py` | Every path inside `build/<project>/` |
 | `dutchman/generate.py` | One template function per stage; turns a `Project` and `Layout` into `StageScript`s |
@@ -78,15 +78,13 @@ flowchart TD
     mk["dutchman.mk"] -->|runs| entry["dutchman.py"]
     entry --> cli
     cli --> discovery
-    cli --> local
+    cli --> ops
     cli --> adapters
     cli --> generate
     cli --> layout
     cli --> runner
     discovery --> config
     config --> toml
-    local --> toml
-    local --> config
     generate --> adapters
     generate --> layout
     generate --> tcl
@@ -100,7 +98,7 @@ flowchart TD
     layout -.-> errors
 ```
 
-The layering is simple. `config`, `local` and `toml` turn files into plain
+The layering is simple. `config` and `toml` turn files into plain
 data. `layout` and `adapters` answer questions about that data ("where does
 the place checkpoint go?", "how do I start Vivado 2026.2?"). `generate` turns
 data into text. `runner` turns text into a tool run. `cli` is the only module
@@ -220,11 +218,11 @@ sequenceDiagram
     Disc-->>CLI: [Project(blinky), Project(ps_gpio)] or every problem at once
     CLI->>Disc: select(projects, "blinky")
     CLI->>Ad: adapter_for("2026.2")
-    CLI->>Ad: resolve_executable("vivado", "2026.2", local settings)
+    CLI->>Ad: resolve_executable("vivado", "2026.2", environ)
     CLI->>Run: take ProjectLock(build/blinky/.lock)
     CLI->>Gen: generate_all(layout) and write_scripts()
     CLI->>Gen: generate_hw(layout)
-    CLI->>Run: run_stage(hw script, layout, vivado, adapter)
+    CLI->>Run: run_vivado_session(..., scripts, ...)
     Run->>Run: delete every stage's old outputs
     Run->>V: adapter.vivado_batch_command(..., hw.tcl)
     loop inside Vivado: project, synth, opt, place, phys_opt, route, bitstream
@@ -250,14 +248,13 @@ Step by step:
    only project, or `DUTCHMAN_DEFAULT_PROJECT`.
 4. **Check versions.** `adapters.adapter_for()` runs for every chosen project
    before anything else happens, so an unqualified version fails at once.
-5. **Find the tool.** `local.load_local()` reads `.dutchman.local.toml` and
-   `adapters.resolve_executable()` finds the `vivado` binary.
-6. **Lock.** `runner.ProjectLock` takes an exclusive `flock` on
+5. **Find the tool.** `adapters.resolve_executable()` checks the sourced vendor root and pinned version.
+6. **Lock.** `workspace.ProjectLock` takes an exclusive `flock` on
    `build/blinky/.lock`, so two builds of the same project can't overlap.
 7. **Generate.** Every stage script is regenerated and written, plus
    `scripts/<attempt>/hw.tcl`, which sources them in order. Only files whose
    text changed are touched, so their timestamps stay meaningful.
-8. **Run the session.** `runner.run_stage()` runs `hw.tcl` as one script:
+8. **Run the session.** `runner.run_vivado_session()` runs `hw.tcl` as one script:
    it deletes every stage's previous outputs, starts one Vivado with the
    adapter's command line and environment, waits, and checks that every
    stage's declared outputs now exist. `hw.tcl` sets `dutchman_chain`, so

@@ -13,6 +13,59 @@ These come from `AGENTS.md` and the {doc}`architecture` page:
 - No machine paths, install paths or generated workspaces in version control.
 - Update `docs/plan.md` as phases advance.
 
+## Python conventions
+
+Write the main path so a maintainer can follow a command from input to result.
+Use a small function for each distinct responsibility. For example, a
+manifest reader can delegate each TOML section to a named reader while
+collecting validation errors in one place. Keep the order of checks, locks,
+writes and cleanup visible in the calling function.
+
+- Use descriptive names such as `stage_script`, `project_ops` and
+  `predecessor`. Short loop variables are fine when the meaning is local.
+- Annotate parameters and return values on new or substantially changed
+  public functions. Use existing domain types for requests and results.
+- Start each module with a short docstring explaining its responsibility.
+  Document side effects and failure behavior at public boundaries. Use
+  comments for vendor quirks, ordering constraints and safety invariants.
+- Keep the runtime free of development dependencies. Prefer existing
+  helpers and direct control flow. Add abstractions when they remove
+  repeated behavior or isolate a real variation between tools.
+- Test both success and refusal. For a preview, assert that no subprocess
+  starts and no workspace files change. For execution, preserve checks
+  under lock even when the same inputs were checked during planning.
+
+### Vocabulary
+
+- **Decode** the CLI arguments with `decode_request()`.
+- **Resolve ops** with `resolve_ops()` and `resolve_project_ops()`. Each
+  `Op` records an action, reason and any blockers. A preview calls
+  `display_ops()` and stops.
+- **Dispatch** the ops to the appropriate handlers with `dispatch()`.
+  Recheck the ops under lock before writing.
+- **Stage** means one build operation, such as placement or routing.
+- **Vivado session** means one Vivado process. It can execute several stage
+  scripts in sequence. A **run** can span several sessions, for example
+  when `hw_session = "per_stage"`. Explicit stage commands start a fresh
+  process. Keep stage results separate even in a shared process.
+
+### Formatting and lint
+
+Use Ruff with the root `ruff.toml` and a 100-column target. Preserve
+readable Tcl strings when wrapping would obscure the generated command.
+Install Ruff in a development environment and run from the repository root.
+
+```sh
+python3 -m pip install ruff==0.17.8
+ruff check dutchman.py dutchman tests tools
+ruff format --check path/to/new_file.py
+```
+
+Format new files with `ruff format`. For existing files, format the edited
+region in your editor or use `ruff format --range START-END file.py` with
+line numbers. Review the diff and keep unrelated reformatting separate.
+Run the tool-free suite below after changes.
+
 ## Adding a config key
 
 1. Read it in `config.load_project()` with the matching `_Table` method, so it
@@ -47,7 +100,7 @@ The suite needs no Xilinx tools:
 | `test_tcl.py` | Quoting, with a round trip through real `tclsh` when installed |
 | `test_generate.py` | Script content, determinism, hook order, and running every script under `tests/fake_vivado.tcl` |
 | `test_runner.py` | The runner with a fake `vivado` shell script, the lock, and the CLI and Make targets |
-| `test_tools.py` | Adapters, executable lookup, `.dutchman.local.toml` |
+| `test_tools.py` | Adapters, executable lookup, `setup.env` |
 
 `tests/fake_vivado.tcl` stands in for Vivado under plain `tclsh`. It defines
 every Vivado command the templates use as a proc that prints its arguments, so

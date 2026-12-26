@@ -57,7 +57,7 @@ The project names come from each `dutchman.toml`'s `name`, not from the folder.
 make -C examples/zybo_demo list
 make -C examples/zybo_demo generate PROJECT=all
 
-# needs Vivado 2026.2 (see Getting started for .dutchman.local.toml)
+# needs Vivado 2026.2 (see Getting started for setup.env)
 make -C examples/zybo_demo hw                     # blinky, the default
 make -C examples/zybo_demo hw PROJECT=ps_gpio
 make -C examples/zybo_demo place ATTEMPT=explore  # a second placement attempt
@@ -227,6 +227,6 @@ To start your own repository from the example:
    `prj/*`.
 3. Copy the `dutchman.toml` closest to your design and change `name`, the
    part, the sources and the top.
-4. Add `.dutchman.local.toml` and `build/` to your `.gitignore`.
+4. Add `setup.env` and `build/` to your `.gitignore`.
 5. Run `make list`, then `make generate`, and read the scripts before running
    `make hw`.

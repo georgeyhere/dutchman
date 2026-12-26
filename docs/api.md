@@ -23,11 +23,14 @@ together.
    :members: load_project, Project, Step, Hooks, BlockDesign, Platform, App
 ```
 
-## `dutchman.local`
+## `dutchman.request` and `dutchman.ops`
 
 ```{eval-rst}
-.. automodule:: dutchman.local
-   :members: load_local, LocalSettings
+.. automodule:: dutchman.request
+   :members: Request, decode_request
+
+.. automodule:: dutchman.ops
+   :members: Op, resolve_ops, resolve_project_ops, display_ops
 ```
 
 ## `dutchman.adapters`
@@ -47,14 +50,14 @@ together.
 
 ```{eval-rst}
 .. automodule:: dutchman.layout
-   :members: Layout, check_attempt
+   :members: Layout
 ```
 
 ## `dutchman.generate`
 
 ```{eval-rst}
 .. automodule:: dutchman.generate
-   :members: StageScript, generate, generate_all, generate_hw, stages_for, write_scripts,
+   :members: StageScript, generate, generate_all, generate_driver, stages_for, write_scripts,
              stage_project, stage_synth, stage_checkpoint_step, stage_bitstream
 ```
 
@@ -68,7 +71,7 @@ together.
 
 ```{eval-rst}
 .. automodule:: dutchman.runner
-   :members: run_stage, failed_stage, rerun_command, ProjectLock, RunResult
+   :members: run_vivado_session, session_progress, replay_command, SessionResult
 ```
 
 ## `dutchman.errors`
