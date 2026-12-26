@@ -22,4 +22,9 @@ file mkdir <repo>/examples/zybo_demo/build/ps_gpio/place
 write_checkpoint -force <repo>/examples/zybo_demo/build/ps_gpio/place/place.dcp
 report_timing_summary -file <repo>/examples/zybo_demo/build/ps_gpio/place/place_timing.rpt
 report_utilization -file <repo>/examples/zybo_demo/build/ps_gpio/place/place_utilization.rpt
+foreach rpt [list <repo>/examples/zybo_demo/build/ps_gpio/place/place_timing.rpt <repo>/examples/zybo_demo/build/ps_gpio/place/place_utilization.rpt] {
+    if {![file exists $rpt]} {
+        error "Required report was not written: $rpt"
+    }
+}
 puts "DUTCHMAN: place finished"

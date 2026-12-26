@@ -90,10 +90,19 @@ proc _catalog_has {vlnv} {
 
 foreach cmd {set_param update_compile_order close_project open_project
              reset_runs launch_runs wait_on_runs open_run write_checkpoint
-             report_timing_summary report_utilization report_drc
              open_checkpoint opt_design place_design phys_opt_design route_design
              write_bitstream current_fileset current_project} {
     proc $cmd args "record $cmd {*}\$args"
+}
+
+# Report commands record themselves and write their -file, as the real ones do.
+foreach cmd {report_timing_summary report_utilization report_drc} {
+    proc $cmd args "
+        record $cmd {*}\$args
+        set i \[lsearch -exact \$args -file\]
+        if {\$i >= 0 && ![info exists ::env(FAKE_SKIP_$cmd)]} { _write_text \[lindex \$args \[expr {\$i + 1}\]\] report }
+        return {}
+    "
 }
 
 proc create_project {args} {
@@ -399,6 +408,8 @@ proc get_property {name obj} {
 }
 proc report_route_status args {
     record report_route_status {*}$args
+    set f [lsearch -exact $args -file]
+    if {$f >= 0 && ![info exists ::env(FAKE_SKIP_report_route_status)]} { _write_text [lindex $args [expr {$f + 1}]] report }
     set i [lsearch -exact $args -boolean_check]
     if {$i < 0} { return "" }
     switch -- [lindex $args [expr {$i + 1}]] {

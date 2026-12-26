@@ -24,6 +24,46 @@ CHAIN_VAR = "dutchman_chain"
 CHAIN_OPEN = f"if {{![info exists {CHAIN_VAR}]}} {{"
 
 
+# Reports each stage must write beside its checkpoint. A missing one fails the
+# stage that produces it. Dutchman only requires the reports to exist; it sets
+# no thresholds on what they say.
+_REPORT_KINDS = {
+    "synth": ("timing", "utilization"),
+    "opt": ("timing", "utilization"),
+    "place": ("timing", "utilization"),
+    "phys_opt": ("timing", "utilization"),
+    "route": ("timing", "utilization", "route_status", "drc"),
+}
+_REPORT_COMMANDS = {"timing": "report_timing_summary", "utilization": "report_utilization",
+                    "route_status": "report_route_status", "drc": "report_drc"}
+
+
+def required_products(layout, stage):
+    """Every file a successful `stage` must leave, as ordered (kind, path) pairs.
+
+    One source of truth for the stage scripts, their declared outputs and the
+    chained hw script. The early XSA (project stage) and the bit-inclusive
+    final XSA (bitstream stage) are separate products in separate folders.
+    """
+    p = layout.project
+    if stage == "project":
+        found = [("project", layout.xpr)]
+        if p.block_designs:
+            found.append(("early_xsa", layout.early_xsa))
+        return tuple(found)
+    if stage == "bitstream":
+        found = [("bitstream", layout.bitstream)]
+        if p.block_designs:
+            found.append(("final_xsa", layout.final_xsa))
+        return tuple(found)
+    return ((("checkpoint", layout.checkpoint(stage)),)
+            + tuple((f"report:{k}", layout.report(stage, k)) for k in _REPORT_KINDS[stage]))
+
+
+def _outputs(layout, stage):
+    return tuple(path for _, path in required_products(layout, stage))
+
+
 @dataclass(frozen=True)
 class StageScript:
     stage: str
@@ -63,11 +103,16 @@ class _Script:
         for f in files:
             self.add(f"source {quote(f)}")
 
-    def reports(self, stage, kinds=("timing", "utilization")):
-        cmds = {"timing": "report_timing_summary", "utilization": "report_utilization",
-                "route_status": "report_route_status", "drc": "report_drc"}
-        for kind in kinds:
-            self.add(f"{cmds[kind]} -file {quote(self.layout.report(stage, kind))}")
+    def reports(self, stage):
+        """Write the stage's required reports, then fail unless each one exists."""
+        paths = [self.layout.report(stage, k) for k in _REPORT_KINDS[stage]]
+        for kind, path in zip(_REPORT_KINDS[stage], paths):
+            self.add(f"{_REPORT_COMMANDS[kind]} -file {quote(path)}")
+        self.add(f"foreach rpt {tcl_list(paths)} {{",
+                 "    if {![file exists $rpt]} {",
+                 '        error "Required report was not written: $rpt"',
+                 "    }",
+                 "}")
 
     def text(self):
         return "\n".join(self.lines).rstrip("\n") + "\n"
@@ -163,29 +208,30 @@ def stage_project(layout):
         s.add(*adapter.standalone_ip_generate_lines())
     s.blank()
     s.add(f"set_property top {quote(p.top)} [current_fileset]",
-          "update_compile_order -fileset sources_1")
+          adapter.refresh_compile_order_command())
     s.blank()
     s.hooks("project.post", p.project_hooks.post)
-    outputs = [layout.xpr]
     if p.block_designs:
         s.blank()
         s.add("# Early metadata-only XSA: lets firmware build before synthesis.")
         _mkdir(s, os.path.dirname(layout.early_xsa))
         s.add(f"write_hw_platform -fixed -force -file {quote(layout.early_xsa)}")
-        outputs.append(layout.early_xsa)
     s.blank()
     _close_for_next(s, "project")
     s.add('puts "DUTCHMAN: project finished"')
-    return s, (p.config_path,), tuple(outputs)
+    return s, (p.config_path,), _outputs(layout, "project")
 
 
 def stage_synth(layout):
     p = layout.project
+    adapter = adapter_for(p.vivado_version)
     step = p.step("synth")
     s = _Script(layout, "synth", "Synthesise as a project run, then save a linked checkpoint for opt.")
     _board_repos(s, p)
     _open_input(s, f"open_project {quote(layout.xpr)}",
                 "In a chained make hw, the project stage left the project open.")
+    s.add("# Files may have changed since the project stage; refresh before synthesis.",
+          adapter.refresh_compile_order_command())
     s.add("set run [get_runs synth_1]")
     for prop, value in step.args:
         s.add(f"set_property {quote('STEPS.SYNTH_DESIGN.ARGS.' + prop)} {quote(value)} $run")
@@ -213,7 +259,7 @@ def stage_synth(layout):
           "# looks for the bitstream of the project's impl_1 run and fails.)",
           "close_project")
     s.add('puts "DUTCHMAN: synth finished"')
-    return s, (layout.xpr,), (layout.checkpoint("synth"),)
+    return s, (layout.xpr,), _outputs(layout, "synth")
 
 
 _STEP_COMMAND = {"opt": "opt_design", "place": "place_design",
@@ -248,10 +294,9 @@ def stage_checkpoint_step(layout, stage, checkpoint=None):
     s.blank()
     _mkdir(s, layout.stage_dir(stage))
     s.add(f"write_checkpoint -force {quote(layout.checkpoint(stage))}")
-    s.reports(stage, ("timing", "utilization", "route_status", "drc") if stage == "route"
-              else ("timing", "utilization"))
+    s.reports(stage)
     s.add(f'puts "DUTCHMAN: {stage} finished"')
-    return s, (src,), (layout.checkpoint(stage),)
+    return s, (src,), _outputs(layout, stage)
 
 
 def stage_bitstream(layout, checkpoint=None):
@@ -283,15 +328,13 @@ def stage_bitstream(layout, checkpoint=None):
         s.add("# Timing gate disabled: [quality] require_timing_met = false")
     s.blank()
     s.add(f"write_bitstream -force {quote(layout.bitstream)}")
-    outputs = [layout.bitstream]
     if p.block_designs:
         s.add("# The XSA carries its own copy of the bitstream (written again by this command).",
               f"write_hw_platform -fixed -include_bit -force -file {quote(layout.final_xsa)}")
-        outputs.append(layout.final_xsa)
     s.blank()
     s.hooks("bitstream.post", hooks.post)
     s.add('puts "DUTCHMAN: bitstream finished"')
-    return s, (src,), tuple(outputs)
+    return s, (src,), _outputs(layout, "bitstream")
 
 
 def _tcl_msg(text):

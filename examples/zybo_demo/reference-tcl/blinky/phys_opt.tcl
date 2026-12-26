@@ -22,4 +22,9 @@ file mkdir <repo>/examples/zybo_demo/build/blinky/phys_opt
 write_checkpoint -force <repo>/examples/zybo_demo/build/blinky/phys_opt/phys_opt.dcp
 report_timing_summary -file <repo>/examples/zybo_demo/build/blinky/phys_opt/phys_opt_timing.rpt
 report_utilization -file <repo>/examples/zybo_demo/build/blinky/phys_opt/phys_opt_utilization.rpt
+foreach rpt [list <repo>/examples/zybo_demo/build/blinky/phys_opt/phys_opt_timing.rpt <repo>/examples/zybo_demo/build/blinky/phys_opt/phys_opt_utilization.rpt] {
+    if {![file exists $rpt]} {
+        error "Required report was not written: $rpt"
+    }
+}
 puts "DUTCHMAN: phys_opt finished"

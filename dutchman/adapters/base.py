@@ -55,6 +55,10 @@ class ToolAdapter:
         stop the stage unless the open design has `part` and at least
         `min_state`. Every value goes through dutchman.tcl."""
         raise NotImplementedError
+    def refresh_compile_order_command(self):
+        """Vivado Tcl command that recomputes the source compile order."""
+        return "update_compile_order -fileset sources_1"
+
     def ip_catalog_refresh_command(self):
         """Vivado Tcl command that refreshes the IP catalog from ip_repo_paths."""
         return "update_ip_catalog -rebuild"

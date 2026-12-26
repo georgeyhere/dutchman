@@ -5,8 +5,10 @@ import sys
 import unittest
 
 from dutchman.config import load_project
-from dutchman.generate import generate, generate_all, generate_hw, stages_for, write_scripts
+from dutchman.generate import (CHAIN_VAR, generate, generate_all, generate_hw, required_products,
+                               stages_for, write_scripts)
 from dutchman.layout import Layout
+from dutchman.tcl import quote
 
 from helpers import EXAMPLES, MINIMAL, REPO, TempConsumer
 
@@ -44,7 +46,7 @@ class GenerateTests(TempConsumer):
     def text(self, stage):
         return generate(self.layout, stage).text
 
-    def run_fake(self, stage, bd_result=""):
+    def run_fake(self, stage, bd_result="", env=None):
         if stage == "hw":
             scripts = generate_all(self.layout)
             sc = scripts[-1]
@@ -55,7 +57,7 @@ class GenerateTests(TempConsumer):
             write_scripts([sc])
             follow = ""
         proc = subprocess.run([TCLSH, HARNESS, sc.path, bd_result, follow],
-                              capture_output=True, text=True)
+                              capture_output=True, text=True, env={**os.environ, **(env or {})})
         calls = [self._parse(line) for line in proc.stdout.splitlines()]
         return proc.returncode, calls
 
@@ -105,6 +107,123 @@ class GenerateTests(TempConsumer):
         t = self.text("synth")
         self.assertLess(t.index("open_run synth_1"), t.index("write_checkpoint"))
         self.assertLess(t.index("set_param board.repoPaths"), t.index("open_project"))
+
+    def test_required_products_on_the_flat_layout(self):
+        L, root = self.layout, self.layout.root
+        self.assertEqual(required_products(L, "project"),
+                         (("project", L.xpr), ("early_xsa", os.path.join(root, "xsa", "early.xsa"))))
+        self.assertEqual(required_products(L, "synth"), (
+            ("checkpoint", os.path.join(root, "synth", "synth.dcp")),
+            ("report:timing", os.path.join(root, "synth", "synth_timing.rpt")),
+            ("report:utilization", os.path.join(root, "synth", "synth_utilization.rpt"))))
+        self.assertEqual([k for k, _ in required_products(L, "route")],
+                         ["checkpoint", "report:timing", "report:utilization",
+                          "report:route_status", "report:drc"])
+        for stage in ("opt", "place", "phys_opt"):
+            self.assertEqual([k for k, _ in required_products(L, stage)],
+                             ["checkpoint", "report:timing", "report:utilization"], stage)
+        self.assertEqual(required_products(L, "bitstream"), (
+            ("bitstream", os.path.join(root, "bit", "top.bit")),
+            ("final_xsa", os.path.join(root, "bit", "demo.xsa"))))
+
+    def test_early_and_final_exports_stay_separate(self):
+        early = dict(required_products(self.layout, "project"))["early_xsa"]
+        final = dict(required_products(self.layout, "bitstream"))["final_xsa"]
+        self.assertNotEqual(early, final)
+        self.assertIn("write_hw_platform -fixed -force -file", self.text("project"))
+        self.assertNotIn("-include_bit", self.text("project"))
+        self.assertNotIn(quote(early), self.text("bitstream"))
+        bit = self.text("bitstream")
+        self.assertIn(f"write_hw_platform -fixed -include_bit -force -file {quote(final)}", bit)
+        self.assertLess(bit.index("write_bitstream"), bit.index("-include_bit"))
+        self.assertNotIn(quote(final), self.text("project"))
+
+    def test_plain_rtl_project_has_no_xsa(self):
+        p = load_project(self.project(config=MINIMAL, files=()))
+        layout = Layout(os.path.join(self.root, "plain"), p)
+        self.assertEqual([k for k, _ in required_products(layout, "project")], ["project"])
+        self.assertEqual([k for k, _ in required_products(layout, "bitstream")], ["bitstream"])
+        for stage in ("project", "bitstream"):
+            self.assertNotIn("write_hw_platform", generate(layout, stage).text)
+
+    def test_declared_outputs_are_the_required_products(self):
+        for stage in stages_for(self.p):
+            sc = generate(self.layout, stage)
+            self.assertEqual(sc.outputs, tuple(p for _, p in required_products(self.layout, stage)))
+        hw = generate_hw(self.layout)
+        expected = tuple(o for st in stages_for(self.p) for o in generate(self.layout, st).outputs)
+        self.assertEqual(hw.outputs, expected)
+        self.assertEqual(len(set(hw.outputs)), len(hw.outputs))
+
+    def test_every_report_is_written_and_checked_by_its_producer(self):
+        for stage in ("synth", "opt", "place", "phys_opt", "route"):
+            t = self.text(stage)
+            for kind, path in required_products(self.layout, stage):
+                if kind.startswith("report:"):
+                    self.assertIn(f"-file {quote(path)}", t, (stage, kind))
+            self.assertIn("Required report was not written", t, stage)
+            self.assertLess(t.index("Required report was not written"), t.index("DUTCHMAN: "))
+        self.assertIn("report_route_status -file", self.text("route"))
+        self.assertIn("report_drc -file", self.text("route"))
+        self.assertNotIn("report_drc", self.text("place"))
+
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
+    def test_missing_report_fails_the_producing_stage(self):
+        for stage, skipped in (("route", "report_drc"), ("route", "report_route_status"),
+                               ("synth", "report_utilization"), ("place", "report_timing_summary")):
+            shutil.rmtree(self.layout.root, ignore_errors=True)  # the runner clears outputs first
+            rc, calls = self.run_fake(stage, env={f"FAKE_SKIP_{skipped}": "1"})
+            self.assertEqual(rc, 1, (stage, skipped))
+            self.assertEqual(calls[-1][0], "ERROR")
+            self.assertIn("Required report was not written", calls[-1][1])
+        # The same failure stops a chained session before later stages run.
+        shutil.rmtree(self.layout.root, ignore_errors=True)
+        rc, calls = self.run_fake("hw", env={"FAKE_SKIP_report_drc": "1"})
+        self.assertEqual(rc, 1)
+        self.assertNotIn("write_bitstream", [c[1] for c in calls])
+
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
+    def test_chain_writes_every_required_report(self):
+        rc, _ = self.run_fake("hw")
+        self.assertEqual(rc, 0)
+        for stage in stages_for(self.p):
+            for kind, path in required_products(self.layout, stage):
+                if kind.startswith("report:"):
+                    self.assertTrue(os.path.isfile(path), path)
+
+    def test_synth_refreshes_compile_order_before_launching(self):
+        t = self.text("synth")
+        self.assertLess(t.index("open_project"), t.index("update_compile_order -fileset sources_1"))
+        self.assertLess(t.index("update_compile_order -fileset sources_1"), t.index("launch_runs"))
+        self.assertLess(t.index("open_run synth_1"), t.index("write_checkpoint"))
+
+    def test_opt_always_reopens_the_linked_checkpoint(self):
+        t = self.text("opt")
+        line = f"open_checkpoint {quote(self.layout.checkpoint('synth'))}"
+        self.assertIn(line, t)
+        self.assertNotIn(CHAIN_VAR + "]", t.split(line)[0].splitlines()[-1])  # unguarded
+        # The chained design is closed by synth, so no later guard can skip the reopen.
+        self.assertIn("\nclose_project\n", self.text("synth"))
+        self.assertNotIn("close_project", t)
+
+    def test_predecessors_follow_enabled_stages(self):
+        L = self.layout
+        self.assertEqual(generate(L, "route").inputs, (L.checkpoint("phys_opt"),))
+        self.assertEqual(generate(L, "phys_opt").inputs, (L.checkpoint("place"),))
+        self.assertEqual(generate(L, "bitstream").inputs, (L.checkpoint("route"),))
+        cfg = FULL.replace("enabled = true", "enabled = false")
+        p = load_project(self.project(config=cfg, files=()))
+        off = Layout(os.path.join(self.root, "nophys"), p)
+        self.assertNotIn("phys_opt", stages_for(p))
+        self.assertEqual(generate(off, "route").inputs, (off.checkpoint("place"),))
+        self.assertNotIn(os.path.join("phys_opt", ""), generate(off, "route").text)
+        self.assertFalse(any("phys_opt" in o for sc in generate_all(off) for o in sc.outputs))
+
+    def test_standalone_and_chained_scripts_share_products(self):
+        # hw.tcl sources the same stage scripts, so it adds no products of its own.
+        hw = generate_hw(self.layout)
+        for stage in stages_for(self.p):
+            self.assertIn(generate(self.layout, stage).path, hw.text)
 
     def test_timing_gate_can_be_disabled(self):
         self.assertIn("Timing not met", self.text("bitstream"))

@@ -24,4 +24,9 @@ report_timing_summary -file <repo>/examples/zybo_demo/build/blinky/route/route_t
 report_utilization -file <repo>/examples/zybo_demo/build/blinky/route/route_utilization.rpt
 report_route_status -file <repo>/examples/zybo_demo/build/blinky/route/route_route_status.rpt
 report_drc -file <repo>/examples/zybo_demo/build/blinky/route/route_drc.rpt
+foreach rpt [list <repo>/examples/zybo_demo/build/blinky/route/route_timing.rpt <repo>/examples/zybo_demo/build/blinky/route/route_utilization.rpt <repo>/examples/zybo_demo/build/blinky/route/route_route_status.rpt <repo>/examples/zybo_demo/build/blinky/route/route_drc.rpt] {
+    if {![file exists $rpt]} {
+        error "Required report was not written: $rpt"
+    }
+}
 puts "DUTCHMAN: route finished"

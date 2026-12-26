@@ -13,6 +13,8 @@ set_param board.repoPaths [list <repo>/examples/zybo_demo/deps/vivado-boards/new
 if {![info exists dutchman_chain]} {
     open_project <repo>/examples/zybo_demo/build/ps_gpio/project/ps_gpio.xpr
 }
+# Files may have changed since the project stage; refresh before synthesis.
+update_compile_order -fileset sources_1
 set run [get_runs synth_1]
 
 # Hook point synth.pre: no hooks declared
@@ -33,6 +35,11 @@ file mkdir <repo>/examples/zybo_demo/build/ps_gpio/synth
 write_checkpoint -force <repo>/examples/zybo_demo/build/ps_gpio/synth/synth.dcp
 report_timing_summary -file <repo>/examples/zybo_demo/build/ps_gpio/synth/synth_timing.rpt
 report_utilization -file <repo>/examples/zybo_demo/build/ps_gpio/synth/synth_utilization.rpt
+foreach rpt [list <repo>/examples/zybo_demo/build/ps_gpio/synth/synth_timing.rpt <repo>/examples/zybo_demo/build/ps_gpio/synth/synth_utilization.rpt] {
+    if {![file exists $rpt]} {
+        error "Required report was not written: $rpt"
+    }
+}
 # Always close, even in a chained make hw: opt reopens the checkpoint so
 # every later stage works on a checkpoint design outside the project, as
 # a single-stage run does. (In project mode write_hw_platform -include_bit

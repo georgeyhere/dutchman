@@ -65,6 +65,12 @@ if [ -n "$FAKE_TOUCH_ALL" ]; then
   : > "$root/place/place.dcp"
   : > "$root/route/route.dcp"
   : > "$root/bit/top.bit"
+  for st in synth opt place route; do
+    : > "$root/$st/${st}_timing.rpt"
+    : > "$root/$st/${st}_utilization.rpt"
+  done
+  : > "$root/route/route_route_status.rpt"
+  : > "$root/route/route_drc.rpt"
 fi
 exit 0
 """
