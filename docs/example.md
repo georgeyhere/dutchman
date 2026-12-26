@@ -34,22 +34,19 @@ examples/zybo_demo/
 ## The Makefile
 
 ```make
-dutchman_sp := $(subst ,, )
-dutchman_mf := $(patsubst |%,%,$(subst $(dutchman_sp),|,$(MAKEFILE_LIST)))
-HERE := $(subst |,$(dutchman_sp),$(dir $(abspath \
-    $(if $(filter /%,$(dutchman_mf)),,$(subst $(dutchman_sp),|,$(CURDIR))/)$(dutchman_mf))))
+include $(subst |,\ ,$(dir $(patsubst |%,%,$(subst $() ,|,$(MAKEFILE_LIST)))))../../dutchman.mk
 DUTCHMAN_PROJECTS := blinky ps_gpio
 DUTCHMAN_DEFAULT_PROJECT := blinky
-include $(subst $(dutchman_sp),\ ,$(HERE)../../dutchman.mk)
 ```
 
-In a real repository Dutchman would be a submodule and the last line would be
-`include $(subst $(dutchman_sp),\ ,$(HERE)dutchman/dutchman.mk)`. Here the
-example sits inside the Dutchman repository, so it includes `../../dutchman.mk`.
-The first lines are the space-safe idiom from the dutchman.mk header: Make's
-path functions split words on spaces, so the Makefile's own path is read from
+The first line is the consumer bootstrap from the dutchman.mk header. It
+includes `dutchman.mk` relative to the Makefile's own folder. Make's path
+functions split words on spaces, so the Makefile's path is read from
 `MAKEFILE_LIST` with spaces encoded as `|` and the include escapes them, so
-consumer paths with spaces work.
+consumer paths with spaces work through both `make -C` and `make -f`. In a
+real repository Dutchman would be a submodule and the line would end in
+`dutchman/dutchman.mk`. Here the example sits inside the Dutchman repository,
+so it includes `../../dutchman.mk`.
 
 `DUTCHMAN_PROJECTS` lists the two project folders. Dutchman searches each for
 a `dutchman.toml`. `DUTCHMAN_DEFAULT_PROJECT` makes plain `make hw` build
@@ -237,7 +234,8 @@ DQS skew). They are expected for this board. Dutchman does not gate on warnings.
 To start your own repository from the example:
 
 1. Copy `Makefile`, add Dutchman as a submodule at `./dutchman`, and change
-   the include to `include $(HERE)dutchman/dutchman.mk`.
+   the end of the include line from `../../dutchman.mk` to
+   `dutchman/dutchman.mk`.
 2. Set `DUTCHMAN_PROJECTS` to your project folders, or a glob such as
    `prj/*`.
 3. Copy the `dutchman.toml` closest to your design and change `name`, the

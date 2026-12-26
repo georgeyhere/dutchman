@@ -47,16 +47,16 @@ design, a UART application called `console` and a second app called `selftest`.
 Dutchman as a submodule and keeps tool locations in an untracked
 `setup.env` or the environment.
 
-The include below is the short form, which assumes a path without spaces. The
-README shows the space-safe form that reads `MAKEFILE_LIST` with spaces
-protected. Native runs from paths containing spaces are not yet qualified.
+The include reads the Makefile's own path from `MAKEFILE_LIST` with spaces
+protected, so it works from paths with spaces. Paths containing `|` are not
+supported. Native Vivado runs from paths containing spaces are not yet
+qualified.
 
 ```make
 # Consumer Makefile
-HERE := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
+include $(subst |,\ ,$(dir $(patsubst |%,%,$(subst $() ,|,$(MAKEFILE_LIST)))))dutchman/dutchman.mk
 DUTCHMAN_PROJECTS := prj/*
 DUTCHMAN_DEFAULT_PROJECT := controller
-include $(HERE)dutchman/dutchman.mk
 ```
 
 The controller starts with this `prj/controller/dutchman.toml`. It assumes

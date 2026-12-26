@@ -25,9 +25,17 @@ variable cannot change a build. `--attempt` is passed whenever `ATTEMPT` is
 set, even from the environment, so it can be rejected with migration guidance.
 `DRYRUN=1` adds `--dry-run`.
 
-`DUTCHMAN_DIR` is the folder holding `dutchman.mk`, and `DUTCHMAN_ROOT` is the
-folder of the first Makefile read, which is the consumer's. Both are made
-absolute. Relative `DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR` resolve from make's
+`dutchman.mk` is laid out in labelled sections: path resolution, defaults,
+selectors, quoting and dispatch. Policy stays in Python; Make only gathers
+the request. `DUTCHMAN_DIR` is the folder holding `dutchman.mk`, and the
+default `DUTCHMAN_ROOT` is the folder of the first Makefile read, which is the
+consumer's. Both are made absolute. `MAKEFILE_LIST` joins entries with spaces
+and entries may contain spaces, so each boundary is found by testing which run
+of the text names an existing file, taken literally even with glob characters;
+a relative include path with spaces resolves too. Exactly one candidate must
+remain (for `dutchman.mk`, one with `dutchman.py` beside it); otherwise Make
+stops with a diagnostic rather than guessing. Paths containing `|` are
+unsupported and are not always diagnosed. Relative `DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR` resolve from make's
 working folder (`--caller-dir`), not from the consumer root.
 
 `dutchman.py` adds its own folder to `sys.path` and calls `cli.main()`. Nothing

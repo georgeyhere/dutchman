@@ -76,18 +76,17 @@ exit 0
 """
 
 
-# The documented space-safe consumer idiom (see the dutchman.mk header). Make's
-# path functions split on spaces, so the Makefile's own path is protected
-# before it is used, and the include escapes the spaces Make would split on.
-CONSUMER_MAKEFILE = """\
-dutchman_sp := $(subst ,, )
-dutchman_mf := $(patsubst |%,%,$(subst $(dutchman_sp),|,$(MAKEFILE_LIST)))
-DUTCHMAN_ROOT := $(subst |,$(dutchman_sp),$(patsubst %/,%,$(dir $(abspath \\
-    $(if $(filter /%,$(dutchman_mf)),,$(subst $(dutchman_sp),|,$(CURDIR))/)$(dutchman_mf)))))
+# The documented consumer bootstrap (see the dutchman.mk header). Make's path
+# functions split on spaces, so the Makefile's own path is read from
+# MAKEFILE_LIST with spaces protected, and the include escapes them again.
+BOOTSTRAP = "include $(subst |,\\ ,$(dir $(patsubst |%,%,$(subst $() ,|,$(MAKEFILE_LIST)))))"
+CONSUMER_MAKEFILE = (
+    BOOTSTRAP
+    + """dutchman/dutchman.mk
 DUTCHMAN_PROJECTS := prj/*
 DUTCHMAN_DEFAULT_PROJECT := __DEFAULT__
-include $(subst $(dutchman_sp),\\ ,$(DUTCHMAN_ROOT))/dutchman/dutchman.mk
 """
+)
 
 
 class ConsumerCmdBase(unittest.TestCase):

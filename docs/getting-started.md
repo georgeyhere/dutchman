@@ -16,25 +16,33 @@ submodule at `./dutchman`. Your repository keeps the design: RTL, constraints,
 block design scripts and one `dutchman.toml` per project. Dutchman keeps the
 generic build logic.
 
-A minimal consumer `Makefile`. The first lines read the Makefile's own path
-from `MAKEFILE_LIST` with spaces protected, so the include works through
+A minimal consumer `Makefile`. The include reads the Makefile's own path
+from `MAKEFILE_LIST` with spaces protected, so it works through
 `make -C <dir>` or `make -f <path>` from any folder, including a path that
-contains spaces. Keep them before any other `include`.
+contains spaces or apostrophes. Make it the first line of your top-level
+Makefile, before any other `include`. Paths containing `|` are not supported:
+the line uses `|` to carry spaces, and such a path can resolve to the wrong
+folder without an error.
 
 ```make
-dutchman_sp := $(subst ,, )
-dutchman_mf := $(patsubst |%,%,$(subst $(dutchman_sp),|,$(MAKEFILE_LIST)))
-DUTCHMAN_ROOT := $(subst |,$(dutchman_sp),$(patsubst %/,%,$(dir $(abspath \
-    $(if $(filter /%,$(dutchman_mf)),,$(subst $(dutchman_sp),|,$(CURDIR))/)$(dutchman_mf)))))
+include $(subst |,\ ,$(dir $(patsubst |%,%,$(subst $() ,|,$(MAKEFILE_LIST)))))dutchman/dutchman.mk
 DUTCHMAN_PROJECTS := prj/*
-include $(subst $(dutchman_sp),\ ,$(DUTCHMAN_ROOT))/dutchman/dutchman.mk
 ```
 
 `DUTCHMAN_PROJECTS` is a space-separated list of folders or globs that are
-searched for `dutchman.toml` files. It defaults to `.`. The shipped example
-uses the shorter `HERE := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))`
-form, which is fine for paths without spaces. Native Make runs from
-space-containing paths are not yet qualified on Vivado (see {doc}`plan`).
+searched for `dutchman.toml` files. It defaults to `.`. `DUTCHMAN_ROOT`, the
+consumer root, defaults to the folder of that Makefile. A Makefile that is
+itself included by another one sets `DUTCHMAN_ROOT` and includes
+`dutchman.mk` by a path its includer can resolve. The shipped example uses the
+same line.
+
+`MAKEFILE_LIST` joins entries with spaces, so `dutchman.mk` finds its own
+entry and the top-level Makefile by testing which text names an existing file.
+If an unrelated file makes that ambiguous, for example one whose name spans
+two entries, Make stops with a `dutchman.mk:` error naming the candidates.
+Set `DUTCHMAN_ROOT` to the consumer root, or include `dutchman.mk` by a path
+that names only one of them. Native Make runs from space-containing paths are not yet qualified
+on Vivado (see {doc}`plan`).
 
 ## Tell Dutchman where the tools are
 

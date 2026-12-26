@@ -1,15 +1,9 @@
 # Example consumer repo with two Zybo Z7-20 demos sharing common/ files.
-# In a real repo Dutchman is a submodule at ./dutchman and the include line is:
-#   include $(subst $(dutchman_sp),\ ,$(HERE)dutchman/dutchman.mk)
-# The space-safe idiom documented in the dutchman.mk header: Make's path
-# functions split words on spaces, so this Makefile's own path is read from
-# MAKEFILE_LIST with spaces encoded as |, and the include escapes the spaces
-# Make would otherwise split on. HERE is this folder with a trailing slash and
-# may contain spaces.
-dutchman_sp := $(subst ,, )
-dutchman_mf := $(patsubst |%,%,$(subst $(dutchman_sp),|,$(MAKEFILE_LIST)))
-HERE := $(subst |,$(dutchman_sp),$(dir $(abspath \
-    $(if $(filter /%,$(dutchman_mf)),,$(subst $(dutchman_sp),|,$(CURDIR))/)$(dutchman_mf))))
+# The first line is the consumer bootstrap from the dutchman.mk header: it
+# includes dutchman.mk relative to this Makefile's own folder, read from
+# MAKEFILE_LIST with spaces protected, so make -C and make -f work from any
+# folder, including paths with spaces. In a real repo Dutchman is a submodule
+# at ./dutchman and the line ends in dutchman/dutchman.mk instead.
+include $(subst |,\ ,$(dir $(patsubst |%,%,$(subst $() ,|,$(MAKEFILE_LIST)))))../../dutchman.mk
 DUTCHMAN_PROJECTS := blinky ps_gpio
 DUTCHMAN_DEFAULT_PROJECT := blinky
-include $(subst $(dutchman_sp),\ ,$(HERE)../../dutchman.mk)
