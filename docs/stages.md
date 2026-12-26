@@ -2,9 +2,10 @@
 
 A build is a fixed sequence of stages. Each stage is one generated Tcl script
 that writes its output to disk. Run on its own (`make place`), a stage starts
-a fresh Vivado and reads the previous stage's output from disk. `make hw` runs
-the stage scripts in one Vivado session instead, keeping the design open
-between them (see [One session for make hw](#one-session-for-make-hw)).
+a fresh Vivado and reads the previous stage's output from disk, but only when
+that predecessor's recorded result is current; otherwise the command is
+blocked before anything is written. `make hw` runs the stage scripts in one
+Vivado session instead, keeping the design open between them (see [One session for make hw](#one-session-for-make-hw)).
 
 ## The stage sequence
 
@@ -21,17 +22,6 @@ flowchart TB
     route -->|"route.dcp"| bitstream
     bitstream --> bit[("&lt;top&gt;.bit<br/>&lt;name&gt;.xsa")]
 
-    subgraph shared["shared per project"]
-        project
-        synth
-        opt
-    end
-    subgraph attempt["per attempt: attempts/&lt;attempt&gt;/"]
-        place
-        phys_opt
-        route
-        bitstream
-    end
 ```
 
 | Stage | Make target | Reads | Writes |
@@ -39,35 +29,90 @@ flowchart TB
 | `project` | `make project` | the config and sources | `project/<name>.xpr`, plus `xsa/early.xsa` when there are block designs |
 | `synth` | `make synth` | the `.xpr` | `synth/synth.dcp` |
 | `opt` | `make opt` | `synth.dcp` | `opt/opt.dcp` |
-| `place` | `make place` | `opt.dcp` | `attempts/<a>/place.dcp` |
-| `phys_opt` | `make phys_opt` | `place.dcp` | `attempts/<a>/phys_opt.dcp` (only when `[phys_opt] enabled = true`) |
-| `route` | `make route` | `phys_opt.dcp`, or `place.dcp` when phys_opt is off | `attempts/<a>/route.dcp` |
-| `bitstream` | `make bit` | `route.dcp` | `attempts/<a>/<top>.bit`, plus `<name>.xsa` when there are block designs |
+| `place` | `make place` | `opt.dcp` | `place/place.dcp` |
+| `phys_opt` | `make phys_opt` | `place.dcp` | `phys_opt/phys_opt.dcp` (only when `[phys_opt] enabled = true`) |
+| `route` | `make route` | `phys_opt.dcp`, or `place.dcp` when phys_opt is off | `route/route.dcp` |
+| `bitstream` | `make bit` | `route.dcp` | `bit/<top>.bit`, plus `bit/<name>.xsa` when there are block designs |
 
 Each checkpoint stage also writes timing and utilization reports beside its
-checkpoint. Route adds route status and DRC reports.
+checkpoint (`<stage>_timing.rpt`, `<stage>_utilization.rpt`). Route adds
+`route_route_status.rpt` and `route_drc.rpt`. A stage fails if a required
+report is missing.
+
+## Timing, slack and DRC
+
+Dutchman reports timing and sets no threshold on it.
+
+- **Slack.** After a route run Dutchman parses WNS and WHS from
+  `route/route_timing.rpt`, prints them with the report paths, and records
+  them in the stage's evidence. If they cannot be read they show as
+  `unavailable`.
+- **No timing gate.** The bitstream stage does not read slack. Negative slack
+  alone permits `write_bitstream`, and the consumer decides whether to release
+  the result. The old `[quality] require_timing_met` option is gone and is
+  refused with migration guidance.
+- **DRC.** Route writes `route_drc.rpt` with `report_drc`. Dutchman does not
+  evaluate it. Vivado's native `write_bitstream` runs its own DRCs, and a fatal
+  one is a Vivado error that fails the bitstream stage and the command. There
+  is no Dutchman waiver for it.
+- **Failed hooks and missing reports** fail the stage that produced them.
 
 (build-folder)=
 ## The build folder
 
+Each build root keeps **one active result per stage** per project. A second
+set of results (for example another placement directive) needs a second build
+root, `DUTCHMAN_BUILD_DIR=<dir>`. `ATTEMPT=` and attempt folders no longer
+exist.
+
 ```text
 build/<project>/
-  .lock                                         per-project flock
-  scripts/project.tcl, synth.tcl, opt.tcl       shared stage scripts
-  scripts/<attempt>/place.tcl … bitstream.tcl   per-attempt stage scripts
-  logs/<stage>.log, logs/<stage>.log.stdout
-  logs/<attempt>/<stage>.log …
+  .dutchman-workspace, .lock                    ownership marker and writer lock
+  scripts/<stage>.tcl                           standalone stage scripts (make tcl)
+  scripts/dcp/<stage>.tcl                       a stage run from an explicit DCP=
+  scripts/<run-id>/hw.tcl, <stage>.tcl          run-specific drivers, one run each
+  logs/<run-id>/hw.log, <stage>.log             logs of that run's sessions
+  evidence/<stage>/result/                      result records, per-run logs, reports
   project/<project>.xpr                         the Vivado project
   xsa/early.xsa                                 metadata-only XSA (block designs)
   synth/synth.dcp, synth_timing.rpt …
   opt/opt.dcp, opt_timing.rpt …
-  attempts/<attempt>/place.dcp, phys_opt.dcp, route.dcp,
-                     <stage>_<report>.rpt, <top>.bit, <project>.xsa
+  place/place.dcp, phys_opt/phys_opt.dcp, route/route.dcp
+                                                reports alongside each checkpoint
+  bit/<top>.bit, bit/<project>.xsa              bitstream and bit-inclusive XSA
 ```
 
-The default attempt is called `default`. `make place ATTEMPT=explore` writes
-`attempts/explore/` and `scripts/explore/` beside it, starting from the same
-shared `opt.dcp`.
+Every `make hw` or stage run creates its own `<run-id>` (a timestamp and a
+random suffix), so drivers and logs from different runs never overwrite each
+other.
+
+### Guarded workspaces and cleanup
+
+Dutchman writes only into a `build/<project>/` folder that holds its marker
+file for that project and location. An unmarked folder with content is never
+adopted, and a symlink escape or overlap with your sources is refused before
+anything is written. Phase 1 folders are not adopted: start with a fresh
+build root.
+
+`make clean` removes the Dutchman-owned contents of the selected projects'
+workspaces in the selected build root and keeps the marker and lock. It
+removes nothing outside them, so a second build root is untouched. Run
+`make clean DRYRUN=1` to list the removals first. It refuses an unowned
+folder.
+
+### Starting a stage from an explicit checkpoint
+
+`DCP=<file>` feeds one of `opt`, `place`, `phys_opt`, `route` or `bit` of one
+project from a checkpoint you supply, using the generated
+`scripts/dcp/<stage>.tcl`. Relative paths resolve from the caller's folder
+(make's working folder, or the `-C` folder). Before any write, Python checks
+that the file is a regular file outside the project's workspace and records
+its content hash. Offline metadata may reject a wrong part or state early.
+The script then checks natively, after `open_checkpoint`, that the part
+matches `[device] part` and that the design is at least unplaced (opt, place),
+placed (phys_opt, route) or routed (bit). A mismatch fails instead of being
+guessed. The input is treated as read-only external provenance and does not
+certify local upstream stages.
 
 ## Anatomy of a generated script
 
@@ -75,13 +120,13 @@ Every script starts with the same header. This is the blinky place script from
 the example, with the paths shortened:
 
 ```tcl
-# Dutchman stage: place (attempt default)
+# Dutchman stage: place
 # Project: blinky  (/work/examples/zybo_demo/blinky/dutchman.toml)
 # Place from the opt checkpoint.
 #
 # Generated from the project config; edit dutchman.toml, not this file.
 # Rerun by hand from any folder:
-#   vivado -mode batch -notrace -source /work/examples/zybo_demo/build/blinky/scripts/default/place.tcl
+#   vivado -mode batch -notrace -source /work/examples/zybo_demo/build/blinky/scripts/place.tcl
 
 set_param general.maxThreads 4
 # In a chained make hw, the previous stage left this design open.
@@ -96,10 +141,15 @@ place_design -directive ExtraNetDelay_high
 
 # Hook point place.post: no hooks declared
 
-file mkdir /work/examples/zybo_demo/build/blinky/attempts/default
-write_checkpoint -force /work/examples/zybo_demo/build/blinky/attempts/default/place.dcp
-report_timing_summary -file /work/examples/zybo_demo/build/blinky/attempts/default/place_timing.rpt
-report_utilization -file /work/examples/zybo_demo/build/blinky/attempts/default/place_utilization.rpt
+file mkdir /work/examples/zybo_demo/build/blinky/place
+write_checkpoint -force /work/examples/zybo_demo/build/blinky/place/place.dcp
+report_timing_summary -file /work/examples/zybo_demo/build/blinky/place/place_timing.rpt
+report_utilization -file /work/examples/zybo_demo/build/blinky/place/place_utilization.rpt
+foreach rpt [list /work/examples/zybo_demo/build/blinky/place/place_timing.rpt /work/examples/zybo_demo/build/blinky/place/place_utilization.rpt] {
+    if {![file exists $rpt]} {
+        error "Required report was not written: $rpt"
+    }
+}
 puts "DUTCHMAN: place finished"
 ```
 
@@ -119,8 +169,8 @@ The parts:
   have no hooks, so you can see where they would go.
 - **The command.** `place_design -directive …`, or the bare command when no
   directive is set.
-- **Output.** `write_checkpoint`, then reports, then a `DUTCHMAN: … finished`
-  marker.
+- **Output.** `write_checkpoint`, then reports, a check that every required
+  report exists, then a `DUTCHMAN: … finished` marker.
 
 ## What each stage does
 
@@ -166,42 +216,51 @@ in a `make hw` session.
 
 ### bitstream
 
-Opens `route.dcp` and runs `bitstream.pre` hooks. Then, unless
-`[quality] require_timing_met = false`, it applies the timing gate: it reads
-the worst setup and hold slack, and stops with an error if either is negative
-or if there are no constrained paths at all. Then `write_bitstream`, and for
-block design projects the final XSA with `-include_bit`. Then
-`bitstream.post` hooks.
+Opens `route.dcp` (or a `DCP=` routed checkpoint) and runs `bitstream.pre`
+hooks. It then runs `write_bitstream`, and for block design projects the final
+XSA with `-include_bit`, then `bitstream.post` hooks. It reads no slack and
+applies no Dutchman DRC rule. Negative slack alone does not stop it, and a
+fatal DRC raised natively by `write_bitstream` fails the stage (see
+[Timing, slack and DRC](#timing-slack-and-drc)).
 
 ## The contract between stages
 
 The runner treats each stage as a function from input files to output files:
 
 - Before a stage runs, its declared outputs are deleted.
-- After it runs, it succeeded only if Vivado exited 0 **and** every declared
-  output exists.
-- A single stage run (`make route`) first checks that its inputs exist.
-- A `make hw` session is one script whose declared outputs are every stage's
-  outputs, so the same rule covers the whole run.
+- After it runs, it succeeded only if Vivado exited 0, the stage's own
+  `DUTCHMAN: <run-id> <stage> complete` marker is in this run's log, **and**
+  every declared product exists. A hand replay prints no such marker, so it
+  cannot pass for a run.
+- Each stage's result is recorded atomically under `evidence/`, with its
+  inputs, outputs and metrics, separately for stages that shared a process.
+- A single stage run (`make route`) is blocked, before anything is written,
+  unless the predecessor's latest record is a current success (or `DCP=`
+  supplies the input). The message names the earlier stage to run.
+- A `make hw` session is one driver whose declared outputs are every selected
+  stage's outputs, so the same rule covers the whole run.
 
-So the files in `build/` always mean what they say. If `route.dcp` is there,
-the last route run succeeded. This contract is also what Phase 3's stage
-skipping will build on.
+So the files in `build/` mean what they say. A missing, corrupt, failed or
+mismatched record never qualifies a file for reuse. Phase 2 compares no
+source content or settings, and `make hw` always reruns every enabled stage;
+skipping unchanged stages is Phase 3.
 
 ## One session for make hw
 
-`make hw` writes `scripts/<attempt>/hw.tcl` and runs it in one batch Vivado,
-logging to `logs/<attempt>/hw.log`. The script sets `dutchman_chain` and
-sources each enabled stage script in order:
+`make hw` writes a run-specific driver, `scripts/<run-id>/hw.tcl`, and runs it
+in one batch Vivado, logging to `logs/<run-id>/hw.log`. The driver sets
+`dutchman_chain` and sources each enabled standalone stage script in order,
+printing a marker before and after each:
 
 ```tcl
 set dutchman_chain 1
-puts "DUTCHMAN: project starting"
+puts "DUTCHMAN: <run-id> project starting"
 source -notrace /work/examples/zybo_demo/build/blinky/scripts/project.tcl
-puts "DUTCHMAN: synth starting"
+puts "DUTCHMAN: <run-id> project complete"
+puts "DUTCHMAN: <run-id> synth starting"
 source -notrace /work/examples/zybo_demo/build/blinky/scripts/synth.tcl
+puts "DUTCHMAN: <run-id> synth complete"
 ...
-puts "DUTCHMAN: hw finished"
 ```
 
 Each stage still writes its checkpoint and reports, so any stage can be rerun
@@ -215,10 +274,13 @@ the bitstream of the project's own `impl_1` run and fails. Closing the project
 after synth and opening `synth.dcp` at opt means opt onward run outside the
 project, exactly as single-stage runs do.
 
-On a failure, Dutchman names the stage that was running, from the
-`DUTCHMAN: <stage> starting` and `finished` lines in the log.
+On a failure, Dutchman names the stage that was running from this run's
+markers, and lists the stages verified before it. A per-stage run (with
+`hw_session = "per_stage"`, or a single-stage target) uses
+`scripts/<run-id>/<stage>.tcl` and `logs/<run-id>/<stage>.log`.
 
-Measured with a clean `make hw` of the example projects on Vivado 2026.2:
+Measured with a clean `make hw` of the example projects on Vivado 2026.2
+(Phase 1 baseline, before the Phase 2 evidence and report changes):
 
 | Project | One process per stage | One session |
 | --- | --- | --- |

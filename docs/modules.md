@@ -7,21 +7,28 @@ that matters. The full signatures are in {doc}`api`.
 ## `dutchman.mk` and `dutchman.py`: the front door
 
 `dutchman.mk` is the only interface a consumer touches. It defines the targets
-(`list generate project hw synth opt place phys_opt route bit clean`, plus the
-reserved `sw all status`) and turns each into one call:
+(`list check tcl generate project hw synth opt place phys_opt route bit clean`,
+plus the reserved `sw all status`) and turns each into one call:
 
 ```make
-dutchman_run = "$(DUTCHMAN_PYTHON)" "$(DUTCHMAN_DIR)/dutchman.py" $(1) \
-	--root "$(DUTCHMAN_ROOT)" \
-	$(foreach p,$(DUTCHMAN_PROJECTS),--search "$(p)") \
-	--project "$(PROJECT)" --attempt "$(ATTEMPT)" \
-	--default-project "$(DUTCHMAN_DEFAULT_PROJECT)" \
-	$(if $(DUTCHMAN_BUILD_DIR),--build-dir "$(abspath $(DUTCHMAN_BUILD_DIR))")
+dutchman_run = PYTHONDONTWRITEBYTECODE=1 'python' 'dutchman.py' $(1) \
+	--root '<consumer root>' \
+	--caller-dir '<make working folder>' \
+	$(foreach p,$(DUTCHMAN_PROJECTS),--search '$(p)') \
+	--project '$(PROJECT)' --default-project '$(DUTCHMAN_DEFAULT_PROJECT)' \
+	[--build-dir …] [--attempt …] [--selector DCP=… ] [--dry-run]
 ```
+
+`--selector` carries `DCP`, `XSA`, `GOAL` and the simulation selectors, but only
+when set on the command line or in a Makefile, so an unrelated environment
+variable cannot change a build. `--attempt` is passed whenever `ATTEMPT` is
+set, even from the environment, so it can be rejected with migration guidance.
+`DRYRUN=1` adds `--dry-run`.
 
 `DUTCHMAN_DIR` is the folder holding `dutchman.mk`, and `DUTCHMAN_ROOT` is the
 folder of the first Makefile read, which is the consumer's. Both are made
-absolute, so the build doesn't depend on where you ran `make` from.
+absolute. Relative `DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR` resolve from make's
+working folder (`--caller-dir`), not from the consumer root.
 
 `dutchman.py` adds its own folder to `sys.path` and calls `cli.main()`. Nothing
 needs installing.
@@ -118,22 +125,19 @@ layout.
 
 ## `layout.py`: the build folder
 
-`Layout(build_root, project, attempt)` knows every path under
-`build/<project>/`. Stages fall into two groups:
+`Layout(build_root, project)` knows every path under `build/<project>/`.
+Each stage has one folder (`synth/`, `opt/`, `place/`, `phys_opt/`, `route/`,
+`bit/`) and one active result. A second set of results needs a second build
+root, `DUTCHMAN_BUILD_DIR`. There is no attempt dimension: `ATTEMPT=` is
+refused.
 
-- `SHARED_STAGES`: `project`, `synth`, `opt`. One copy per project.
-- `ATTEMPT_STAGES`: `place`, `phys_opt`, `route`, `bitstream`. One copy per
-  attempt, under `attempts/<attempt>/`.
-
-This split is what makes `ATTEMPT=` work. You can try a different place
-directive under `ATTEMPT=explore` and keep the default attempt's results
-beside it, both reading the same opt checkpoint.
+It also names the standalone scripts (`scripts/<stage>.tcl`), the scripts that
+open a `DCP=` checkpoint (`scripts/dcp/<stage>.tcl`), and the run-specific
+drivers and logs (`scripts/<run-id>/`, `logs/<run-id>/`). `new_run_id()` makes
+the `<run-id>`.
 
 `routed_input()` decides what route reads: the phys_opt checkpoint when
 phys_opt is enabled, otherwise the place checkpoint.
-
-`check_attempt()` limits attempt names to letters, digits, `.`, `_` and `-`,
-starting with a letter or digit, since they become folder names.
 
 The folder tree is drawn in {ref}`build-folder`.
 

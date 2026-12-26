@@ -16,19 +16,28 @@ run just the operation needed for the next edit.
 | [Resume from a checkpoint](#2-how-do-i-resume-a-build) | Run one stage using its local predecessor or supply `DCP=`. |
 | [Compare timing](#compare-two-builds) | Use separate build directories or worktrees and inspect `make status`. |
 
-**What works today.** At `ce261df`, Dutchman parses the hardware inputs
-below and generates Vivado scripts with `make generate`. It runs individual
-hardware stages or the entire pipeline with `make hw`. The checked-in
-examples cover RTL and a hand-written block design. The custom IP and GUI
-examples below still need native qualification.
+**This page is a proposal, partly built.** It is the review draft for the
+target interface. It is not a description of current behaviour except where the
+table below says so. For what the code does today see {doc}`getting-started`,
+{doc}`stages` and the `README.md` in the repository root.
 
-**Target behavior.** The examples below describe the proposed interface.
-Phase 1 still uses named attempts and checks timing before bit generation.
-Draft 3 removes both policies. Dry runs, external checkpoint selection,
-automatic reuse, status, simulation and firmware commands are future work.
-**Do not use `DRYRUN=1` as a safeguard today.** Current Make ignores it,
-including on `clean`. See the [current interface](../README.md) and
-[roadmap](plan.md).
+| Area | Status at Phase 2 (complete) | Still proposed |
+| --- | --- | --- |
+| Hardware commands | `make project synth opt place phys_opt route bit hw` run guarded, verified stages. `make hw` always runs every enabled stage | Reusing current results and skipping stages (Phase 3) |
+| Preview and scripts | `DRYRUN=1` prints ops and writes, locks and launches nothing. `make check GOAL=…`, `make tcl` and its alias `make generate` | Reuse decisions and offline status in previews |
+| Results and paths | One active result per stage: `synth/`, `opt/`, `place/`, `phys_opt/`, `route/`, `bit/`. Run-specific `scripts/<run-id>/` and `logs/<run-id>/`. A second root via `DUTCHMAN_BUILD_DIR` | `platform/`, `apps/`, `sim/` folders |
+| Obsolete settings | `ATTEMPT=`, `[attempts]` and `[quality]` are refused with migration guidance | None |
+| Timing and DRC | WNS and WHS are reported after route. Timing, route status and DRC reports are kept. Negative slack does not block the bitstream. Vivado's fatal DRCs fail it | Status display of slack and handoff provenance |
+| External checkpoints | `DCP=` for `opt`, `place`, `phys_opt`, `route` and `bit` with a native part and state check. Relative `DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR` resolve from make's working folder (or `DUTCHMAN_CALLER_DIR`) | Promoting provenance from another Dutchman root, local ancestry for aggregate builds |
+| Cleanup | `make clean` removes only the owned output of the selected build root, with a preview | Per-stage cleanup selectors |
+| Make include | The space-safe include in the README works through `make -C` and `make -f` | Native Make runs from space-containing paths are not yet qualified |
+| Custom IP and block designs | Hand-written and exported BD scripts and packaged IP repositories qualified on Vivado 2026.2 | GUI copy-back of edited BDs, standalone `.xci` refresh |
+| `make status`, `make sim`, `make test`, `make sw`, `make all`, `XSA=` | Reserved. They print which phase brings them and exit | Everything about them below |
+| Evidence-based reuse | Each stage's result is recorded and a stage reads its predecessor only if the record is current | Content, hook and BD-referenced RTL tracking, the change matrix below, forced reroute reasons |
+
+Sections below that show `make status`, `make all`, `make sim`, `make test`,
+`make sw`, reuse decisions or output such as "0 Vivado launches" describe the
+proposal. Their command output is illustrative, not captured.
 
 ## Set up a consumer
 
@@ -38,8 +47,9 @@ design, a UART application called `console` and a second app called `selftest`.
 Dutchman as a submodule and keeps tool locations in an untracked
 `setup.env` or the environment.
 
-This Phase 1 include example assumes paths without spaces. The Make
-integration must pass the path tests below before that restriction is lifted.
+The include below is the short form, which assumes a path without spaces. The
+README shows the space-safe form that reads `MAKEFILE_LIST` with spaces
+protected. Native runs from paths containing spaces are not yet qualified.
 
 ```make
 # Consumer Makefile
@@ -249,17 +259,17 @@ and selectors, then remove `DRYRUN=1` to execute it. Make’s built-in
 `-n` only prints the Python invocation. Dutchman needs to run its Python
 dependency checks to explain which results it can reuse.
 
-**These examples describe the proposed interface.** The current Make
-fragment ignores `DRYRUN=1` and will execute the target, including `clean`.
+`DRYRUN=1` is implemented for the current commands, including `clean`, `tcl`
+and the hardware stages. The `make hw DRYRUN=1` row below shows reuse
+decisions that are proposed: today it lists every enabled stage as a run.
 
 | Command | Writes scripts? | Launches Vivado? | What you get |
 | --- | --- | --- | --- |
-| `make hw DRYRUN=1` | No | No | Proposed stages, reuse decisions and reasons |
+| `make hw DRYRUN=1` | No | No | The ops and any blockers. Reuse decisions are proposed |
 | `make tcl` | Yes | No | Readable scripts under `build/controller/scripts/`, including `project.tcl` |
 | `make project` | Yes | Yes | Recreated Vivado project, BD products and early XSA for the controller |
 
-Today use `make generate` for the middle row. The draft keeps that spelling
-as an alias for `make tcl`. Neither preview nor script generation is a
+`make generate` is an alias for `make tcl`, and both are implemented. Neither preview nor script generation is a
 prerequisite for a build. Running `make tcl` never exports GUI edits back
 to `bd/system.tcl`.
 
@@ -442,7 +452,7 @@ when that combination is unsupported.
   on rollover with `make test SIM=counter REGRESSION=rollover && make all`. To gate on
   both sets in a fresh checkout, run `make project && make test && make all`.
   These commands run design simulations. Dutchman's own Python unit tests
-  remain separate, as described in the [repository test instructions](../README.md#tests).
+  remain separate, as described in the repository test instructions in `README.md`.
 
 ## Build hardware and firmware
 
@@ -716,8 +726,8 @@ starts a fresh process. Explicit stage commands always start fresh.
 
 ### Supply an existing checkpoint
 
-The proposed `DCP=` selector replaces one operation's normal input.
-These examples are independent entry points.
+`DCP=` is implemented. It replaces one operation's normal input. These
+examples are independent entry points.
 
 ```sh
 make opt DCP=inputs/linked-synth.dcp
@@ -729,7 +739,7 @@ make bit DCP=inputs/routed.dcp
 
 Use a placed checkpoint for route when phys_opt is disabled and a
 physically optimized checkpoint when enabled. The phys_opt example
-requires that step enabled. Select one project. Reject `DCP=` on aggregate
+requires that step enabled. Select one project. `DCP=` is rejected on aggregate
 commands, project creation and synthesis. Resolve relative CLI paths
 (`DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR`) from the caller's working
 directory, or accept absolute paths. For Make this is make's own working
@@ -738,14 +748,16 @@ resolves `-f`. An inherited `PWD` is never used because a launcher can leave
 it stale; `DUTCHMAN_CALLER_DIR=<dir>` overrides the folder. Reject missing inputs and aliases of
 outputs before replacement.
 
-Verify part match (`[device] part`) and minimum physical state with Vivado
-before running the stage: `opt` and `place` accept an unplaced checkpoint,
+Implemented: the generated `scripts/dcp/<stage>.tcl` verifies part match
+(`[device] part`) and minimum physical state natively, after
+`open_checkpoint` and before changing the design: `opt` and `place` accept an unplaced checkpoint,
 `phys_opt` and `route` require a placed checkpoint, and `bit` requires a
 routed checkpoint (for BD projects, `write_hw_platform` validates embedded
 hardware metadata natively). Reject mismatched parts or physical states.
-If the supplied checkpoint belongs to another Dutchman build root with
-valid evidence, record its stage and origin; otherwise record its external
-origin and content identity. A dry run reports any unchecked live facts.
+Today every supplied checkpoint is recorded with its external origin and
+content identity; a file shaped like another Dutchman root's result is noted
+only as an unverified candidate. Proposed: if it belongs to another Dutchman
+build root with valid evidence, record its stage and origin. A dry run reports any unchecked live facts.
 
 Treat supplied files as read-only. Record the path, content identity and
 external origin. A successful explicit stage can feed later explicit stages
@@ -764,8 +776,9 @@ needs no selector. With several projects and no default, list the choices
 and stop. Names must be unique. Reserve `all` for project selection.
 Resolve paths from each manifest, including shared files outside its folder.
 The same invocation must work through `make -C` or `make -f` from another
-directory, including consumer paths with spaces. The current Make include
-idiom still needs work to support spaces.
+directory, including consumer paths with spaces. The README's space-safe
+include handles this; native Make runs from space-containing paths are not
+yet qualified.
 
 ```sh
 make hw PROJECT=blinky            # one RTL project, no Vitis or board repo needed
@@ -784,7 +797,7 @@ stop on the first build failure.
 
 | Target | Successful outcome | Work it may start |
 | --- | --- | --- |
-| `make hw` | Current bitstream and, for BD projects, bit-inclusive XSA | Only missing, failed or stale hardware stages |
+| `make hw` | Current bitstream and, for BD projects, bit-inclusive XSA | Proposed: only missing, failed or stale hardware stages. Today: every enabled stage |
 | `make sw` | Current platform, board support package (BSP) and configured application ELFs | Only necessary Vitis work. Never Vivado, including version probes |
 | `make all` | Current hardware and all configured software with verified compatibility | Both branches, sharing project creation and early XSA export |
 

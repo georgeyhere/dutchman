@@ -154,8 +154,8 @@ sed -i 's/vivado = "2026.2"/vivado = "2027.1"/' examples/zybo_demo/*/dutchman.to
 make -C examples/zybo_demo hw PROJECT=all
 ```
 
-Check that both reach the bitstream with timing met, that ps_gpio writes
-both XSAs, and that the logs have no new critical warnings beyond the known
+Check that both reach the bitstream and report route WNS/WHS, that the route
+DRC and route status reports exist, that ps_gpio writes both XSAs, and that the logs have no new critical warnings beyond the known
 PS7 DDR ones. Then decide whether the example should move to the new version
 or stay on the old one. Revert the `sed` if it stays.
 
@@ -171,5 +171,5 @@ or stay on the old one. Revert the `sed` if it stays.
 - [ ] `dutchman/adapters/v<version>.py` written, with an accurate docstring
 - [ ] Registered in `ADAPTERS`
 - [ ] Tests added, full suite passes, 2026.2 scripts unchanged
-- [ ] Both example projects build with timing met
+- [ ] Both example projects build, with route slack reported and no new fatal DRCs
 - [ ] README, docs and plan updated

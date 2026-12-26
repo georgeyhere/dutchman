@@ -50,23 +50,27 @@ Design logic stays in the consumer
 
 ## Module map
 
-All of the code is in the `dutchman/` package, about 1,400 lines of Python
-with no third-party dependencies. The entry points sit beside it.
+All of the code is in the `dutchman/` package, Python with no third-party
+dependencies. The entry points sit beside it.
 
 | File | Owns |
 | --- | --- |
 | `dutchman.mk` | The consumer interface: Make targets and variables, turned into one `dutchman.py` call |
 | `dutchman.py` | The single entry point. Puts the package on `sys.path` and calls `cli.main()` |
-| `dutchman/cli.py` | Parses the command, wires the other modules together, runs stages in order |
+| `dutchman/cli.py` | Parses the command, resolves a request into ops, then lists, checks, previews, writes, cleans or runs them |
+| `dutchman/request.py` | Decodes one `Request`: command, projects, build root, selectors and dry-run mode. Rejects obsolete `ATTEMPT=` |
+| `dutchman/checkpoint.py` | Validates a `DCP=` input and its provenance, read-only |
+| `dutchman/workspace.py` | The ownership marker, the per-project writer lock and guarded cleanup |
+| `dutchman/evidence.py`, `dutchman/results.py` | Per-stage result records, written atomically, and whether a recorded result is current |
 | `dutchman/discovery.py` | Finds `dutchman.toml` files under the search paths and picks the projects for `PROJECT=` |
 | `dutchman/config.py` | The config schema. Reads one `dutchman.toml`, validates it, resolves paths, returns a frozen `Project` |
 | `dutchman/toml.py` | Loads TOML with `tomllib` (3.11+) or `tomli` (3.10) |
 | `dutchman/ops.py` | Resolve the validated request into ordered ops |
 | `dutchman/adapters/` | One `ToolAdapter` per qualified Vivado/Vitis version, plus executable lookup |
-| `dutchman/layout.py` | Every path inside `build/<project>/` |
+| `dutchman/layout.py` | Every path inside `build/<project>/`: one active result per stage |
 | `dutchman/generate.py` | One template function per stage; turns a `Project` and `Layout` into `StageScript`s |
 | `dutchman/tcl.py` | `quote()` and `tcl_list()`, the only way values enter Tcl |
-| `dutchman/runner.py` | Runs one script in a fresh tool process, keeps the log, checks outputs, holds the project lock |
+| `dutchman/runner.py` | Starts a run, runs one driver in a fresh tool process, keeps the log, verifies stage markers and products, reports failures |
 | `dutchman/errors.py` | `DutchmanError` and `ConfigError`, the user-facing failures |
 
 ## How the modules depend on each other
@@ -134,7 +138,7 @@ classDiagram
         project_hooks
         steps
         bitstream_hooks
-        require_timing_met
+        hw_session
         platform
         apps
         step(name)
@@ -184,9 +188,10 @@ yet. They are there for the firmware flow in Phase 4.
 Three other objects carry the rest of the state:
 
 `Layout` (`layout.py`)
-: Built from a build root, a `Project` and an attempt name. Answers every
-  "where does this go?" question: scripts, logs, checkpoints, reports, the
-  `.xpr`, the bitstream and XSAs.
+: Built from a build root and a `Project`. Answers every "where does this
+  go?" question: scripts, run-specific drivers and logs, checkpoints,
+  reports, the `.xpr`, the bitstream and XSAs. There is one folder per stage
+  and no attempt dimension.
 
 `StageScript` (`generate.py`)
 : One generated script: its stage name, path, full text, the inputs it reads
@@ -200,94 +205,107 @@ Three other objects carry the rest of the state:
 ## Walk-through: what `make hw` does
 
 Here is one complete run of `make -C examples/zybo_demo hw PROJECT=blinky`,
-traced through the code.
+traced through the code. Append `DRYRUN=1` to stop after step 6 and print the
+ops instead.
 
 ```{mermaid}
 sequenceDiagram
     autonumber
     participant Make as dutchman.mk
     participant CLI as cli.py
-    participant Disc as discovery.py / config.py
-    participant Ad as adapters
-    participant Gen as generate.py
+    participant Req as request.py / discovery.py
+    participant Ops as ops.py
+    participant Ws as workspace.py
     participant Run as runner.py
     participant V as vivado -mode batch
 
-    Make->>CLI: dutchman.py hw --root … --search blinky --search ps_gpio --project blinky
-    CLI->>Disc: load_projects(root, search paths)
-    Disc-->>CLI: [Project(blinky), Project(ps_gpio)] or every problem at once
-    CLI->>Disc: select(projects, "blinky")
-    CLI->>Ad: adapter_for("2026.2")
-    CLI->>Ad: resolve_executable("vivado", "2026.2", environ)
-    CLI->>Run: take ProjectLock(build/blinky/.lock)
-    CLI->>Gen: generate_all(layout) and write_scripts()
-    CLI->>Gen: generate_hw(layout)
-    CLI->>Run: run_vivado_session(..., scripts, ...)
-    Run->>Run: delete every stage's old outputs
-    Run->>V: adapter.vivado_batch_command(..., hw.tcl)
+    Make->>CLI: dutchman.py hw --root … --search … --project blinky --caller-dir …
+    CLI->>Req: decode_request(...)
+    Req-->>CLI: Request (selected projects, build root) or every problem at once
+    CLI->>Ops: resolve_ops(request)
+    Ops-->>CLI: ordered ops (read-only; blocked ops listed)
+    CLI->>Ws: workspace_writer() takes the lock
+    CLI->>Ops: recheck the ops under the lock
+    CLI->>Run: begin_run(): scripts/<run-id>/, logs/<run-id>/
+    CLI->>Run: run_vivado_session(driver, stages)
+    Run->>V: vivado -mode batch -source hw.tcl
     loop inside Vivado: project, synth, opt, place, phys_opt, route, bitstream
         V->>V: source the stage script, write its checkpoint
     end
     V-->>Run: exit status, hw.log
-    Run->>Run: check every stage's declared outputs exist
-    Run-->>CLI: RunResult (names the failed stage)
+    Run->>Run: verify markers and products per stage, record evidence
+    Run-->>CLI: result (names the failed stage)
 ```
 
 Step by step:
 
 1. **Make to Python.** `dutchman.mk` turns the target and variables into one
-   command line: `dutchman.py hw --root <consumer> --search blinky --search
-   ps_gpio --project blinky --attempt "" --default-project blinky`. The paths
-   are absolute, so `make -C` and `make -f` from any folder behave the same.
-2. **Discover and validate.** `discovery.find_configs()` walks each search
-   path for `dutchman.toml`, skipping `build/`, VCS folders, Vivado
-   workspaces and the Dutchman checkout itself. `config.load_project()`
-   parses and validates each one. Problems from all configs, and duplicate
-   project names, are reported together.
-3. **Select.** `discovery.select()` applies `PROJECT=`: a name, `all`, the
-   only project, or `DUTCHMAN_DEFAULT_PROJECT`.
-4. **Check versions.** `adapters.adapter_for()` runs for every chosen project
-   before anything else happens, so an unqualified version fails at once.
-5. **Find the tool.** `adapters.resolve_executable()` checks the sourced vendor root and pinned version.
-6. **Lock.** `workspace.ProjectLock` takes an exclusive `flock` on
-   `build/blinky/.lock`, so two builds of the same project can't overlap.
-7. **Generate.** Every stage script is regenerated and written, plus
-   `scripts/<attempt>/hw.tcl`, which sources them in order. Only files whose
-   text changed are touched, so their timestamps stay meaningful.
-8. **Run the session.** `runner.run_vivado_session()` runs `hw.tcl` as one script:
-   it deletes every stage's previous outputs, starts one Vivado with the
-   adapter's command line and environment, waits, and checks that every
-   stage's declared outputs now exist. `hw.tcl` sets `dutchman_chain`, so
-   each stage script skips closing its design at the end and reopening it at
-   the start of the next stage. The one exception is opt, which always opens
-   `synth.dcp`: synth closes its project so that opt onward run outside the
-   project, as single-stage runs do. On failure, Dutchman prints the log, the
-   rerun command and the stage that was running, found from the
-   `DUTCHMAN: <stage> starting` lines in `hw.log`.
+   command line: `dutchman.py hw --root <consumer> --caller-dir <make's
+   folder> --search blinky --search ps_gpio --project blinky
+   --default-project blinky`, plus `--build-dir`, `--selector DCP=…` and
+   `--dry-run` when set. `ATTEMPT` is always passed on when set so it can be
+   rejected. The root is absolute, so `make -C` and `make -f` from any folder
+   behave the same.
+2. **Decode the request.** `request.decode_request()` rejects obsolete
+   selectors, resolves relative `DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR`
+   from `--caller-dir`, runs discovery (`discovery.find_configs()` skips
+   `build/`, VCS folders, Vivado workspaces and the Dutchman checkout), loads
+   each `dutchman.toml` with `config.load_project()`, applies `PROJECT=`, and
+   qualifies the tool versions through `adapters.adapter_for()`. Problems
+   from all configs are reported together. The request is read-only.
+3. **Resolve ops.** `ops.resolve_ops()` inspects the workspace, existing
+   results and tool locations without writing, locking or launching, and
+   returns one ordered `Op` per requested result with its inputs, outputs,
+   reason and blockers. A single stage is blocked unless its predecessor's
+   record is current or `DCP=` supplies the input.
+4. **Preview.** With `--dry-run`, `display_ops()` prints the ops and the
+   command exits (nonzero if any op is blocked).
+5. **Refuse blocked ops.** Execution consumes the same ops and starts nothing
+   if any is blocked.
+6. **Lock.** `workspace.workspace_writer()` takes an exclusive `flock` on
+   `build/blinky/.lock`, verifies or creates the ownership marker, and
+   rechecks that the ops are still exactly the same.
+7. **Generate and run.** Stage scripts are regenerated, and `begin_run()`
+   creates this run's `scripts/<run-id>/` and `logs/<run-id>/`. `hw.tcl`
+   there sources the standalone stage scripts in order and prints a marker
+   around each. `runner.run_vivado_session()` deletes each stage's old
+   outputs, starts one Vivado with the adapter's command line, waits, and
+   verifies each stage: exit status, its `complete` marker in this run's log
+   and every required product. Evidence is persisted per stage. `hw.tcl`
+   sets `dutchman_chain`, so each stage script skips reopening the design.
+   The exception is opt, which always opens `synth.dcp`: synth closes its
+   project so that opt onward run outside the project, as single-stage runs
+   do.
+8. **Report.** On success Dutchman prints the verified stages and the route
+   WNS/WHS with the report paths. On failure it prints the failed stage, the
+   stages verified before it, the log, script, driver and a replay command.
+   Negative slack alone is not a failure.
 
-With `[build] hw_session = "per_stage"`, step 8 is a loop instead: each stage
-script runs in its own fresh Vivado, logs to its own file, and the first
-failure stops the run. On the zybo_demo projects the single session was 29 to
-49% faster.
+With `[build] hw_session = "per_stage"`, step 7 is a loop instead: each stage
+runs from its own driver in its own fresh Vivado, logs to its own file, and
+the first failure stops the run. On the zybo_demo projects the single session
+was 29 to 49% faster (Phase 1 baseline).
 
-For a single stage such as `make route`, one stage script runs in a fresh
-Vivado, and `cli` first checks that the stage's inputs exist (for route, the
-place or phys_opt checkpoint). If they don't, it says which earlier stage to
-run.
-
-`make generate` stops after step 7 and needs no tools. `make list` stops after
-step 2.
+`make tcl` (alias `generate`) writes the standalone scripts under the same
+lock and needs no tools. `make list` stops after step 2, and `make check`
+validates the request without writing anything. `make clean` resolves a
+`REMOVE` op and removes exactly its listed paths under the lock.
 
 ## What is deliberately not here yet
 
-Phase 1 is the foundation. These are designed but not built, so don't look for
-them in the code:
+Phase 2 added guarded commands, verified per-stage results and reporting.
+These are designed but not built:
 
-- **Skipping unchanged stages.** `make hw` reruns everything each time.
-  Input tracking and re-entry are Phase 3.
-- **Status.** `make status` and per-attempt status records are Phase 3.
+- **Skipping unchanged stages.** `make hw` reruns every enabled stage each
+  time. Content and producer tracking and re-entry are Phase 3.
+- **Status.** `make status` is Phase 3.
 - **Firmware.** `[platform]` and `[apps.*]` are validated, but `make sw` and
-  Vitis runs are Phase 4. So is a `vitis` executable lookup in practice,
-  though `resolve_executable()` already accepts `"vitis"`.
-- **Gating critical warnings.** Known warnings such as the PS7 DDR DQS ones in
-  the example are not gated yet.
+  Vitis runs are Phase 4.
+- **Simulation.** `make sim` and `make test` are reserved, with no backend
+  qualified.
+- **Gating on warnings or timing.** Dutchman reports slack and keeps the DRC
+  report but applies no threshold. The PS7 DDR DQS critical warnings in the
+  example are not gated.
+
+See {doc}`usage-model` for the proposed target interface and {doc}`plan` for
+phase status.

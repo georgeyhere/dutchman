@@ -17,11 +17,14 @@ flowchart LR
 Linux only. Vivado 2026.2 is the one qualified tool version today.
 
 :::{note}
-Dutchman is at **Phase 1 (foundation)**. Stage scripts generate and run one at
-a time, and `make hw` runs every stage in order in one Vivado session. Skipping unchanged stages,
-named-attempt status, firmware builds and the later modules arrive in Phases 2
-to 4. Pages here describe what the code does now, and say so when something is
-planned rather than built. See {doc}`plan` for phase status.
+Phases 0 to 2 are complete. Stage scripts generate and run one at a time or in
+one `make hw` session, commands preview with `DRYRUN=1`, each stage's result is
+verified and recorded, and `DCP=` starts a stage from a checkpoint. Skipping
+unchanged stages, `make status`, simulation and firmware builds arrive in
+Phases 3 and 4. Pages here describe what the code does now, and say so when
+something is planned rather than built. {doc}`usage-model` is the *proposed*
+target interface, not a description of current behaviour. See {doc}`plan` for
+phase status.
 :::
 
 ## Where to start
@@ -38,6 +41,7 @@ planned rather than built. See {doc}`plan` for phase status.
 getting-started
 example
 configuration
+usage-model
 ```
 
 ```{toctree}

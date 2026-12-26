@@ -16,17 +16,25 @@ submodule at `./dutchman`. Your repository keeps the design: RTL, constraints,
 block design scripts and one `dutchman.toml` per project. Dutchman keeps the
 generic build logic.
 
-A minimal consumer `Makefile`:
+A minimal consumer `Makefile`. The first lines read the Makefile's own path
+from `MAKEFILE_LIST` with spaces protected, so the include works through
+`make -C <dir>` or `make -f <path>` from any folder, including a path that
+contains spaces. Keep them before any other `include`.
 
 ```make
-HERE := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
+dutchman_sp := $(subst ,, )
+dutchman_mf := $(patsubst |%,%,$(subst $(dutchman_sp),|,$(MAKEFILE_LIST)))
+DUTCHMAN_ROOT := $(subst |,$(dutchman_sp),$(patsubst %/,%,$(dir $(abspath \
+    $(if $(filter /%,$(dutchman_mf)),,$(subst $(dutchman_sp),|,$(CURDIR))/)$(dutchman_mf)))))
 DUTCHMAN_PROJECTS := prj/*
-include $(HERE)dutchman/dutchman.mk
+include $(subst $(dutchman_sp),\ ,$(DUTCHMAN_ROOT))/dutchman/dutchman.mk
 ```
 
-`HERE` makes the include work with `make -f <path>` or `make -C <dir>` from any
-folder. `DUTCHMAN_PROJECTS` is a space-separated list of folders or globs that
-are searched for `dutchman.toml` files. It defaults to `.`.
+`DUTCHMAN_PROJECTS` is a space-separated list of folders or globs that are
+searched for `dutchman.toml` files. It defaults to `.`. The shipped example
+uses the shorter `HERE := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))`
+form, which is fine for paths without spaces. Native Make runs from
+space-containing paths are not yet qualified on Vivado (see {doc}`plan`).
 
 ## Tell Dutchman where the tools are
 
@@ -55,14 +63,15 @@ list projects, generate Tcl and run the tool-free suite.
 
 | Target | Does |
 | --- | --- |
-| `make list` | Lists the projects found under `DUTCHMAN_PROJECTS` |
-| `make generate` | Writes the stage scripts without running any tool |
-| `make project`, `synth`, `opt`, `place`, `phys_opt`, `route`, `bit` | Runs that one stage from the previous stage's output |
-| `make hw` | Runs every stage in order, in one Vivado session (`[build] hw_session = "per_stage"` for one process per stage) |
-| `make clean` | Empties the project's build folder |
+| `make list` | Lists the projects found under `DUTCHMAN_PROJECTS`, and any malformed manifests |
+| `make check` | Validates the `GOAL` (default `all`; also `hw`, `sw` or a stage), configuration, tool locations and the workspace. Starts no process |
+| `make tcl` | Writes the standalone stage scripts without running any tool. `make generate` is an alias |
+| `make project`, `synth`, `opt`, `place`, `phys_opt`, `route`, `bit` | Runs that one stage in a fresh Vivado from the previous stage's recorded result, or from `DCP=` |
+| `make hw` | Runs every enabled stage in order, in one Vivado session (`[build] hw_session = "per_stage"` for one process per stage) |
+| `make clean` | Removes the Dutchman-owned output of the selected projects. Needs no tools |
 
 `sw`, `all` and `status` are reserved. They print which phase brings them and
-exit.
+exit. `make sim` and `make test` are not Make targets yet.
 
 Variables you can pass on the command line:
 
@@ -70,27 +79,49 @@ Variables you can pass on the command line:
 | --- | --- |
 | `PROJECT=<name>` or `PROJECT=all` | Which projects to act on. With one project, no name is needed. |
 | `DUTCHMAN_DEFAULT_PROJECT=<name>` | Project used when `PROJECT` is empty and there are several |
-| `ATTEMPT=<name>` | Keep place, phys_opt, route and bitstream outputs under that attempt name (default `default`) |
-| `DUTCHMAN_BUILD_DIR=<dir>` | Build folder (default `<consumer root>/build`) |
+| `DUTCHMAN_BUILD_DIR=<dir>` | Build root (default `<consumer root>/build`). Use a second root to keep a second set of results |
+| `DCP=<file>` | Start one stage (`opt`, `place`, `phys_opt`, `route` or `bit`) of one project from an explicit checkpoint. See {doc}`stages` |
+| `GOAL=<goal>` | What `make check` validates |
+| `DRYRUN=1` | Preview the command. Python resolves and validates it, prints the ops it would run and writes, locks and launches nothing. A blocked preview exits nonzero |
+| `DUTCHMAN_CALLER_DIR=<dir>` | Folder that relative `DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR` resolve from (default: make's working folder) |
 | `DUTCHMAN_PYTHON=<python>` | Python to use (default: the first of `python3.12`, `python3.11`, `python3`) |
+
+`ATTEMPT=` is obsolete. It is refused, even when empty or set in the
+environment, with migration guidance: each build root keeps one active result
+per stage, so use `DUTCHMAN_BUILD_DIR=build/<name>` for a second set.
+
+Relative `DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR` paths resolve from make's
+working folder: where you ran make, or the `-C` folder with `make -C`. Dutchman
+never uses an inherited `PWD`. Absolute paths always work.
+
+Dutchman writes only into build folders it owns. It refuses an unmarked folder
+that has content, symlink escapes, overlap with your sources, and a second
+writer of the same project.
 
 ## When a stage fails
 
-Dutchman prints the stage's log path and the exact command to rerun the script
-by hand:
+Dutchman prints the failed stage, what was verified before it, the log, the
+generated script and driver, and a replay command:
 
 ```text
-dutchman: blinky: route FAILED (exit status 1)
-  log:    /work/build/blinky/logs/default/route.log
-  rerun:  cd /work/build/blinky/logs/default && /tools/Xilinx/2026.2/Vivado/bin/vivado -mode batch ...
+dutchman: blinky: hw FAILED at route (<reason>)
+  verified before the failure: project, synth, opt, place, phys_opt
+  stage:  route
+  log:    /work/build/blinky/logs/<run-id>/hw.log
+  script: /work/build/blinky/scripts/route.tcl
+  driver: /work/build/blinky/scripts/<run-id>/hw.tcl
+  replay: cd … && /tools/Xilinx/2026.2/Vivado/bin/vivado -mode batch ...
+  (a replay is diagnostic; rerun the make target to record a result)
 ```
 
-A failed `make hw` session logs to `logs/<attempt>/hw.log` and also prints
-`stage:` with the stage that was running.
+Each invocation gets its own `<run-id>`, so logs and drivers from different
+runs are never overwritten. A single-stage run names its log
+`logs/<run-id>/<stage>.log`. A replay never records a result.
 
-Every generated script also starts with a comment that holds a rerun command,
-so you can open the script, read exactly what Vivado was asked to do, and run
-it yourself.
+When the route stage ran, the failure output and the success summary also
+print the route WNS and WHS and the paths of the timing, route status and DRC
+reports. Every generated script starts with a comment holding its rerun
+command.
 
 ## Run the tests
 

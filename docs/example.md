@@ -6,12 +6,11 @@ constraints file:
 
 | Project | What it builds | What it shows |
 | --- | --- | --- |
-| `blinky` | An RTL-only LED counter on the 125 MHz clock | Globs, shared constraints, synth options, directives, a hook, phys_opt, the timing gate |
+| `blinky` | An RTL-only LED counter on the 125 MHz clock | Globs, shared constraints, synth options, directives, a hook, phys_opt, route slack and DRC reports |
 | `ps_gpio` | A block design: Zynq PS7 with UART1 and an AXI GPIO driving the LEDs | Board files, a board part, block designs, early and final XSA, the `[platform]` table for later firmware |
 
 Both were built end to end with `make hw` on Vivado 2026.2, in one session
-and with one process per stage, with timing met. (The Phase 1 exit gate ran on
-2025.2.)
+and with one process per stage (Phase 2 qualification, see {doc}`plan`).
 
 ## Layout
 
@@ -28,7 +27,8 @@ examples/zybo_demo/
   ps_gpio/
     dutchman.toml
     bd/system.tcl
-  build/                         created by Dutchman; git-ignored
+  build/                         created by Dutchman; git-ignored (or any
+                                 DUTCHMAN_BUILD_DIR)
 ```
 
 ## The Makefile
@@ -58,9 +58,13 @@ make -C examples/zybo_demo list
 make -C examples/zybo_demo generate PROJECT=all
 
 # needs Vivado 2026.2 (see Getting started for setup.env)
+make -C examples/zybo_demo check GOAL=hw          # validate inputs and tools only
+make -C examples/zybo_demo hw DRYRUN=1            # preview the ops, change nothing
 make -C examples/zybo_demo hw                     # blinky, the default
 make -C examples/zybo_demo hw PROJECT=ps_gpio
-make -C examples/zybo_demo place ATTEMPT=explore  # a second placement attempt
+# A second set of results needs its own build root (ATTEMPT= is refused):
+make -C examples/zybo_demo hw DUTCHMAN_BUILD_DIR=build/explore
+make -C examples/zybo_demo clean DRYRUN=1         # list what clean would remove
 ```
 
 ps_gpio needs the [Digilent board files](https://github.com/Digilent/vivado-boards)
@@ -105,9 +109,6 @@ hooks.pre = ["timing/report_before_place.tcl"]
 [phys_opt]
 enabled = true
 directive = "Explore"
-
-[quality]
-require_timing_met = true
 ```
 
 What each part does:
@@ -128,21 +129,26 @@ What each part does:
   before `place_design`, so it sees the opt checkpoint and prints the number
   of primitive cells.
 - **`[phys_opt] enabled = true`** adds the phys_opt stage, so blinky runs
-  seven stages and route reads `phys_opt.dcp`.
-- **`[quality] require_timing_met = true`** (also the default) makes the
-  bitstream stage stop if setup or hold slack is negative.
+  seven stages and route reads `phys_opt/phys_opt.dcp`.
+- **No timing setting.** Route WNS and WHS are reported after every run and
+  the timing, route status and DRC reports are kept. Negative slack does not
+  stop the bitstream stage. A fatal DRC from Vivado does.
 
-`make generate PROJECT=blinky` writes these scripts:
+`make tcl PROJECT=blinky` (or its alias `make generate`) writes these
+standalone scripts:
 
 ```text
 build/blinky/scripts/project.tcl
 build/blinky/scripts/synth.tcl
 build/blinky/scripts/opt.tcl
-build/blinky/scripts/default/place.tcl
-build/blinky/scripts/default/phys_opt.tcl
-build/blinky/scripts/default/route.tcl
-build/blinky/scripts/default/bitstream.tcl
+build/blinky/scripts/place.tcl
+build/blinky/scripts/phys_opt.tcl
+build/blinky/scripts/route.tcl
+build/blinky/scripts/bitstream.tcl
 ```
+
+A real `make hw` additionally writes `scripts/<run-id>/hw.tcl` and logs to
+`logs/<run-id>/hw.log` for that run only.
 
 The place script is shown in full in {doc}`stages`.
 
@@ -206,16 +212,16 @@ What each part does:
 - **`constraints`** reuses the shared LED file. The `leds` port of the block
   design has the same name as blinky's output, so one XDC serves both.
 - **No `[phys_opt]`**, so phys_opt is off, ps_gpio runs six stages, and route
-  reads `place.dcp`.
+  reads `place/place.dcp`.
 - **Block designs mean XSAs.** The project stage writes `xsa/early.xsa`
   (metadata only, for firmware to start early), and the bitstream stage
-  writes `attempts/default/ps_gpio.xsa` with the bitstream included.
+  writes `bit/ps_gpio.xsa` with the bitstream included.
 - **`[platform]`** and **`[platform.bsp]`** describe the firmware platform:
   the Cortex-A9, standalone OS, stdin and stdout on UART1. They are validated
   now, and used by the firmware flow in Phase 4.
 
 The PS7 board preset gives four critical warnings (PSU-1 to PSU-4, about DDR
-DQS skew). They are expected for this board and not gated yet.
+DQS skew). They are expected for this board. Dutchman does not gate on warnings.
 
 ## Using the example as a template
 
@@ -228,5 +234,5 @@ To start your own repository from the example:
 3. Copy the `dutchman.toml` closest to your design and change `name`, the
    part, the sources and the top.
 4. Add `setup.env` and `build/` to your `.gitignore`.
-5. Run `make list`, then `make generate`, and read the scripts before running
-   `make hw`.
+5. Run `make list`, `make check GOAL=hw`, then `make tcl`, and read the scripts
+   (or preview with `DRYRUN=1`) before running `make hw`.

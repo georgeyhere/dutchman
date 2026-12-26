@@ -64,7 +64,7 @@ Either way, the script must create at least one block design.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `jobs` | integer ≥ 1 | 4 | `launch_runs -jobs`, and `general.maxThreads` clamped by the adapter |
-| `hw_session` | `"single"` or `"per_stage"` | `"single"` | How `make hw` runs the stages: in one Vivado session through `hw.tcl`, or each in its own fresh Vivado. Single-stage targets always use a fresh process. See {doc}`stages`. |
+| `hw_session` | `"single"` or `"per_stage"` | `"single"` | How `make hw` runs the stages: in one Vivado session through a run-specific `hw.tcl` driver, or each in its own fresh Vivado. Single-stage targets always use a fresh process. See {doc}`stages`. |
 
 ## Step tables and hooks
 
@@ -103,11 +103,17 @@ or booleans.
 `max_bram_cascade_height`, `max_uram_cascade_height`, `cascade_dsp`,
 `assert`, `more_options` (becomes `MORE OPTIONS`).
 
-## `[quality]`
+## Timing and DRC policy
 
-| Key | Type | Default | Meaning |
-| --- | --- | --- | --- |
-| `require_timing_met` | bool | `true` | The bitstream stage stops if worst setup or hold slack is negative, or if no paths are constrained |
+There is no timing or DRC setting. Dutchman reports the route stage's worst
+setup and hold slack (WNS and WHS) and keeps the timing, route status and DRC
+reports. Negative slack alone does not stop `write_bitstream`. Vivado's own
+fatal DRCs still do, and their error fails the bitstream stage. There is no
+Dutchman waiver. See {doc}`stages`.
+
+Obsolete keys are refused with migration guidance rather than ignored:
+`[quality]` (including `require_timing_met`), `[attempts]` and `attempt`
+or `attempts` under `[build]`.
 
 ## `[platform]` and `[apps.*]` (validated, used from Phase 4)
 
