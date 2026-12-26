@@ -4,10 +4,11 @@
 This roadmap records engineering constraints, phase exits and qualification
 evidence. Orca owns assignments, dependencies, worker reports and task status.
 
-**Phase 2 is underway.** 2A–2H1, 2G1 and 2N are integrated and reviewed
+**Phase 2 is underway.** 2A–2H, 2G1 and 2N are integrated and reviewed
 (the guarded CLI honours previews, stages use flat paths with checkpoint
-inputs, required products are declared per stage, and stage evidence is
-persisted atomically); 2H is next. The Phase 1 baseline at `ce261df`
+inputs, required products are declared per stage, evidence is persisted
+atomically and verified per stage in both session modes); 2I is next. The
+Phase 1 baseline at `ce261df`
 passed 82 tool-free tests. Use disposable consumers for safety tests.
 
 ## Phase 2 — safe commands and verified hardware results
