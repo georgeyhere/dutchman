@@ -5,7 +5,8 @@ import sys
 import unittest
 
 from dutchman.config import load_project
-from dutchman.generate import (CHAIN_VAR, generate, generate_all, generate_driver, marker, required_products,
+from dutchman.generate import (CHAIN_VAR, _BANNER_WIDTH, _Script, _section_banner, generate,
+                               generate_all, generate_driver, marker, required_products,
                                stages_for, write_scripts)
 from dutchman.layout import Layout
 from dutchman.tcl import quote
@@ -94,6 +95,117 @@ class GenerateTests(TempConsumer):
         self.assertIn("open_checkpoint", place)
         self.assertIn("write_checkpoint -force", place)
         self.assertNotIn("proc ", place)
+
+    def test_section_banner_formatter_and_traceability(self):
+        rule = "#" * _BANNER_WIDTH
+        self.assertEqual(
+            _section_banner("Hook point bitstream.pre: no hooks declared", "dutchman.generate._Script.hooks"),
+            [
+                rule,
+                "# Hook point bitstream.pre: no hooks declared",
+                "# Generator: dutchman.generate._Script.hooks",
+                rule,
+            ],
+        )
+        for stage in stages_for(self.p):
+            text = self.text(stage)
+            lines = text.splitlines()
+            self.assertTrue(text.startswith(f"# Dutchman stage: {stage}"))
+            self.assertIn("# Rerun by hand from any folder:", text)
+            self.assertIn(f"#   vivado -mode batch -notrace -source {quote(self.layout.script(stage))}", text)
+            self.assertIn(rule, lines, stage)
+            # Every banner has full-width rules above and below its label and generator source.
+            rule_indices = [i for i, line in enumerate(lines) if line == rule]
+            self.assertEqual(len(rule_indices) % 2, 0, stage)
+            for start, end in zip(rule_indices[0::2], rule_indices[1::2]):
+                self.assertEqual(end - start, 3, (stage, lines[start:end + 1]))
+                self.assertTrue(lines[start + 1].startswith("# "), stage)
+                self.assertTrue(lines[start + 2].startswith("# Generator: dutchman.generate."), stage)
+                # No line numbers or machine paths in generator traceability comments.
+                self.assertNotIn(":", lines[start + 2].removeprefix("# Generator: "), stage)
+                self.assertNotIn(os.sep, lines[start + 2], stage)
+
+    def test_section_banner_rejects_multiline_and_trailing_backslash(self):
+        for bad in ("first\nputs BOOM", "first\rputs BOOM", "first\r\nputs BOOM", "trailing\\"):
+            with self.assertRaises(ValueError):
+                _section_banner(bad, "dutchman.generate.test")
+            with self.assertRaises(ValueError):
+                _section_banner("Valid label", bad)
+
+    def test_section_banner_emits_only_comment_lines_for_legal_edge_cases(self):
+        cases = (
+            ("Setup", "dutchman.generate._Script.__init__"),
+            ("", "dutchman.generate.test"),
+            ("Hook [a] $b {c} \"d\" ; #e", "dutchman.generate._Script.hooks"),
+            ("Internal\\slash keeps going", "dutchman.generate.test"),
+            ("Spaces   and\ttabs", "dutchman.generate.test"),
+        )
+        for label, source in cases:
+            lines = _section_banner(label, source)
+            self.assertEqual(len(lines), 4, (label, source))
+            for line in lines:
+                self.assertTrue(line.startswith("#"), line)
+                self.assertNotIn("\n", line)
+                self.assertNotIn("\r", line)
+                self.assertFalse(line.endswith("\\"), line)
+
+    def test_script_header_rejects_unsafe_comment_text(self):
+        for field, bad in (("stage", "opt\nputs BOOM"),
+                           ("summary", "bad\rsummary"),
+                           ("generator", "gen\\")):
+            kwargs = {"stage": "opt", "summary": "summary", "generator": "dutchman.generate.test"}
+            kwargs[field] = bad
+            with self.assertRaises(ValueError):
+                _Script(self.layout, **kwargs)
+        bad_layout = Layout(os.path.join(self.root, "bad\nbuild"), self.p)
+        with self.assertRaises(ValueError):
+            _Script(bad_layout, "opt", "summary", "dutchman.generate.test")
+        with self.assertRaises(ValueError):
+            generate_driver(self.layout, "run\nid", [generate(self.layout, "opt")], chain=False)
+
+    def test_all_stages_label_applicable_sections_and_empty_hooks(self):
+        expected = {
+            "project": ("# Setup", "# Hook point project.pre", "# Input sources",
+                        "# Main command: set top and compile order", "# Hook point project.post",
+                        "# Products", "# Close / session handoff"),
+            "synth": ("# Setup", "# Input: project", "# Setup: synthesis run",
+                      "# Hook point synth.pre", "# Main command: synth_1",
+                      "# Hook point synth.post", "# Products", "# Reports",
+                      "# Close / session handoff"),
+            "opt": ("# Setup", "# Input: synth checkpoint", "# Hook point opt.pre",
+                    "# Main command: opt_design", "# Hook point opt.post",
+                    "# Products", "# Reports"),
+            "place": ("# Setup", "# Input: opt checkpoint", "# Hook point place.pre",
+                      "# Main command: place_design", "# Hook point place.post",
+                      "# Products", "# Reports"),
+            "phys_opt": ("# Setup", "# Input: place checkpoint", "# Hook point phys_opt.pre",
+                         "# Main command: phys_opt_design", "# Hook point phys_opt.post",
+                         "# Products", "# Reports"),
+            "route": ("# Setup", "# Input: phys_opt checkpoint", "# Hook point route.pre",
+                      "# Main command: route_design", "# Hook point route.post",
+                      "# Products", "# Reports"),
+            "bitstream": ("# Setup", "# Input: route checkpoint",
+                          "# Hook point bitstream.pre: no hooks declared",
+                          "# Main command and products",
+                          "# Hook point bitstream.post: no hooks declared"),
+        }
+        for stage, labels in expected.items():
+            text = self.text(stage)
+            for label in labels:
+                self.assertIn(label, text, (stage, label))
+        hw = self.hw()
+        self.assertIn("# Generator: dutchman.generate.generate_driver", hw.text)
+        self.assertIn("#" * _BANNER_WIDTH, hw.text)
+        self.assertIn("# Setup", hw.text)
+        self.assertIn("# Main command: source stage scripts", hw.text)
+
+    def test_empty_hook_banner_has_rules_above_and_below(self):
+        rule = "#" * _BANNER_WIDTH
+        lines = self.text("bitstream").splitlines()
+        idx = lines.index("# Hook point bitstream.pre: no hooks declared")
+        self.assertEqual(lines[idx - 1], rule)
+        self.assertEqual(lines[idx + 1], "# Generator: dutchman.generate._Script.hooks")
+        self.assertEqual(lines[idx + 2], rule)
 
     def test_route_reads_phys_opt_when_enabled(self):
         self.assertIn(self.layout.checkpoint("phys_opt"), generate(self.layout, "route").inputs)

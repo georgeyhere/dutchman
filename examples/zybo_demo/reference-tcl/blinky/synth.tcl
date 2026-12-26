@@ -1,24 +1,46 @@
 # Dutchman stage: synth
 # Project: blinky  (<repo>/examples/zybo_demo/blinky/dutchman.toml)
 # Synthesise as a project run, then save a linked checkpoint for opt.
+# Generator: dutchman.generate.stage_synth
 #
 # Generated from the project config; edit dutchman.toml, not this file.
 # Rerun by hand from any folder:
 #   vivado -mode batch -notrace -source <repo>/examples/zybo_demo/build/blinky/scripts/synth.tcl
 
+################################################################################
+# Setup
+# Generator: dutchman.generate._Script.__init__
+################################################################################
 set_param general.maxThreads 4
+
+################################################################################
+# Input: project
+# Generator: dutchman.generate._open_input
+################################################################################
 # In a chained make hw, the project stage left the project open.
 if {![info exists dutchman_chain]} {
     open_project <repo>/examples/zybo_demo/build/blinky/project/blinky.xpr
 }
+
+################################################################################
+# Setup: synthesis run
+# Generator: dutchman.generate.stage_synth
+################################################################################
 # Files may have changed since the project stage; refresh before synthesis.
 update_compile_order -fileset sources_1
 set run [get_runs synth_1]
 set_property STEPS.SYNTH_DESIGN.ARGS.DIRECTIVE Default $run
 set_property STEPS.SYNTH_DESIGN.ARGS.FLATTEN_HIERARCHY rebuilt $run
 
+################################################################################
 # Hook point synth.pre: no hooks declared
+# Generator: dutchman.generate._Script.hooks
+################################################################################
 
+################################################################################
+# Main command: synth_1
+# Generator: dutchman.generate.stage_synth
+################################################################################
 reset_runs synth_1
 launch_runs synth_1 -jobs 4
 # wait_on_runs raises an error if any run fails.
@@ -29,10 +51,22 @@ if {[get_property PROGRESS $run] ne "100%"} {
 # The run's own checkpoint leaves IP as black boxes; open_run links them.
 open_run synth_1
 
+################################################################################
 # Hook point synth.post: no hooks declared
+# Generator: dutchman.generate._Script.hooks
+################################################################################
 
+################################################################################
+# Products
+# Generator: dutchman.generate.stage_synth
+################################################################################
 file mkdir <repo>/examples/zybo_demo/build/blinky/synth
 write_checkpoint -force <repo>/examples/zybo_demo/build/blinky/synth/synth.dcp
+
+################################################################################
+# Reports
+# Generator: dutchman.generate._Script.reports
+################################################################################
 report_timing_summary -file <repo>/examples/zybo_demo/build/blinky/synth/synth_timing.rpt
 report_utilization -file <repo>/examples/zybo_demo/build/blinky/synth/synth_utilization.rpt
 foreach rpt [list <repo>/examples/zybo_demo/build/blinky/synth/synth_timing.rpt <repo>/examples/zybo_demo/build/blinky/synth/synth_utilization.rpt] {
@@ -40,6 +74,11 @@ foreach rpt [list <repo>/examples/zybo_demo/build/blinky/synth/synth_timing.rpt 
         error "Required report was not written: $rpt"
     }
 }
+
+################################################################################
+# Close / session handoff
+# Generator: dutchman.generate.stage_synth
+################################################################################
 # Always close, even in a chained make hw: opt reopens the checkpoint so
 # every later stage works on a checkpoint design outside the project, as
 # a single-stage run does. (In project mode write_hw_platform -include_bit

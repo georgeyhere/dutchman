@@ -74,21 +74,48 @@ class StageScript:
     outputs: Tuple[str, ...]   # files that must exist after success
 
 
+_BANNER_WIDTH = 80
+
+
+def _check_comment_text(value: str, what: str) -> str:
+    """Reject text that would break out of a single Tcl comment line."""
+    text = str(value)
+    if "\n" in text or "\r" in text or text.endswith("\\"):
+        raise ValueError(f"{what} must be a single line without a trailing backslash: {text!r}")
+    return text
+
+
+def _section_banner(label: str, source: str) -> list[str]:
+    """Format a full-width comment banner with a stable generator source."""
+    label = _check_comment_text(label, "banner label")
+    source = _check_comment_text(source, "banner source")
+    rule = "#" * _BANNER_WIDTH
+    return [rule, f"# {label}", f"# Generator: {source}", rule]
+
+
 class _Script:
-    def __init__(self, layout, stage, summary, external=False):
+    def __init__(self, layout, stage, summary, generator, external=False):
         p = layout.project
         self.layout = layout
+        stage_text = _check_comment_text(stage, "stage")
+        project_name = _check_comment_text(p.name, "project name")
+        config_path = _check_comment_text(p.config_path, "config path")
+        summary_text = _check_comment_text(summary, "script summary")
+        generator_text = _check_comment_text(generator, "generator")
+        script_path = _check_comment_text(layout.script(stage, external), "script path")
         self.lines = [
-            f"# Dutchman stage: {stage}" + (" (from an explicit DCP= checkpoint)" if external else ""),
-            f"# Project: {p.name}  ({p.config_path})",
-            f"# {summary}",
+            f"# Dutchman stage: {stage_text}" + (" (from an explicit DCP= checkpoint)" if external else ""),
+            f"# Project: {project_name}  ({config_path})",
+            f"# {summary_text}",
+            f"# Generator: {generator_text}",
             "#",
             "# Generated from the project config; edit dutchman.toml, not this file.",
             "# Rerun by hand from any folder:",
-            f"#   vivado -mode batch -notrace -source {quote(layout.script(stage, external))}",
+            f"#   vivado -mode batch -notrace -source {quote(script_path)}",
             "",
-            f"set_param general.maxThreads {adapter_for(p.vivado_version).max_threads(p.jobs)}",
         ]
+        self.section("Setup", "dutchman.generate._Script.__init__")
+        self.add(f"set_param general.maxThreads {adapter_for(p.vivado_version).max_threads(p.jobs)}")
 
     def add(self, *lines):
         self.lines.extend(lines)
@@ -96,16 +123,20 @@ class _Script:
     def blank(self):
         self.lines.append("")
 
+    def section(self, label: str, source: str) -> None:
+        self.add(*_section_banner(label, source))
+
     def hooks(self, point, files):
         if not files:
-            self.add(f"# Hook point {point}: no hooks declared")
+            self.section(f"Hook point {point}: no hooks declared", "dutchman.generate._Script.hooks")
             return
-        self.add(f"# Hook point {point}")
+        self.section(f"Hook point {point}", "dutchman.generate._Script.hooks")
         for f in files:
             self.add(f"source {quote(f)}")
 
     def reports(self, stage):
         """Write the stage's required reports, then fail unless each one exists."""
+        self.section("Reports", "dutchman.generate._Script.reports")
         paths = [self.layout.report(stage, k) for k in _REPORT_KINDS[stage]]
         for kind, path in zip(_REPORT_KINDS[stage], paths):
             self.add(f"{_REPORT_COMMANDS[kind]} -file {quote(path)}")
@@ -119,13 +150,15 @@ class _Script:
         return "\n".join(self.lines).rstrip("\n") + "\n"
 
 
-def _open_input(script, command, note):
+def _open_input(script, command, note, label="Input"):
     """Open a stage's input, unless the previous stage of a single session left it open."""
+    script.section(label, "dutchman.generate._open_input")
     script.add(f"# {note}", CHAIN_OPEN, f"    {command}", "}")
 
 
 def _close_for_next(script, what):
     """Close at the end of a stage, unless a single session hands the design on."""
+    script.section("Close / session handoff", "dutchman.generate._close_for_next")
     script.add(f"# A chained make hw (hw.tcl) keeps the {what} open for the next stage.",
                CHAIN_OPEN, "    close_project", "}")
 
@@ -133,6 +166,7 @@ def _close_for_next(script, what):
 def _open_explicit(script, checkpoint):
     """Open a DCP= checkpoint (never a chained design) and check it natively."""
     adapter = adapter_for(script.layout.project.vivado_version)
+    script.section("Input: explicit checkpoint", "dutchman.generate._open_explicit")
     script.add("# Explicit input checkpoint, read-only. It does not certify local upstream stages.",
                f"open_checkpoint {quote(checkpoint.path)}")
     script.add(*adapter.checkpoint_guard(checkpoint.part, checkpoint.min_state))
@@ -152,7 +186,12 @@ def _board_repos(script, project):
 def stage_project(layout):
     p = layout.project
     adapter = adapter_for(p.vivado_version)
-    s = _Script(layout, "project", "Create the Vivado project, add sources, build block designs, write the early XSA.")
+    s = _Script(
+        layout,
+        "project",
+        "Create the Vivado project, add sources, build block designs, write the early XSA.",
+        "dutchman.generate.stage_project",
+    )
     _board_repos(s, p)
     s.add(f"create_project -force {quote(p.name)} {quote(layout.project_dir)} -part {quote(p.part)}")
     if p.board_part:
@@ -167,6 +206,8 @@ def stage_project(layout):
     s.blank()
     s.hooks("project.pre", p.project_hooks.pre)
     s.blank()
+    if p.rtl or p.ip or p.constraints or p.block_designs:
+        s.section("Input sources", "dutchman.generate.stage_project")
     if p.rtl:
         s.add("# HDL sources", f"add_files -norecurse -fileset sources_1 {tcl_list(p.rtl)}")
     if p.ip:
@@ -209,12 +250,14 @@ def stage_project(layout):
         s.blank()
         s.add(*adapter.standalone_ip_generate_lines())
     s.blank()
+    s.section("Main command: set top and compile order", "dutchman.generate.stage_project")
     s.add(f"set_property top {quote(p.top)} [current_fileset]",
           adapter.refresh_compile_order_command())
     s.blank()
     s.hooks("project.post", p.project_hooks.post)
     if p.block_designs:
         s.blank()
+        s.section("Products", "dutchman.generate.stage_project")
         s.add("# Early metadata-only XSA: lets firmware build before synthesis.")
         _mkdir(s, os.path.dirname(layout.early_xsa))
         s.add(f"write_hw_platform -fixed -force -file {quote(layout.early_xsa)}")
@@ -228,10 +271,19 @@ def stage_synth(layout):
     p = layout.project
     adapter = adapter_for(p.vivado_version)
     step = p.step("synth")
-    s = _Script(layout, "synth", "Synthesise as a project run, then save a linked checkpoint for opt.")
+    s = _Script(
+        layout,
+        "synth",
+        "Synthesise as a project run, then save a linked checkpoint for opt.",
+        "dutchman.generate.stage_synth",
+    )
     _board_repos(s, p)
+    s.blank()
     _open_input(s, f"open_project {quote(layout.xpr)}",
-                "In a chained make hw, the project stage left the project open.")
+                "In a chained make hw, the project stage left the project open.",
+                label="Input: project")
+    s.blank()
+    s.section("Setup: synthesis run", "dutchman.generate.stage_synth")
     s.add("# Files may have changed since the project stage; refresh before synthesis.",
           adapter.refresh_compile_order_command())
     s.add("set run [get_runs synth_1]")
@@ -240,6 +292,7 @@ def stage_synth(layout):
     s.blank()
     s.hooks("synth.pre", step.hooks.pre)
     s.blank()
+    s.section("Main command: synth_1", "dutchman.generate.stage_synth")
     s.add("reset_runs synth_1",
           f"launch_runs synth_1 -jobs {p.jobs}",
           "# wait_on_runs raises an error if any run fails.",
@@ -252,9 +305,13 @@ def stage_synth(layout):
     s.blank()
     s.hooks("synth.post", step.hooks.post)
     s.blank()
+    s.section("Products", "dutchman.generate.stage_synth")
     _mkdir(s, layout.stage_dir("synth"))
     s.add(f"write_checkpoint -force {quote(layout.checkpoint('synth'))}")
+    s.blank()
     s.reports("synth")
+    s.blank()
+    s.section("Close / session handoff", "dutchman.generate.stage_synth")
     s.add("# Always close, even in a chained make hw: opt reopens the checkpoint so",
           "# every later stage works on a checkpoint design outside the project, as",
           "# a single-stage run does. (In project mode write_hw_platform -include_bit",
@@ -275,27 +332,40 @@ _STEP_SUMMARY = {"opt": "Optimise the netlist from the synthesis checkpoint.",
 def stage_checkpoint_step(layout, stage, checkpoint=None):
     p = layout.project
     step = p.step(stage)
-    src = layout.checkpoint(layout.predecessor(stage))
-    s = _Script(layout, stage, _STEP_SUMMARY[stage], external=checkpoint is not None)
+    predecessor = layout.predecessor(stage)
+    src = layout.checkpoint(predecessor)
+    s = _Script(
+        layout,
+        stage,
+        _STEP_SUMMARY[stage],
+        "dutchman.generate.stage_checkpoint_step",
+        external=checkpoint is not None,
+    )
+    s.blank()
     if checkpoint is not None:
         src = checkpoint.path
         _open_explicit(s, checkpoint)
     elif stage == "opt":
+        s.section("Input: synth checkpoint", "dutchman.generate.stage_checkpoint_step")
         s.add("# opt always opens the synth checkpoint; synth closes its project.",
               f"open_checkpoint {quote(src)}")
     else:
         _open_input(s, f"open_checkpoint {quote(src)}",
-                    "In a chained make hw, the previous stage left this design open.")
+                    "In a chained make hw, the previous stage left this design open.",
+                    label=f"Input: {predecessor} checkpoint")
     s.blank()
     s.hooks(f"{stage}.pre", step.hooks.pre)
     s.blank()
     cmd = _STEP_COMMAND[stage]
+    s.section(f"Main command: {cmd}", "dutchman.generate.stage_checkpoint_step")
     s.add(f"{cmd} -directive {quote(step.directive)}" if step.directive else cmd)
     s.blank()
     s.hooks(f"{stage}.post", step.hooks.post)
     s.blank()
+    s.section("Products", "dutchman.generate.stage_checkpoint_step")
     _mkdir(s, layout.stage_dir(stage))
     s.add(f"write_checkpoint -force {quote(layout.checkpoint(stage))}")
+    s.blank()
     s.reports(stage)
     s.add(f'puts "DUTCHMAN: {stage} finished"')
     return s, (src,), _outputs(layout, stage)
@@ -304,18 +374,26 @@ def stage_checkpoint_step(layout, stage, checkpoint=None):
 def stage_bitstream(layout, checkpoint=None):
     p = layout.project
     hooks = p.bitstream_hooks
-    s = _Script(layout, "bitstream", "Write the bitstream and final XSA from the routed checkpoint.",
-                external=checkpoint is not None)
+    s = _Script(
+        layout,
+        "bitstream",
+        "Write the bitstream and final XSA from the routed checkpoint.",
+        "dutchman.generate.stage_bitstream",
+        external=checkpoint is not None,
+    )
     src = layout.checkpoint("route")
+    s.blank()
     if checkpoint is not None:
         src = checkpoint.path
         _open_explicit(s, checkpoint)
     else:
         _open_input(s, f"open_checkpoint {quote(src)}",
-                    "In a chained make hw, route left the routed design open.")
+                    "In a chained make hw, route left the routed design open.",
+                    label="Input: route checkpoint")
     s.blank()
     s.hooks("bitstream.pre", hooks.pre)
     s.blank()
+    s.section("Main command and products", "dutchman.generate.stage_bitstream")
     s.add("# Negative slack alone does not block bitstream generation; Vivado",
           "# enforces fatal DRCs during write_bitstream.")
     s.blank()
@@ -384,19 +462,27 @@ def generate_driver(layout, run_id, stage_scripts, chain):
         raise ValueError("a per-stage driver runs exactly one stage")
     name = HW if chain else stage_scripts[0].stage
     path = layout.driver(run_id, name)
+    run_id_text = _check_comment_text(run_id, "run id")
+    name_text = _check_comment_text(name, "stage")
+    project_name = _check_comment_text(p.name, "project name")
+    config_path = _check_comment_text(p.config_path, "config path")
     lines = [
-        f"# Dutchman run {run_id}: " + ("every selected stage in one Vivado session"
-                                        if chain else f"the {name} stage in a fresh process"),
-        f"# Project: {p.name}  ({p.config_path})",
+        f"# Dutchman run {run_id_text}: " + ("every selected stage in one Vivado session"
+                                             if chain else f"the {name_text} stage in a fresh process"),
+        f"# Project: {project_name}  ({config_path})",
+        "# Generator: dutchman.generate.generate_driver",
         "# Generated for this run only; Dutchman reads its markers from this run's log.",
         "# To replay a stage by hand, source its standalone script instead (a replay",
         "# is diagnostic and never records a result).",
         "",
     ]
     if chain:
+        lines += _section_banner("Setup", "dutchman.generate.generate_driver")
         lines += ["# Stages keep their design open for the next stage, except that opt",
                   "# opens the synth checkpoint (see synth.tcl).",
-                  f"set {CHAIN_VAR} 1"]
+                  f"set {CHAIN_VAR} 1",
+                  ""]
+    lines += _section_banner("Main command: source stage scripts", "dutchman.generate.generate_driver")
     for sc in stage_scripts:
         lines += [f"puts {quote(marker(run_id, sc.stage, 'starting'))}",
                   f"source -notrace {quote(sc.path)}",
