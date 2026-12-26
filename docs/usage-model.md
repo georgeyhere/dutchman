@@ -205,12 +205,14 @@ inside the project. Dutchman owns creation of the surrounding project.
    ```tcl
    validate_bd_design
    save_bd_design
-   write_bd_tcl -no_project_wrapper [file join $repo prj controller bd system.new.tcl]
+   write_bd_tcl -force [file join $repo prj controller bd system.new.tcl]
    ```
 
    Create the destination directory first. Use a fresh candidate filename
    to preserve the checked-in version for comparison. Dutchman generates the
-   wrapper. Keep the IP versions in the export and regenerate on the same
+   wrapper. Do not add `-no_project_wrapper` on Vivado 2026.2: it writes only
+   a proc definition and never calls it, so sourcing the export creates no
+   block design. Keep the IP versions in the export and regenerate on the same
    Vivado release, following AMD's [write_bd_tcl reference](https://docs.amd.com/r/en-US/ug835-vivado-tcl-commands/write_bd_tcl).
 3. Review the candidate for changed IP versions, ports, address maps and
    machine-local paths. Replace `bd/system.tcl` with the reviewed candidate
