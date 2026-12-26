@@ -274,7 +274,8 @@ class GenerateTests(TempConsumer):
 
     @unittest.skipUnless(TCLSH, "tclsh not installed")
     def test_standalone_stages_open_and_close_their_design(self):
-        names = lambda stage: [c[1] for c in self.run_fake(stage)[1] if c[0] == "CALL"]
+        def names(stage):
+            return [c[1] for c in self.run_fake(stage)[1] if c[0] == "CALL"]
         self.assertIn("open_project", names("synth"))
         self.assertIn("close_project", names("synth"))
         self.assertIn("close_project", names("project"))
@@ -359,7 +360,6 @@ if __name__ == "__main__":
 class ReferenceTclTests(unittest.TestCase):
     def test_blinky_reference_tcl_matches_generated_output(self):
         p = load_project(os.path.join(EXAMPLES, "blinky", "dutchman.toml"))
-        demo = os.path.dirname(EXAMPLES)
         layout = Layout(os.path.join(EXAMPLES, "build"), p)
         ref_dir = os.path.join(EXAMPLES, "reference-tcl", "blinky")
         for sc in generate_all(layout):

@@ -4,6 +4,8 @@ import os
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
+from ..tcl import quote, tcl_list
+
 # Physical states of a design checkpoint, least to most complete.
 CHECKPOINT_STATES = ("unplaced", "placed", "routed")
 
@@ -21,14 +23,12 @@ class CheckpointFacts:
     design_state: Optional[str] = None   # the raw value the state came from
     notes: Tuple[str, ...] = ()
 
-from ..tcl import quote, tcl_list
-
 
 class ToolAdapter:
     version = None
 
-    def executable_under(self, tool, install_root):
-        """Path of tool's executable below an install root, for this version's layout."""
+    def executable_under(self, tool, tool_root):
+        """Verify the vendor tool root and return its executable path."""
         raise NotImplementedError
 
     def vivado_batch_command(self, vivado, script, log):

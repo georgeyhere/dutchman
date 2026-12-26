@@ -21,7 +21,6 @@ import os
 import shutil
 import stat
 import subprocess
-import sys
 import tempfile
 import textwrap
 import unittest
@@ -33,6 +32,7 @@ from dutchman.errors import ConfigError
 from dutchman.generate import generate, write_scripts
 from dutchman.layout import Layout
 
+from helpers import vendor_root
 from helpers import EXAMPLES, REPO, TempConsumer
 
 TCLSH = shutil.which("tclsh")
@@ -129,7 +129,8 @@ class _ReplayBase(TempConsumer):
     def make_vivado_shim(self):
         shim_dir = tempfile.mkdtemp(prefix="dutchman-2g1-bin-")
         self.addCleanup(shutil.rmtree, shim_dir, ignore_errors=True)
-        exe = os.path.join(shim_dir, "vivado")
+        os.mkdir(os.path.join(shim_dir, "bin"))
+        exe = os.path.join(shim_dir, "bin", "vivado")
         # Runs fake_vivado.tcl in replay mode, writing stdout to the requested -log.
         script = textwrap.dedent(f"""\
             #!/bin/sh
@@ -697,7 +698,7 @@ class ProjectReplayTests(_ReplayBase):
             bds=('{ script = "bd/system.tcl", format = "authored" }',),
         ))
         vivado = self.make_vivado_shim()
-        env = dict(os.environ, DUTCHMAN_VIVADO_2026_2=vivado)
+        env = dict(os.environ, XILINX_VIVADO=vendor_root(vivado))
 
         # Dry run writes nothing.
         before = snapshot_tree(self.root)

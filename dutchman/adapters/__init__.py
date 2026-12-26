@@ -19,33 +19,33 @@ def adapter_for(version):
         return ADAPTERS[version]
     except KeyError:
         known = ", ".join(sorted(ADAPTERS))
-        raise DutchmanError(f"Tool version '{version}' is not qualified. Qualified versions: {known}.") from None
+        raise DutchmanError(
+            f"Tool version '{version}' is not qualified. Qualified versions: {known}."
+        ) from None
 
 
-def resolve_executable(tool, version, local, environ=None):
-    """Find the executable for tool ('vivado' or 'vitis') at version.
-
-    Order: explicit path (env, then local file), then the adapter's layout under
-    the install root (env, then local file). Fails with what was tried.
-    """
+def resolve_executable(tool: str, version: str, environ=None) -> str:
+    """Validate the sourced vendor installation without launching a tool."""
     adapter = adapter_for(version)
-    path, origin = local.explicit(tool, version, environ)
-    tried = []
-    if path:
-        if os.path.isfile(path) and os.access(path, os.X_OK):
-            return path
-        raise DutchmanError(f"{tool} {version}: '{path}' (from {origin}) is not an executable file.")
-    root, origin = local.root(environ)
-    if root:
-        candidate = adapter.executable_under(tool, root)
-        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
-            return candidate
-        tried.append(f"{candidate} (install root from {origin})")
-    env_var = f"DUTCHMAN_{tool.upper()}_{version.replace('.', '_')}"
-    detail = ("\n  tried: " + "\n  tried: ".join(tried)) if tried else ""
-    raise DutchmanError(
-        f"Cannot find {tool} {version}.{detail}\n"
-        f"Set install_root in .dutchman.local.toml, or DUTCHMAN_XILINX_ROOT, or {env_var}.")
+    env = os.environ if environ is None else environ
+    variable = {"vivado": "XILINX_VIVADO", "vitis": "XILINX_VITIS"}[tool]
+    root = env.get(variable)
+    if not root or not os.path.isabs(root):
+        raise DutchmanError(
+            f"Cannot find {tool} {version}. Source setup.env to set {variable} "
+            "to an absolute tool directory."
+        )
+    executable = adapter.executable_under(tool, root)
+    if not os.path.isfile(executable) or not os.access(executable, os.X_OK):
+        raise DutchmanError(f"Cannot find {tool} {version} at {executable} (from {variable}).")
+    return executable
 
 
-__all__ = ["CHECKPOINT_STATES", "CheckpointFacts", "ToolAdapter", "ADAPTERS", "adapter_for", "resolve_executable"]
+__all__ = [
+    "CHECKPOINT_STATES",
+    "CheckpointFacts",
+    "ToolAdapter",
+    "ADAPTERS",
+    "adapter_for",
+    "resolve_executable",
+]

@@ -20,6 +20,7 @@ import os
 import re
 import zipfile
 
+from ..errors import DutchmanError
 from ..tcl import quote
 from .base import CheckpointFacts, ToolAdapter
 
@@ -38,11 +39,22 @@ _DASH_RUN = re.compile(r"-+")
 class Adapter2026_2(ToolAdapter):
     version = "2026.2"
 
-    def executable_under(self, tool, install_root):
-        # 2026.2 installs as <root>/2026.2/<Tool>/bin/<tool>; older releases used
-        # <root>/<Tool>/<version>/bin/<tool>, which is why this lives in the adapter.
-        folder = {"vivado": "Vivado", "vitis": "Vitis"}[tool]
-        return os.path.join(install_root, self.version, folder, "bin", tool)
+    def executable_under(self, tool: str, tool_root: str) -> str:
+        """Read vendor metadata as data only, even for an offline preview."""
+        key = "XILINX_VERSION_VITIS" if tool == "vitis" else "XILINX_VERSION_DEFAULT"
+        path = os.path.join(tool_root, "data", "version.sh")
+        try:
+            with open(path, encoding="utf-8") as metadata:
+                values = [line.partition("=")[2].strip() for line in metadata
+                          if line.startswith(key + "=")]
+        except (OSError, UnicodeError) as exc:
+            raise DutchmanError(f"Cannot find {tool} {self.version}: {exc}") from exc
+        if values != [self.version]:
+            found = values[0] if len(values) == 1 else "unknown"
+            raise DutchmanError(
+                f"{tool} requires {self.version}, found {found} in {path}. Source setup.env again."
+            )
+        return os.path.join(tool_root, "bin", tool)
 
     def parse_timing_summary(self, path):
         """Parse Design Timing Summary WNS/WHS using dash-row column boundaries.

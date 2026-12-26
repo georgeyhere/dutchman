@@ -22,6 +22,7 @@ from dutchman.layout import Layout
 from dutchman.results import FAILED, SUCCESS
 from dutchman.runner import ProjectLock, session_progress
 
+from helpers import vendor_root
 from helpers import (EXAMPLES, FAKE_MARKERS, MINIMAL, REPO, TempConsumer, driver_sources,
                      record_chain, record_success)
 
@@ -79,7 +80,7 @@ class SessionCase(TempConsumer):
         return path
 
     def main(self, *args, touch=(), empty=(), **fake):
-        environ = dict(os.environ, DUTCHMAN_VIVADO_2026_2=self.exe, FAKE_CALLS=self.calls,
+        environ = dict(os.environ, XILINX_VIVADO=vendor_root(self.exe), FAKE_CALLS=self.calls,
                        DISPLAY=":0")
         environ.pop("FAKE_STOP_AT", None)
         if touch:
@@ -112,7 +113,7 @@ class SessionCase(TempConsumer):
                 for p in Path(self.root, "build").rglob("*")}
 
     def assert_replay_line(self, text, stage):
-        line = next(l for l in text.splitlines() if l.strip().startswith("replay:"))
+        line = next(row for row in text.splitlines() if row.strip().startswith("replay:"))
         argv = shlex.split(line.split("replay:", 1)[1])
         self.assertEqual(argv[0], "cd")
         self.assertEqual(argv[2], "&&")
@@ -130,7 +131,7 @@ class ExplicitStageTests(SessionCase):
         rc, out, _ = self.main("route", "--dry-run")
         self.assertEqual(rc, 0)
         self.assertIn(f"uses:    place run {ids['place']} (current)", out)
-        self.assertEqual([l.split()[1] for l in out.splitlines() if l.strip().startswith("RUN ")],
+        self.assertEqual([row.split()[1] for row in out.splitlines() if row.strip().startswith("RUN ")],
                          ["route"])
         rc, out, err = self.main("route", touch=self.products("route"))
         self.assertEqual(rc, 0, out + err)
@@ -225,8 +226,8 @@ class ExplicitStageTests(SessionCase):
         self.assertEqual(history.last_success["run_id"], ids["route"])
         # The failure names the stage, its log, its script and a replay.
         self.assertIn("route FAILED (the session stopped during route (exit status 1))", out)
-        log = next(l.split("log:", 1)[1].strip() for l in out.splitlines()
-                   if l.strip().startswith("log:") and "FAILED" not in l)
+        log = next(row.split("log:", 1)[1].strip() for row in out.splitlines()
+                   if row.strip().startswith("log:") and "FAILED" not in row)
         self.assertTrue(log.startswith(os.path.join(self.layout.root, "logs") + os.sep))
         self.assertTrue(os.path.isfile(log))
         self.assertIn(f"script: {self.layout.script('route')}", out)
@@ -317,7 +318,7 @@ class ExplicitStageTests(SessionCase):
                                stop_at="route", rc=1)
         self.assertEqual(rc, 1)
         argv = self.assert_replay_line(out, "route")
-        line = next(l for l in out.splitlines() if l.strip().startswith("replay:"))
+        line = next(row for row in out.splitlines() if row.strip().startswith("replay:"))
         env = dict(os.environ, FAKE_TOUCH=self.listing("touch", self.products("route")))
         proc = subprocess.run(line.split("replay:", 1)[1], shell=True, env=env,
                               capture_output=True, text=True)
@@ -341,8 +342,8 @@ class ExplicitStageTests(SessionCase):
         for _ in range(2):
             rc, out, err = self.main("route", touch=self.products("route"))
             self.assertEqual(rc, 0, out + err)
-            logs.append(next(l.split("log:", 1)[1].strip() for l in out.splitlines()
-                             if l.strip().startswith("log:")))
+            logs.append(next(row.split("log:", 1)[1].strip() for row in out.splitlines()
+                             if row.strip().startswith("log:")))
         self.assertNotEqual(logs[0], logs[1])
         self.assertNotEqual(os.path.dirname(logs[0]), os.path.dirname(logs[1]))
         first = Path(logs[0]).read_text()
@@ -567,7 +568,7 @@ class TargetRecordTests(SessionCase):
                 before = self.snapshot()
                 with workspace_writer(os.path.dirname(self.layout.root), self.p) as ws:
                     with self.assertRaisesRegex(runner.DutchmanError, "Nothing was run"):
-                        runner.run_session(self.layout, ws, "20261226-000000-abcdef",
+                        runner.run_vivado_session(self.layout, ws, "20261226-000000-abcdef",
                                            generate_all(self.layout), chain=True,
                                            vivado=self.exe, adapter=adapter_for("2026.2"),
                                            mode="single", out=io.StringIO())
@@ -682,7 +683,7 @@ class CliTests(TempConsumer):
         old = sys.stderr
         sys.stderr = err
         try:
-            rc = cli.main(list(args) + ["--root", self.root], out=out, environ={})
+            rc = cli.main(list(args) + ["--root", self.root], out=out, environ={"XILINX_VIVADO": getattr(self, "vendor", "")})
         finally:
             sys.stderr = old
         return rc, out.getvalue(), err.getvalue()
@@ -715,13 +716,14 @@ class CliTests(TempConsumer):
         with open(exe, "w") as f:
             f.write(FAKE)
         os.chmod(exe, 0o755)
-        self.write(".dutchman.local.toml", f'[tools]\ninstall_root = "{os.path.join(self.root, "x")}"\n')
+        self.vendor = vendor_root(exe)
 
     def calls_for_hw(self, project):
         self.install_fake()
         calls = os.path.join(self.root, "calls.txt")
         old = dict(os.environ)
         os.environ["FAKE_CALLS"] = calls
+        os.environ["XILINX_VIVADO"] = self.vendor
         try:
             out, err = io.StringIO(), io.StringIO()
             sys.stderr, saved = err, sys.stderr

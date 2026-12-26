@@ -16,7 +16,7 @@ from dutchman.config import load_project
 from dutchman.errors import DutchmanError
 from dutchman.layout import Layout
 from dutchman.generate import StageScript
-from dutchman.runner import begin_run, run_session
+from dutchman.runner import begin_run, run_vivado_session
 from dutchman.workspace import (ABSENT, EMPTY, LOCK, MARKER, OWNED, ProjectLock, _inside,
                                 clean_workspace, inspect_workspace, owned_path,
                                 remove_owned, workspace_writer)
@@ -404,7 +404,7 @@ class RemovalTests(GuardBase):
         outside.write_text("foreign sentinel\n")
         script = StageScript("synth", layout.script("synth"), "", (), (str(inside), str(outside)))
         self.assert_refused_unchanged(
-            lambda: run_session(layout, ws, "20261226-000000-abcdef", [script], chain=False,
+            lambda: run_vivado_session(layout, ws, "20261226-000000-abcdef", [script], chain=False,
                                 vivado="vivado", adapter=None, mode="explicit"),
             "outside workspace")
 
@@ -440,7 +440,7 @@ class ReviewRegressionTests(GuardBase):
             script = StageScript("opt", layout.script("opt"), "", (), (out,))
             Path(script.path).parent.mkdir(parents=True)
             Path(script.path).touch()
-            result = run_session(layout, ws, begin_run(layout, ws), [script], chain=False,
+            result = run_vivado_session(layout, ws, begin_run(layout, ws), [script], chain=False,
                                  vivado=str(exe), adapter=adapter_for("2026.2"),
                                  mode="explicit", out=io.StringIO(),
                                  environ=dict(os.environ, FAKE_TOUCH=f"{out} {reports}"))
@@ -537,7 +537,8 @@ class ReviewRegressionTests(GuardBase):
 
     def test_lock_closes_fd_when_pid_write_fails(self):
         self.ws_dir.mkdir(parents=True)
-        fds = lambda: set(os.listdir("/proc/self/fd"))
+        def fds():
+            return set(os.listdir("/proc/self/fd"))
         before = fds()
         with mock.patch("os.ftruncate", side_effect=OSError(28, "No space left")):
             with self.assertRaises(OSError):

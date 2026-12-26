@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Tuple
 
 from .adapters import adapter_for
-from .layout import HW, STAGES, Layout
+from .layout import HW, STAGES
 from .tcl import quote, tcl_list
 
 # A single-session run driver sets this variable before it sources the stage

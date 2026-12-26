@@ -20,6 +20,16 @@ constraints = ["c/a.xdc"]
 """
 
 
+def vendor_root(executable, version="2026.2"):
+    """Add vendor metadata beside a temporary bin directory."""
+    root = os.path.dirname(os.path.dirname(executable))
+    data = os.path.join(root, "data")
+    os.makedirs(data, exist_ok=True)
+    with open(os.path.join(data, "version.sh"), "w") as metadata:
+        metadata.write(f"XILINX_VERSION_DEFAULT={version}\nXILINX_VERSION_VITIS={version}\n")
+    return root
+
+
 class TempConsumer(unittest.TestCase):
     """A throwaway consumer repo per test."""
 

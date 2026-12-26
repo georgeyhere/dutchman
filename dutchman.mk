@@ -23,7 +23,7 @@
 # DUTCHMAN_CALLER_DIR=<dir> overrides the folder.
 #
 # DRYRUN=<anything but empty or 0> previews the command: Python resolves and
-# validates it, prints its decisions and writes nothing. ATTEMPT is obsolete
+# validates it, prints its ops and writes nothing. ATTEMPT is obsolete
 # and rejected whenever it is set, even empty, also from the environment.
 
 dutchman_sp := $(subst ,, )

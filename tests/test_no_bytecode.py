@@ -14,6 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from helpers import vendor_root
 from helpers import MINIMAL, REPO
 
 
@@ -42,7 +43,7 @@ class ColdPreviewTests(unittest.TestCase):
         os.chmod(vivado, 0o755)
         self.env = {k: v for k, v in os.environ.items()
                     if k not in ("PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX")}
-        self.env.update({"DUTCHMAN_VIVADO_2026_2": vivado, "DUTCHMAN_PYTHON": sys.executable})
+        self.env.update({"XILINX_VIVADO": vendor_root(vivado), "DUTCHMAN_PYTHON": sys.executable})
 
     def snapshot(self):
         tree = {}

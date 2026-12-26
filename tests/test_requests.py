@@ -14,11 +14,12 @@ import unittest
 from pathlib import Path
 
 from dutchman import cli
-from dutchman.decisions import decide
+from dutchman.ops import resolve_ops
 from dutchman.errors import DutchmanError
-from dutchman.request import OBSOLETE, resolve
+from dutchman.request import OBSOLETE, decode_request
 from dutchman.config import load_project
 from dutchman.layout import Layout
+from helpers import vendor_root
 from helpers import MINIMAL, TempConsumer, driver_sources, fake_dcp, record_chain
 from test_consumer_commands import ConsumerCmdBase
 
@@ -113,10 +114,10 @@ class ObsoleteSelectorTests(RequestCase):
 
     def test_unknown_selector_and_obsolete_selector_via_cli(self):
         with self.assertRaises(DutchmanError) as exc:
-            resolve("clean", root=self.root, selectors=["ATTEMPT=x"])
+            decode_request("clean", root=self.root, selectors=["ATTEMPT=x"])
         self.assertEqual(str(exc.exception), OBSOLETE["ATTEMPT"])
         with self.assertRaises(DutchmanError) as exc:
-            resolve("hw", root=self.root, selectors=["BOGUS=1"])
+            decode_request("hw", root=self.root, selectors=["BOGUS=1"])
         self.assertIn("Unknown selector BOGUS=", str(exc.exception))
 
 
@@ -193,7 +194,7 @@ class ExplicitInputTests(RequestCase):
 
     def test_xsa_resolves_from_caller_folder(self):
         Path(self.caller, "hw.xsa").write_bytes(b"xsa\n")
-        request = resolve("check", root=self.root, caller_dir=self.caller, default_project="alpha",
+        request = decode_request("check", root=self.root, caller_dir=self.caller, default_project="alpha",
                           selectors=["GOAL=sw", "XSA=hw.xsa"], discover=False)
         self.assertEqual(request.xsa, os.path.join(self.caller, "hw.xsa"))
 
@@ -250,7 +251,7 @@ class CommandTests(RequestCase):
         self.assert_unchanged(before, proc, ok=False, needle="GOAL=bogus is not a goal")
         proc = self.make("hw", "GOAL=hw")
         self.assert_unchanged(before, proc, ok=False, needle="belongs to 'make check'")
-        proc = self.make("check", env={"DUTCHMAN_VIVADO_2026_2": os.path.join(self._tmp, "none")})
+        proc = self.make("check", env={"XILINX_VIVADO": os.path.join(self._tmp, "none")})
         self.assert_unchanged(before, proc, ok=False, needle="problem:")
 
     def test_check_sim_goal_is_a_later_phase(self):
@@ -300,7 +301,7 @@ class DryRunTests(RequestCase):
         proc = self.make("place", "DRYRUN=1")
         self.assert_unchanged(before, proc, ok=False, needle="blocked:")
         proc = self.make("hw", "DRYRUN=1",
-                         env={"DUTCHMAN_VIVADO_2026_2": os.path.join(self._tmp, "none")})
+                         env={"XILINX_VIVADO": os.path.join(self._tmp, "none")})
         self.assert_unchanged(before, proc, ok=False, needle="BLOCKED")
         self.write("build/alpha/notes.txt", "foreign\n")
         before = self.snapshot()
@@ -339,21 +340,21 @@ class DryRunTests(RequestCase):
 
 
 class GuardedWriterTests(TempConsumer):
-    """Execution rechecks each project's decisions under its lock."""
+    """Execution rechecks each project's ops under its lock."""
 
     def setUp(self):
         super().setUp()
         self.project("prj/a", MINIMAL.replace('"demo"', '"alpha"'))
-        exe = os.path.join(self.root, "tools", "vivado")
+        exe = os.path.join(self.root, "tools", "bin", "vivado")
         os.makedirs(os.path.dirname(exe))
         Path(exe).write_text("#!/bin/sh\necho \"$@\" >> \"$FAKE_LOG\"\nexit 0\n")
         os.chmod(exe, 0o755)
         self.log = os.path.join(self.root, "tools", "calls")
-        self.environ = {"DUTCHMAN_VIVADO_2026_2": exe, "FAKE_LOG": self.log,
+        self.environ = {"XILINX_VIVADO": vendor_root(exe), "FAKE_LOG": self.log,
                         "PATH": os.defpath}
 
     def request(self, command, **kw):
-        return resolve(command, root=self.root, project="alpha", **kw)
+        return decode_request(command, root=self.root, project="alpha", **kw)
 
     def test_input_removed_after_planning_refuses_without_running(self):
         opt = os.path.join(self.root, "build", "alpha", "opt", "opt.dcp")
@@ -362,11 +363,11 @@ class GuardedWriterTests(TempConsumer):
                             load_project(os.path.join(self.root, "prj", "a", "dutchman.toml"))),
                      "opt")
         request = self.request("place")
-        decisions = decide(request, self.environ)
-        self.assertTrue(all(d.ok for d in decisions))
+        ops = resolve_ops(request, self.environ)
+        self.assertTrue(all(d.ok for d in ops))
         os.remove(opt)
         with self.assertRaises(DutchmanError) as exc:
-            cli._execute(request, decisions, io.StringIO(), self.environ)
+            cli.dispatch(request, ops, io.StringIO(), self.environ)
         self.assertIn("Refused under the lock", str(exc.exception))
         self.assertFalse(os.path.exists(self.log))
 
@@ -383,7 +384,7 @@ class GuardedWriterTests(TempConsumer):
         self.assertEqual(os.listdir(os.path.join(self.root, "build", "alpha")), ["notes.txt"])
 
     def test_request_is_resolved_once_with_all_fields(self):
-        request = resolve("bitstream", root=self.root, project="alpha", build_dir="b",
+        request = decode_request("bitstream", root=self.root, project="alpha", build_dir="b",
                           caller_dir=self.root, dry_run=True)
         self.assertEqual(request.command, "bit")
         self.assertEqual(request.build_root, os.path.join(self.root, "b"))
@@ -524,47 +525,47 @@ class DecisionRecheckTests(TempConsumer):
     def test_clean_refuses_when_output_appears_after_the_decision(self):
         Path(self.ws, "synth").mkdir()
         Path(self.ws, "synth", "synth.dcp").write_bytes(b"synth\n")
-        request = resolve("clean", root=self.root, project="alpha")
-        decisions = decide(request, {})
-        self.assertNotIn(os.path.join(self.ws, "late.txt"), decisions[0].outputs)
-        Path(self.ws, "late.txt").write_bytes(b"arrived after the decision\n")
+        request = decode_request("clean", root=self.root, project="alpha")
+        ops = resolve_ops(request, {})
+        self.assertNotIn(os.path.join(self.ws, "late.txt"), ops[0].outputs)
+        Path(self.ws, "late.txt").write_bytes(b"arrived after the op\n")
         before = self.tree()
         with self.assertRaises(DutchmanError) as exc:
-            cli._execute(request, decisions, io.StringIO(), {})
-        self.assertIn("changed between the decision and the lock", str(exc.exception))
+            cli.dispatch(request, ops, io.StringIO(), {})
+        self.assertIn("changed between the op and the lock", str(exc.exception))
         self.assertEqual(self.tree(), before)
 
     def test_clean_removes_exactly_the_decided_paths(self):
         Path(self.ws, "synth").mkdir()
         Path(self.ws, "synth", "synth.dcp").write_bytes(b"synth\n")
-        request = resolve("clean", root=self.root, project="alpha")
-        decisions = decide(request, {})
+        request = decode_request("clean", root=self.root, project="alpha")
+        ops = resolve_ops(request, {})
         out = io.StringIO()
-        self.assertEqual(cli._execute(request, decisions, out, {}), 0)
+        self.assertEqual(cli.dispatch(request, ops, out, {}), 0)
         removed = [line.split("removed ", 1)[1] for line in out.getvalue().splitlines()]
-        self.assertEqual(removed, list(decisions[0].outputs))
+        self.assertEqual(removed, list(ops[0].outputs))
         self.assertEqual(sorted(os.listdir(self.ws)), [".dutchman-workspace", ".lock"])
 
     def test_generate_refuses_when_scripts_change_after_the_decision(self):
         scripts = os.path.join(self.ws, "scripts")
         Path(scripts, "project.tcl").write_bytes(b"stale project\n")
-        request = resolve("generate", root=self.root, project="alpha")
-        decisions = decide(request, {})
-        self.assertEqual(decisions[0].outputs, (os.path.join(scripts, "project.tcl"),))
-        Path(scripts, "synth.tcl").write_bytes(b"edited after the decision\n")
+        request = decode_request("generate", root=self.root, project="alpha")
+        ops = resolve_ops(request, {})
+        self.assertEqual(ops[0].outputs, (os.path.join(scripts, "project.tcl"),))
+        Path(scripts, "synth.tcl").write_bytes(b"edited after the op\n")
         before = self.tree()
         with self.assertRaises(DutchmanError) as exc:
-            cli._execute(request, decisions, io.StringIO(), {})
-        self.assertIn("changed between the decision and the lock", str(exc.exception))
+            cli.dispatch(request, ops, io.StringIO(), {})
+        self.assertIn("changed between the op and the lock", str(exc.exception))
         self.assertEqual(self.tree(), before)
 
     def test_generate_writes_exactly_the_decided_scripts(self):
         scripts = os.path.join(self.ws, "scripts")
         Path(scripts, "project.tcl").write_bytes(b"stale project\n")
-        request = resolve("generate", root=self.root, project="alpha")
-        decisions = decide(request, {})
+        request = decode_request("generate", root=self.root, project="alpha")
+        ops = resolve_ops(request, {})
         out = io.StringIO()
-        self.assertEqual(cli._execute(request, decisions, out, {}), 0)
+        self.assertEqual(cli.dispatch(request, ops, out, {}), 0)
         self.assertIn("(1 changed)", out.getvalue())
         self.assertNotEqual(Path(scripts, "project.tcl").read_bytes(), b"stale project\n")
 

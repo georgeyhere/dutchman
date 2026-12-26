@@ -1,4 +1,4 @@
-"""Resolve one command line into a Request, once, before anything else happens.
+"""Decode one command line into a Request, once, before anything else happens.
 
 A Request fixes the command, the selected and validated projects, the build
 root, explicit inputs (DCP=, XSA=), simulation selectors and dry-run mode.
@@ -177,9 +177,9 @@ def _explicit_file(name, path, extension):
     return path
 
 
-def resolve(command, *, root, caller_dir=None, search=(), project="", default_project="",
+def decode_request(command, *, root, caller_dir=None, search=(), project="", default_project="",
             build_dir="", attempt=None, selectors=(), dry_run=False, dutchman_dir=None,
-            discover=True):
+            discover=True) -> Request:
     """Build the Request for one invocation, or raise DutchmanError.
 
     Nothing here writes, locks or starts a process. list needs only the build

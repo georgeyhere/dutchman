@@ -139,8 +139,8 @@ def git_context(folder):
         return {}
 
 
-def run_session(layout, ws, run_id, scripts, *, chain, vivado, adapter, mode,
-                upstream=None, provenance=None, out=None, environ=None):
+def run_vivado_session(layout, ws, run_id, scripts, *, chain, vivado, adapter, mode,
+                       upstream=None, provenance=None, out=None, environ=None) -> SessionResult:
     """Run scripts (standalone StageScripts, in order) in one fresh tool process.
 
     Call inside workspace_writer, passing the Workspace it yields and a run_id

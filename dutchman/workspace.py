@@ -167,8 +167,11 @@ def project_inputs(project):
         folders += app.include
     if project.platform is not None and project.platform.xsa:
         files.append(project.platform.xsa)
-    real = lambda paths: tuple(sorted({os.path.realpath(p) for p in paths}))
-    return real(files), real(folders)
+
+    def real_paths(paths):
+        return tuple(sorted({os.path.realpath(p) for p in paths}))
+
+    return real_paths(files), real_paths(folders)
 
 
 def _check_overlap(root, project):

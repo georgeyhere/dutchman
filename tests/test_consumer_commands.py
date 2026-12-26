@@ -19,6 +19,7 @@ import subprocess
 import sys
 import unittest
 
+from helpers import vendor_root
 from helpers import FAKE_MARKERS, MINIMAL, REPO
 
 # Records every dutchman.py invocation's argv (one tab-separated line per
@@ -113,7 +114,8 @@ class ConsumerCmdBase(unittest.TestCase):
         os.makedirs(self.stale_pwd)
         self.argv_log = os.path.join(self._tmp, "argv.log")
         self.calls_file = os.path.join(self._tmp, "vivado-calls")
-        self.fake_vivado = self._write_exe("fake-vivado", FAKE_VIVADO)
+        self.fake_vivado = self._write_exe("vivado", FAKE_VIVADO)
+        self.vendor = vendor_root(self.fake_vivado)
         self.recorder = self._write_exe(
             "recording-python", RECORDING_PYTHON.replace("__PYTHON__", sys.executable))
 
@@ -147,7 +149,7 @@ class ConsumerCmdBase(unittest.TestCase):
         environ = dict(os.environ)
         environ.update({
             "DUTCHMAN_PYTHON": self.recorder,
-            "DUTCHMAN_VIVADO_2026_2": self.fake_vivado,
+            "XILINX_VIVADO": self.vendor,
             "FAKE_CALLS": self.calls_file,
             "DUTCHMAN_ARGV_LOG": self.argv_log,
         })

@@ -21,11 +21,11 @@ from dutchman import cli
 from dutchman.adapters import adapter_for
 from dutchman.checkpoint import check_input
 from dutchman.config import load_project
-from dutchman.decisions import decide
+from dutchman.ops import resolve_ops
 from dutchman.errors import ConfigError, DutchmanError
 from dutchman.generate import generate
 from dutchman.layout import Layout
-from dutchman.request import resolve
+from dutchman.request import decode_request
 from helpers import MINIMAL, REPO, TempConsumer, driver_sources, fake_dcp
 from test_requests import RequestCase
 
@@ -209,7 +209,7 @@ class DcpInputTests(RequestCase):
     def test_provenance_fields(self):
         baseline, opt = self.baseline_opt()
         explore = os.path.join(self._tmp, "roots", "explore")
-        request = resolve("place", root=self.root, search=["prj/*"], project="alpha",
+        request = decode_request("place", root=self.root, search=["prj/*"], project="alpha",
                           build_dir=explore, selectors=[f"DCP={opt}"])
         pv = request.checkpoint.provenance
         digest = hashlib.sha256(Path(opt).read_bytes()).hexdigest()
@@ -224,7 +224,7 @@ class DcpInputTests(RequestCase):
         self.assertEqual(request.checkpoint.min_state, "unplaced")
         self.assertEqual(request.checkpoint.offline_part, "xc7z020clg400-1")
         outside = self.dcp(stage="opt")
-        request = resolve("place", root=self.root, search=["prj/*"], project="alpha",
+        request = decode_request("place", root=self.root, search=["prj/*"], project="alpha",
                           build_dir=explore, selectors=[f"DCP={outside}"])
         pv = request.checkpoint.provenance
         self.assertEqual((pv.origin, pv.candidate_origin, pv.candidate_build_root,
@@ -234,7 +234,7 @@ class DcpInputTests(RequestCase):
         # A copy of a Dutchman checkpoint outside any workspace is external.
         unmarked = os.path.join(self._tmp, "loose", "alpha", "opt", "opt.dcp")
         fake_dcp(unmarked, stage="opt")
-        request = resolve("place", root=self.root, search=["prj/*"], project="alpha",
+        request = decode_request("place", root=self.root, search=["prj/*"], project="alpha",
                           build_dir=explore, selectors=[f"DCP={unmarked}"])
         self.assertEqual(request.checkpoint.provenance.origin, "external")
         self.assertIsNone(request.checkpoint.provenance.candidate_origin)
@@ -250,7 +250,7 @@ class DcpInputTests(RequestCase):
         copied = os.path.join(other, "alpha", "place", "place.dcp")
         os.makedirs(os.path.dirname(copied))
         shutil.copyfile(source, copied)
-        request = resolve("route", root=self.root, search=["prj/*"], project="alpha",
+        request = decode_request("route", root=self.root, search=["prj/*"], project="alpha",
                           selectors=[f"DCP={copied}"])
         pv = request.checkpoint.provenance
         self.assertEqual(pv.origin, "external")
@@ -296,26 +296,26 @@ class DcpInputTests(RequestCase):
                          [os.path.join(explore, "alpha", "scripts", "route.tcl")])
 
     def environ(self):
-        return dict(os.environ, DUTCHMAN_VIVADO_2026_2=self.fake_vivado,
+        return dict(os.environ, XILINX_VIVADO=self.vendor,
                     FAKE_CALLS=self.calls_file)
 
     def decided(self, path, stage="place"):
-        request = resolve(stage, root=self.root, search=["prj/*"], project="alpha",
+        request = decode_request(stage, root=self.root, search=["prj/*"], project="alpha",
                           selectors=[f"DCP={path}"])
-        decisions = decide(request, self.environ())
-        self.assertTrue(all(d.ok for d in decisions))
-        return request, decisions
+        ops = resolve_ops(request, self.environ())
+        self.assertTrue(all(d.ok for d in ops))
+        return request, ops
 
     def test_dcp_changed_after_the_decision_is_refused_before_the_lock(self):
         path = self.dcp(stage="opt")
-        request, decisions = self.decided(path)
+        request, ops = self.decided(path)
         fake_dcp(path, stage="route")  # same name, new content
         with self.assertRaises(DutchmanError) as exc:
-            cli._execute(request, decisions, io.StringIO(), self.environ())
+            cli.dispatch(request, ops, io.StringIO(), self.environ())
         self.assertIn("changed before the lock", str(exc.exception))
         fake_dcp(path, part="xc7z010clg400-1")
         with self.assertRaises(DutchmanError) as exc:
-            cli._execute(request, decisions, io.StringIO(), self.environ())
+            cli.dispatch(request, ops, io.StringIO(), self.environ())
         self.assertIn("refused before the lock", str(exc.exception))
         self.assertEqual(self.vivado_calls(), [])
         self.assertFalse(os.path.exists(self.build("alpha")))
@@ -338,14 +338,14 @@ class DcpInputTests(RequestCase):
                 self.assertIn(log, proc.stderr)
         self.assertEqual(Path(log).read_bytes(), b"previous console\n")
         self.assertEqual(Path(alias).read_bytes(), b"previous console\n")
-        # A link made after the decision is refused too, before any launch.
+        # A link made after the op is refused too, before any launch.
         os.unlink(alias)
         path = self.dcp("late.dcp", stage="opt")
-        request, decisions = self.decided(path)
+        request, ops = self.decided(path)
         os.unlink(log)
         os.link(path, log)
         with self.assertRaises(DutchmanError) as exc:
-            cli._execute(request, decisions, io.StringIO(), self.environ())
+            cli.dispatch(request, ops, io.StringIO(), self.environ())
         self.assertIn("(a hard link)", str(exc.exception))
         self.assertEqual(self.vivado_calls(), [])
         # An unrelated hard link outside the workspace is accepted.
@@ -364,11 +364,11 @@ class DcpInputTests(RequestCase):
 
     def test_dcp_swapped_after_the_locked_check_is_refused_before_launch(self):
         real_generate_all, real_generate = cli.generate_all, cli.generate
+        placed = self.owned_with_sentinels()
         for name in ("generate_all", "generate"):
             with self.subTest(swapped_during=name):
-                placed = self.owned_with_sentinels() if name == "generate_all" else placed
                 path = self.dcp(f"swap {name}.dcp", stage="opt")
-                request, decisions = self.decided(path)
+                request, ops = self.decided(path)
 
                 def swap_then(real):
                     def wrapper(*a, **kw):
@@ -378,7 +378,7 @@ class DcpInputTests(RequestCase):
                 target = swap_then(real_generate_all if name == "generate_all" else real_generate)
                 with mock.patch.object(cli, name, target):
                     with self.assertRaises(DutchmanError) as exc:
-                        cli._execute(request, decisions, io.StringIO(), self.environ())
+                        cli.dispatch(request, ops, io.StringIO(), self.environ())
                 when = ("after the locked check" if name == "generate_all"
                         else "before the stage started")
                 self.assertIn(f"changed {when}", str(exc.exception))
@@ -389,7 +389,7 @@ class DcpInputTests(RequestCase):
 
     def test_first_use_refusal_under_the_lock_leaves_no_workspace(self):
         path = self.dcp(stage="opt")
-        request, decisions = self.decided(path)
+        request, ops = self.decided(path)
         self.assertFalse(os.path.exists(os.path.join(self.root, "build")))
         real_writer = cli.workspace_writer
         created = []
@@ -409,7 +409,7 @@ class DcpInputTests(RequestCase):
             return Wrapped()
         with mock.patch.object(cli, "workspace_writer", swap_while_waiting):
             with self.assertRaises(DutchmanError) as exc:
-                cli._execute(request, decisions, io.StringIO(), self.environ())
+                cli.dispatch(request, ops, io.StringIO(), self.environ())
         self.assertIn("Refused under the lock", str(exc.exception))
         self.assertEqual(created, [True])  # the writer had created and marked it
         self.assertFalse(os.path.exists(self.build("alpha")))

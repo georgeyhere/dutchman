@@ -7,6 +7,7 @@ import subprocess
 import sys
 
 from dutchman.runner import ProjectLock
+from helpers import vendor_root
 from helpers import REPO, TempConsumer
 
 
@@ -28,8 +29,8 @@ class WorkspaceSafetyTests(TempConsumer):
         spy.with_name("vitis").symlink_to(spy)
         self.env = {
             **os.environ,
-            "DUTCHMAN_VIVADO_2026_2": str(spy),
-            "DUTCHMAN_VITIS_2026_2": str(spy.with_name("vitis")),
+            "XILINX_VIVADO": vendor_root(spy),
+            "XILINX_VITIS": str(self.fixture),
             "VENDOR_CALLS": str(self.calls),
             "PATH": os.pathsep.join((str(spy.parent), os.defpath)),
         }
