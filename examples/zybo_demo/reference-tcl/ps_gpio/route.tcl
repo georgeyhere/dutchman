@@ -1,7 +1,7 @@
 # Dutchman stage: route
 # Project: ps_gpio  (<repo>/examples/zybo_demo/ps_gpio/dutchman.toml)
 # Route from the placed (or phys_opt) checkpoint.
-# Generator: dutchman.generate.stage_checkpoint_step
+# Generator: dutchman_core.vivado.generate.stage_checkpoint_step
 #
 # Generated from the project config; edit dutchman.toml, not this file.
 # Rerun by hand from any folder:
@@ -9,13 +9,13 @@
 
 ################################################################################
 # Setup
-# Generator: dutchman.generate._Script.__init__
+# Generator: dutchman_core.vivado.generate._Script.__init__
 ################################################################################
 set_param general.maxThreads 8
 
 ################################################################################
 # Input: place checkpoint
-# Generator: dutchman.generate._open_input
+# Generator: dutchman_core.vivado.generate._open_input
 ################################################################################
 # In a chained make hw, the previous stage left this design open.
 if {![info exists dutchman_chain]} {
@@ -24,30 +24,30 @@ if {![info exists dutchman_chain]} {
 
 ################################################################################
 # Hook point route.pre: no hooks declared
-# Generator: dutchman.generate._Script.hooks
+# Generator: dutchman_core.vivado.generate._Script.hooks
 ################################################################################
 
 ################################################################################
 # Main command: route_design
-# Generator: dutchman.generate.stage_checkpoint_step
+# Generator: dutchman_core.vivado.generate.stage_checkpoint_step
 ################################################################################
 route_design -directive Default
 
 ################################################################################
 # Hook point route.post: no hooks declared
-# Generator: dutchman.generate._Script.hooks
+# Generator: dutchman_core.vivado.generate._Script.hooks
 ################################################################################
 
 ################################################################################
 # Products
-# Generator: dutchman.generate.stage_checkpoint_step
+# Generator: dutchman_core.vivado.generate.stage_checkpoint_step
 ################################################################################
 file mkdir <repo>/examples/zybo_demo/build/ps_gpio/route
 write_checkpoint -force <repo>/examples/zybo_demo/build/ps_gpio/route/route.dcp
 
 ################################################################################
 # Reports
-# Generator: dutchman.generate._Script.reports
+# Generator: dutchman_core.vivado.generate._Script.reports
 ################################################################################
 report_timing_summary -file <repo>/examples/zybo_demo/build/ps_gpio/route/route_timing.rpt
 report_utilization -file <repo>/examples/zybo_demo/build/ps_gpio/route/route_utilization.rpt

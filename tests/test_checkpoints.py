@@ -17,15 +17,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from dutchman import cli
-from dutchman.adapters import adapter_for
-from dutchman.checkpoint import check_input
-from dutchman.config import load_project
-from dutchman.ops import resolve_ops
-from dutchman.errors import ConfigError, DutchmanError
-from dutchman.generate import generate
-from dutchman.layout import Layout
-from dutchman.request import decode_request
+from dutchman_core.execution import cli
+from dutchman_core.adapters import adapter_for
+from dutchman_core.artifacts.checkpoint import check_input
+from dutchman_core.configuration.config import load_project
+from dutchman_core.execution.ops import resolve_ops
+from dutchman_core.errors import ConfigError, DutchmanError
+from dutchman_core.vivado.generate import generate
+from dutchman_core.artifacts.layout import Layout
+from dutchman_core.execution.request import decode_request
 from helpers import MINIMAL, REPO, TempConsumer, driver_sources, fake_dcp
 from test_requests import RequestCase
 

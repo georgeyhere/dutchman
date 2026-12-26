@@ -2,7 +2,7 @@ import shutil
 import subprocess
 import unittest
 
-from dutchman.tcl import quote, tcl_list
+from dutchman_core.vivado.tcl import quote, tcl_list
 
 TCLSH = shutil.which("tclsh")
 

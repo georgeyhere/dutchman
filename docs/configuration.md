@@ -6,7 +6,7 @@ expected. Every problem in every config is reported together before any tool
 starts: unknown keys (with a "did you mean" hint), wrong types, missing files,
 patterns that match nothing, and unsupported extensions.
 
-The schema lives in `dutchman/config.py`. If this page and the code ever
+The schema lives in `dutchman_core/configuration/config.py`. If this page and the code ever
 disagree, the code is right.
 
 ## Top level

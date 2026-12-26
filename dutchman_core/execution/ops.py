@@ -2,13 +2,13 @@
 
 resolve_ops() inspects workspaces, existing outputs and tool locations without
 writing anything, taking a lock or starting a process. A dry run prints the
-ops; execution (dutchman.cli) consumes the same list, refuses to start
+ops; execution (dutchman_core.execution.cli) consumes the same list, refuses to start
 if any is blocked, and rechecks each project's ops under its lock
 before writing.
 
 Phase 2 has no reuse engine: every requested stage runs. Reasons say why.
 An explicit stage without DCP= reads its local predecessor only when the
-predecessor's recorded result is current (dutchman.evidence); otherwise it is
+predecessor's recorded result is current (dutchman_core.artifacts.evidence); otherwise it is
 blocked before anything is written.
 """
 
@@ -16,15 +16,15 @@ import os
 from dataclasses import dataclass
 from typing import Mapping, Optional, TextIO, Tuple
 
-from . import adapters
-from .checkpoint import check_input
-from .config import Project
-from .errors import DutchmanError
-from .evidence import MISSING, record_problem, stage_status
-from .generate import generate, generate_all, required_products, stages_for
-from .layout import Layout
+from .. import adapters
+from ..artifacts.checkpoint import check_input
+from ..configuration.config import Project
+from ..errors import DutchmanError
+from ..artifacts.evidence import MISSING, record_problem, stage_status
+from ..vivado.generate import generate, generate_all, required_products, stages_for
+from ..artifacts.layout import Layout
 from .request import DCP_STAGES, STAGE_OF, Request
-from .workspace import ABSENT, EMPTY, clean_workspace, inspect_workspace
+from ..artifacts.workspace import ABSENT, EMPTY, clean_workspace, inspect_workspace
 
 RUN = "run"  # start the stage's tool
 WRITE = "write"  # write stage scripts

@@ -21,7 +21,7 @@ import os
 import shutil
 from dataclasses import dataclass
 
-from .errors import DutchmanError
+from ..errors import DutchmanError
 
 MARKER = ".dutchman-workspace"
 LOCK = ".lock"

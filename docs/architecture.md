@@ -29,13 +29,13 @@ Every stage leaves its result on disk
   the next (see the walk-through below). `[build] hw_session = "per_stage"`
   runs one process per stage instead.
 
-Config values reach Tcl only through `dutchman/tcl.py`
+Config values reach Tcl only through `dutchman_core/vivado/tcl.py`
 : A path with spaces, brackets or `$` signs can never change what a script
   does, because every value is turned into a Tcl word by one quoting function.
 
 Everything version-specific lives in an adapter
 : Install layouts, command lines and tool quirks that change between Vivado
-  releases sit in `dutchman/adapters/`, one module per qualified version. See
+  releases sit in `dutchman_core/adapters/`, one module per qualified version. See
   {doc}`adapters`.
 
 Report every problem before any tool starts
@@ -50,28 +50,29 @@ Design logic stays in the consumer
 
 ## Module map
 
-All of the code is in the `dutchman/` package, Python with no third-party
-dependencies. The entry points sit beside it.
+All of the code is in the `dutchman_core/` package, Python with no third-party
+dependencies, grouped by domain into `configuration/`, `artifacts/`,
+`adapters/`, `vivado/` and `execution/`. The entry points sit beside it.
 
 | File | Owns |
 | --- | --- |
 | `dutchman.mk` | The consumer interface: Make targets and variables, turned into one `dutchman.py` call |
 | `dutchman.py` | The single entry point. Puts the package on `sys.path` and calls `cli.main()` |
-| `dutchman/cli.py` | Parses the command, resolves a request into ops, then lists, checks, previews, writes, cleans or runs them |
-| `dutchman/request.py` | Decodes one `Request`: command, projects, build root, selectors and dry-run mode. Rejects obsolete `ATTEMPT=` |
-| `dutchman/checkpoint.py` | Validates a `DCP=` input and its provenance, read-only |
-| `dutchman/workspace.py` | The ownership marker, the per-project writer lock and guarded cleanup |
-| `dutchman/evidence.py`, `dutchman/results.py` | Per-stage result records, written atomically, and whether a recorded result is current |
-| `dutchman/discovery.py` | Finds `dutchman.toml` files under the search paths and picks the projects for `PROJECT=` |
-| `dutchman/config.py` | The config schema. Reads one `dutchman.toml`, validates it, resolves paths, returns a frozen `Project` |
-| `dutchman/toml.py` | Loads TOML with `tomllib` (3.11+) or `tomli` (3.10) |
-| `dutchman/ops.py` | Resolve the validated request into ordered ops |
-| `dutchman/adapters/` | One `ToolAdapter` per qualified Vivado/Vitis version, plus executable lookup |
-| `dutchman/layout.py` | Every path inside `build/<project>/`: one active result per stage |
-| `dutchman/generate.py` | One template function per stage; turns a `Project` and `Layout` into `StageScript`s |
-| `dutchman/tcl.py` | `quote()` and `tcl_list()`, the only way values enter Tcl |
-| `dutchman/runner.py` | Starts a run, runs one driver in a fresh tool process, keeps the log, verifies stage markers and products, reports failures |
-| `dutchman/errors.py` | `DutchmanError` and `ConfigError`, the user-facing failures |
+| `dutchman_core/execution/cli.py` | Parses the command, resolves a request into ops, then lists, checks, previews, writes, cleans or runs them |
+| `dutchman_core/execution/request.py` | Decodes one `Request`: command, projects, build root, selectors and dry-run mode. Rejects obsolete `ATTEMPT=` |
+| `dutchman_core/artifacts/checkpoint.py` | Validates a `DCP=` input and its provenance, read-only |
+| `dutchman_core/artifacts/workspace.py` | The ownership marker, the per-project writer lock and guarded cleanup |
+| `dutchman_core/artifacts/evidence.py`, `dutchman_core/artifacts/results.py` | Per-stage result records, written atomically, and whether a recorded result is current |
+| `dutchman_core/configuration/discovery.py` | Finds `dutchman.toml` files under the search paths and picks the projects for `PROJECT=` |
+| `dutchman_core/configuration/config.py` | The config schema. Reads one `dutchman.toml`, validates it, resolves paths, returns a frozen `Project` |
+| `dutchman_core/configuration/toml.py` | Loads TOML with `tomllib` (3.11+) or `tomli` (3.10) |
+| `dutchman_core/execution/ops.py` | Resolve the validated request into ordered ops |
+| `dutchman_core/adapters/` | One `ToolAdapter` per qualified Vivado/Vitis version, plus executable lookup |
+| `dutchman_core/artifacts/layout.py` | Every path inside `build/<project>/`: one active result per stage |
+| `dutchman_core/vivado/generate.py` | One template function per stage; turns a `Project` and `Layout` into `StageScript`s |
+| `dutchman_core/vivado/tcl.py` | `quote()` and `tcl_list()`, the only way values enter Tcl |
+| `dutchman_core/execution/runner.py` | Starts a run, runs one driver in a fresh tool process, keeps the log, verifies stage markers and products, reports failures |
+| `dutchman_core/errors.py` | `DutchmanError` and `ConfigError`, the user-facing failures |
 
 ## How the modules depend on each other
 
@@ -114,7 +115,7 @@ stage as it starts and fails.
 ## The data model
 
 Configuration is parsed once into immutable dataclasses, defined in
-`dutchman/config.py`. Everything downstream reads these and never touches the
+`dutchman_core/configuration/config.py`. Everything downstream reads these and never touches the
 TOML again.
 
 ```{mermaid}

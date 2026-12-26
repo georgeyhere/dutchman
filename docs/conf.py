@@ -3,15 +3,15 @@
 import os
 import sys
 
-# Make the dutchman package importable for autodoc without installing it.
+# Make the dutchman_core package importable for autodoc without installing it.
 sys.path.insert(0, os.path.abspath(".."))
 
-import dutchman  # noqa: E402
+import dutchman_core  # noqa: E402
 
 project = "Dutchman"
 author = "Dutchman contributors"
 copyright = "2026, Dutchman contributors"
-release = dutchman.__version__
+release = dutchman_core.__version__
 version = release
 
 extensions = [

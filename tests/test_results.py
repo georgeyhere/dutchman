@@ -7,9 +7,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from dutchman.checkpoint import Provenance, check_input
-from dutchman.errors import DutchmanError
-from dutchman.results import FAILED, RUNNING, SCHEMA, SUCCESS, ResultStore
+from dutchman_core.artifacts.checkpoint import Provenance, check_input
+from dutchman_core.errors import DutchmanError
+from dutchman_core.artifacts.results import FAILED, RUNNING, SCHEMA, SUCCESS, ResultStore
 
 
 class ResultStoreTest(unittest.TestCase):
@@ -146,7 +146,7 @@ class ResultStoreTest(unittest.TestCase):
             destination.with_name(".records-abandoned").write_bytes(Path(source).read_bytes())
             raise OSError("interrupted before rename")
 
-        with patch("dutchman.results.os.replace", side_effect=interrupt):
+        with patch("dutchman_core.artifacts.results.os.replace", side_effect=interrupt):
             with self.assertRaisesRegex(OSError, "interrupted"):
                 self.finish(second)
         interrupted = self.store.read()
@@ -163,13 +163,14 @@ class ResultStoreTest(unittest.TestCase):
             replacement(source, destination)
             self.assertEqual(self.store.read().candidate["run_id"], third.run_id)
 
-        with patch("dutchman.results.os.replace", side_effect=publish):
+        with patch("dutchman_core.artifacts.results.os.replace", side_effect=publish):
             self.finish(third)
 
     def test_failed_start_publication_leaves_previous_success(self):
         self.finish(self.start())
         success = self.store.read().candidate
-        with patch("dutchman.results.os.replace", side_effect=OSError("write failed")):
+        with patch("dutchman_core.artifacts.results.os.replace",
+                   side_effect=OSError("write failed")):
             with self.assertRaisesRegex(OSError, "write failed"):
                 self.start()
         self.assertEqual(self.store.read().candidate, success)

@@ -13,12 +13,12 @@ import sys
 import unittest
 from pathlib import Path
 
-from dutchman import cli
-from dutchman.ops import resolve_ops
-from dutchman.errors import DutchmanError
-from dutchman.request import OBSOLETE, decode_request
-from dutchman.config import load_project
-from dutchman.layout import Layout
+from dutchman_core.execution import cli
+from dutchman_core.execution.ops import resolve_ops
+from dutchman_core.errors import DutchmanError
+from dutchman_core.execution.request import OBSOLETE, decode_request
+from dutchman_core.configuration.config import load_project
+from dutchman_core.artifacts.layout import Layout
 from helpers import vendor_root
 from helpers import MINIMAL, TempConsumer, driver_sources, fake_dcp, record_chain
 from test_consumer_commands import ConsumerCmdBase

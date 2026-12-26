@@ -21,7 +21,7 @@ import re
 import zipfile
 
 from ..errors import DutchmanError
-from ..tcl import quote
+from ..vivado.tcl import quote
 from .base import CheckpointFacts, ToolAdapter
 
 # report_header.designstate values seen in 2N, mapped to a physical state.

@@ -3,79 +3,79 @@
 Generated from the docstrings. The {doc}`modules` page explains how these fit
 together.
 
-## `dutchman.cli`
+## `dutchman_core.execution.cli`
 
 ```{eval-rst}
-.. automodule:: dutchman.cli
+.. automodule:: dutchman_core.execution.cli
    :members: main
 ```
 
-## `dutchman.discovery`
+## `dutchman_core.configuration.discovery`
 
 ```{eval-rst}
-.. automodule:: dutchman.discovery
+.. automodule:: dutchman_core.configuration.discovery
 ```
 
-## `dutchman.config`
+## `dutchman_core.configuration.config`
 
 ```{eval-rst}
-.. automodule:: dutchman.config
+.. automodule:: dutchman_core.configuration.config
    :members: load_project, Project, Step, Hooks, BlockDesign, Platform, App
 ```
 
-## `dutchman.request` and `dutchman.ops`
+## `dutchman_core.execution.request` and `dutchman_core.execution.ops`
 
 ```{eval-rst}
-.. automodule:: dutchman.request
+.. automodule:: dutchman_core.execution.request
    :members: Request, decode_request
 
-.. automodule:: dutchman.ops
+.. automodule:: dutchman_core.execution.ops
    :members: Op, resolve_ops, resolve_project_ops, display_ops
 ```
 
-## `dutchman.adapters`
+## `dutchman_core.adapters`
 
 ```{eval-rst}
-.. automodule:: dutchman.adapters
+.. automodule:: dutchman_core.adapters
    :members: adapter_for, resolve_executable
 
-.. autoclass:: dutchman.adapters.base.ToolAdapter
+.. autoclass:: dutchman_core.adapters.base.ToolAdapter
    :members:
 
-.. autoclass:: dutchman.adapters.v2026_2.Adapter2026_2
+.. autoclass:: dutchman_core.adapters.v2026_2.Adapter2026_2
    :members:
 ```
 
-## `dutchman.layout`
+## `dutchman_core.artifacts.layout`
 
 ```{eval-rst}
-.. automodule:: dutchman.layout
+.. automodule:: dutchman_core.artifacts.layout
    :members: Layout
 ```
 
-## `dutchman.generate`
+## `dutchman_core.vivado.generate`
 
 ```{eval-rst}
-.. automodule:: dutchman.generate
+.. automodule:: dutchman_core.vivado.generate
    :members: StageScript, generate, generate_all, generate_driver, stages_for, write_scripts,
              stage_project, stage_synth, stage_checkpoint_step, stage_bitstream
 ```
 
-## `dutchman.tcl`
+## `dutchman_core.vivado.tcl`
 
 ```{eval-rst}
-.. automodule:: dutchman.tcl
+.. automodule:: dutchman_core.vivado.tcl
 ```
 
-## `dutchman.runner`
+## `dutchman_core.execution.runner`
 
 ```{eval-rst}
-.. automodule:: dutchman.runner
+.. automodule:: dutchman_core.execution.runner
    :members: run_vivado_session, session_progress, replay_command, SessionResult
 ```
 
-## `dutchman.errors`
+## `dutchman_core.errors`
 
 ```{eval-rst}
-.. automodule:: dutchman.errors
+.. automodule:: dutchman_core.errors
 ```

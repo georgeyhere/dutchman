@@ -1,6 +1,6 @@
 """Tool-free project replay and standalone IP isolation tests (Phase 2G1).
 
-Exercises dutchman/generate.py's project stage and dutchman/adapters through
+Exercises dutchman_core/vivado/generate.py's project stage and dutchman_core/adapters through
 tests/fake_vivado.tcl in replay mode (FAKE_VIVADO_REPLAY=1) under plain tclsh:
   * standalone .xci and .xcix files are imported into the build workspace
     before generate_target so output products never land in consumer sources;
@@ -25,12 +25,12 @@ import tempfile
 import textwrap
 import unittest
 
-from dutchman import cli
-from dutchman.adapters import Adapter2026_2, ToolAdapter, adapter_for
-from dutchman.config import load_project
-from dutchman.errors import ConfigError
-from dutchman.generate import generate, write_scripts
-from dutchman.layout import Layout
+from dutchman_core.execution import cli
+from dutchman_core.adapters import Adapter2026_2, ToolAdapter, adapter_for
+from dutchman_core.configuration.config import load_project
+from dutchman_core.errors import ConfigError
+from dutchman_core.vivado.generate import generate, write_scripts
+from dutchman_core.artifacts.layout import Layout
 
 from helpers import vendor_root
 from helpers import EXAMPLES, REPO, TempConsumer
@@ -751,7 +751,7 @@ class ProjectReplayTests(_ReplayBase):
         self.write("prj/demo/ip/clk_wiz_0.xci", "VLNV=xilinx.com:ip:clk_wiz:6.0\nFREQ=100\n")
         hook_ip = self.write("prj/demo/hook_ip/pre_core.xci",
                              "VLNV=xilinx.com:ip:clk_wiz:6.0\nFROM_HOOK=1\n")
-        from dutchman.tcl import quote as tcl_quote
+        from dutchman_core.vivado.tcl import quote as tcl_quote
         hook_script = self.write("prj/demo/hooks/pre_ip.tcl", textwrap.dedent(f"""\
             import_ip -srcset sources_1 [list {tcl_quote(hook_ip)}]
         """))

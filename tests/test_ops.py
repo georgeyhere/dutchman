@@ -14,12 +14,12 @@ import os
 from pathlib import Path
 from unittest import mock
 
-from dutchman import cli, ops
-from dutchman.config import load_project
-from dutchman.errors import DutchmanError
-from dutchman.generate import generate, stages_for
-from dutchman.layout import Layout
-from dutchman.request import decode_request
+from dutchman_core.execution import cli, ops
+from dutchman_core.configuration.config import load_project
+from dutchman_core.errors import DutchmanError
+from dutchman_core.vivado.generate import generate, stages_for
+from dutchman_core.artifacts.layout import Layout
+from dutchman_core.execution.request import decode_request
 from helpers import driver_sources, fake_dcp, record_chain
 from test_requests import PER_STAGE, RequestCase
 

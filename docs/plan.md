@@ -91,7 +91,7 @@ locks or tool processes.
   errors, including fatal bitstream DRCs. Failed hooks or missing required
   reports fail their producer. No Dutchman waiver mechanism.
 * Keep Python in charge of stage selection. Preserve standalone stage Tcl,
-  serialization via `dutchman/tcl.py` and version-specific adapters.
+  serialization via `dutchman_core/vivado/tcl.py` and version-specific adapters.
   Give each session a unique log and driver, and verify stage completion
   independently inside the chain. Refresh compile order at synthesis.
 

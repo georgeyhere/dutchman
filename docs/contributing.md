@@ -7,8 +7,8 @@ These come from `AGENTS.md` and the {doc}`architecture` page:
 - Python owns config, selection, generation and running. Tcl only runs what
   Python wrote.
 - Each stage is one plain, readable Tcl file. No shared proc library.
-- Config values reach Tcl only through `dutchman/tcl.py`.
-- Version-specific behaviour lives in `dutchman/adapters/`.
+- Config values reach Tcl only through `dutchman_core/vivado/tcl.py`.
+- Version-specific behaviour lives in `dutchman_core/adapters/`.
 - Generic build logic lives here; design logic lives in the consumer.
 - No machine paths, install paths or generated workspaces in version control.
 - Update `docs/plan.md` as phases advance.
@@ -57,7 +57,7 @@ Install Ruff in a development environment and run from the repository root.
 
 ```sh
 python3 -m pip install ruff==0.17.8
-ruff check dutchman.py dutchman tests tools
+ruff check dutchman.py dutchman_core tests tools
 ruff format --check path/to/new_file.py
 ```
 

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from .config import (CONFIG_NAME, load_project, manifest_name, read_manifest,
                      validate_manifest_schema)
-from .errors import ConfigError, DutchmanError
+from ..errors import ConfigError, DutchmanError
 
 # Folders never searched: build output, VCS data, and Vivado/Vitis workspaces.
 SKIP_DIRS = {".git", ".hg", ".svn", "build", "__pycache__", ".Xil", "node_modules"}

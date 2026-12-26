@@ -3,6 +3,8 @@
 One section per module, in the order a build uses them. Each section says what
 the module is for, the main functions you'd call or change, and the behaviour
 that matters. The full signatures are in {doc}`api`.
+Sections name modules by file; the {doc}`architecture` module map gives each
+file's place in the `dutchman_core/` package.
 
 ## `dutchman.mk` and `dutchman.py`: the front door
 

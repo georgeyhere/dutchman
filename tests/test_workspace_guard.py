@@ -11,23 +11,23 @@ import sys
 import time
 from unittest import mock
 
-from dutchman.adapters import adapter_for
-from dutchman.config import load_project
-from dutchman.errors import DutchmanError
-from dutchman.layout import Layout
-from dutchman.generate import StageScript
-from dutchman.runner import begin_run, run_vivado_session
-from dutchman.workspace import (ABSENT, EMPTY, LOCK, MARKER, OWNED, ProjectLock, _inside,
-                                clean_workspace, inspect_workspace, owned_path,
-                                remove_owned, workspace_writer)
+from dutchman_core.adapters import adapter_for
+from dutchman_core.configuration.config import load_project
+from dutchman_core.errors import DutchmanError
+from dutchman_core.artifacts.layout import Layout
+from dutchman_core.vivado.generate import StageScript
+from dutchman_core.execution.runner import begin_run, run_vivado_session
+from dutchman_core.artifacts.workspace import (ABSENT, EMPTY, LOCK, MARKER, OWNED, ProjectLock,
+                                              _inside, clean_workspace, inspect_workspace,
+                                              owned_path, remove_owned, workspace_writer)
 from helpers import FAKE_MARKERS, MINIMAL, REPO, TempConsumer
 
 HOLDER = """\
 import sys, time, os
 sys.path.insert(0, {repo!r})
-from dutchman.config import load_project
-from dutchman.workspace import workspace_writer
-from dutchman.errors import DutchmanError
+from dutchman_core.configuration.config import load_project
+from dutchman_core.artifacts.workspace import workspace_writer
+from dutchman_core.errors import DutchmanError
 config, build, ready, release = sys.argv[1:5]
 try:
     with workspace_writer(build, load_project(config)) as ws:

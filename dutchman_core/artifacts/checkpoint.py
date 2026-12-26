@@ -29,8 +29,8 @@ import os
 from dataclasses import asdict, dataclass
 from typing import Optional, Tuple
 
-from .adapters import CHECKPOINT_STATES
-from .errors import DutchmanError
+from ..adapters import CHECKPOINT_STATES
+from ..errors import DutchmanError
 from .layout import STAGE_DIRS
 from .workspace import MARKER, SCHEMA, canonical_root
 

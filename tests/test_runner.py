@@ -14,13 +14,14 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from dutchman import cli, runner
-from dutchman.config import load_project
-from dutchman.evidence import CURRENT, FAILED_STATUS, MISSING, RUNNING_STATUS, STALE, stage_status, store
-from dutchman.generate import required_products
-from dutchman.layout import Layout
-from dutchman.results import FAILED, SUCCESS
-from dutchman.runner import ProjectLock, session_progress
+from dutchman_core.execution import cli, runner
+from dutchman_core.configuration.config import load_project
+from dutchman_core.artifacts.evidence import (CURRENT, FAILED_STATUS, MISSING, RUNNING_STATUS,
+                                             STALE, stage_status, store)
+from dutchman_core.vivado.generate import required_products
+from dutchman_core.artifacts.layout import Layout
+from dutchman_core.artifacts.results import FAILED, SUCCESS
+from dutchman_core.execution.runner import ProjectLock, session_progress
 
 from helpers import vendor_root
 from helpers import (EXAMPLES, FAKE_MARKERS, MINIMAL, REPO, TempConsumer, driver_sources,
@@ -603,9 +604,9 @@ class TargetRecordTests(SessionCase):
                     os.remove(store(self.layout, "route").path)
 
     def test_runner_refuses_spoiled_records_before_any_write(self):
-        from dutchman.adapters import adapter_for
-        from dutchman.generate import generate_all
-        from dutchman.workspace import workspace_writer
+        from dutchman_core.adapters import adapter_for
+        from dutchman_core.vivado.generate import generate_all
+        from dutchman_core.artifacts.workspace import workspace_writer
         for kind in self.SPOIL:
             with self.subTest(kind):
                 record_chain(self.layout, "bitstream")
@@ -707,8 +708,8 @@ class LockTests(SessionCase):
     def test_second_lock_fails_clearly(self):
         with ProjectLock(self.layout.lock, self.p.name):
             code = ("import sys; sys.path.insert(0, %r)\n"
-                    "from dutchman.runner import ProjectLock\n"
-                    "from dutchman.errors import DutchmanError\n"
+                    "from dutchman_core.execution.runner import ProjectLock\n"
+                    "from dutchman_core.errors import DutchmanError\n"
                     "try:\n    ProjectLock(%r, 'demo').__enter__()\nexcept DutchmanError as e:\n"
                     "    print(e); sys.exit(3)\n") % (REPO, self.layout.lock)
             proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)

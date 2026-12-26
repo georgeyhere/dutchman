@@ -24,7 +24,8 @@ class ColdPreviewTests(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.dutchman = os.path.join(self.tmp, "cold dutchman")
         os.makedirs(self.dutchman)
-        shutil.copytree(os.path.join(REPO, "dutchman"), os.path.join(self.dutchman, "dutchman"),
+        shutil.copytree(os.path.join(REPO, "dutchman_core"),
+                        os.path.join(self.dutchman, "dutchman_core"),
                         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
         for name in ("dutchman.py", "dutchman.mk"):
             shutil.copy2(os.path.join(REPO, name), self.dutchman)

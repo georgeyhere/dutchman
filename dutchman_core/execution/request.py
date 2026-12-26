@@ -12,19 +12,19 @@ Order of checks, all before any file, lock or process is created:
   3. commands that arrive in later phases
   4. relative paths, resolved from the caller's working directory
   5. project discovery and selection, then validation of only the inputs the
-     operation needs (dutchman.discovery)
+     operation needs (dutchman_core.configuration.discovery)
   6. explicit inputs: DCP= against the selected project's outputs, then
-     path safety, offline part and state, and provenance (dutchman.checkpoint)
+     path safety, offline part and state, and provenance (dutchman_core.artifacts.checkpoint)
 """
 
 import os
 from dataclasses import dataclass, field
 from typing import Optional, Tuple
 
-from . import adapters
-from .checkpoint import check_input
-from .discovery import discover_projects, select_manifests, validate_selection
-from .errors import DutchmanError
+from .. import adapters
+from ..artifacts.checkpoint import check_input
+from ..configuration.discovery import discover_projects, select_manifests, validate_selection
+from ..errors import DutchmanError
 
 # Hardware stages a command or GOAL can name; "bit" runs the bitstream stage.
 STAGE_COMMANDS = ("project", "synth", "opt", "place", "phys_opt", "route", "bit")
@@ -247,8 +247,8 @@ def decode_request(command, *, root, caller_dir=None, search=(), project="", def
 
 def _check_not_output(dcp, project, build_root, stage):
     """An explicit checkpoint may not be a file the stage would replace."""
-    from .generate import generate
-    from .layout import Layout
+    from ..vivado.generate import generate
+    from ..artifacts.layout import Layout
     real = os.path.realpath(dcp)
     for out in generate(Layout(build_root, project), stage).outputs:
         if os.path.realpath(out) == real:

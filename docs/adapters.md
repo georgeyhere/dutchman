@@ -2,7 +2,7 @@
 
 An **adapter** is the one place where Dutchman keeps everything that differs
 between Vivado and Vitis releases. Each qualified tool version has one small
-Python module under `dutchman/adapters/` that subclasses `ToolAdapter`. The
+Python module under `dutchman_core/adapters/` that subclasses `ToolAdapter`. The
 rest of Dutchman asks the adapter instead of hard-coding version-specific
 behaviour.
 

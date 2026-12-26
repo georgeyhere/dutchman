@@ -14,8 +14,8 @@ SIM, TEST, REGRESSION, SEED, SIMULATOR and WAVES. Relative DCP, XSA and
 --build-dir resolve from --caller-dir (default: the current folder).
 ATTEMPT is obsolete and refused with migration guidance.
 
-Every command first decodes one Request (dutchman.request), then writers
-derive ordered ops (dutchman.ops). --dry-run prints them and
+Every command first decodes one Request (dutchman_core.execution.request), then writers
+derive ordered ops (dutchman_core.execution.ops). --dry-run prints them and
 stops; execution consumes the same ops, refuses to start if any is
 blocked, and rechecks each project's ops under its workspace lock.
 Exit status: 0 success, 1 a tool failed, 2 refused (invalid request, blocked
@@ -27,18 +27,18 @@ import os
 import sys
 from typing import Mapping, TextIO
 
-from . import adapters
+from .. import adapters, checkout_root
 from .ops import NOTHING, Op, display_ops, resolve_ops, resolve_project_ops
-from .checkpoint import check_input
-from .discovery import discover_projects
-from .errors import DutchmanError
-from .generate import generate, generate_all, write_scripts
-from .layout import Layout
+from ..artifacts.checkpoint import check_input
+from ..configuration.discovery import discover_projects
+from ..errors import DutchmanError
+from ..vivado.generate import generate, generate_all, write_scripts
+from ..artifacts.layout import Layout
 from .request import HARDWARE_OPERATIONS, Request, decode_request
 from .runner import begin_run, run_vivado_session
-from .workspace import inspect_workspace, remove_owned, workspace_writer
+from ..artifacts.workspace import inspect_workspace, remove_owned, workspace_writer
 
-DUTCHMAN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DUTCHMAN_DIR = checkout_root()
 
 
 def _parser():

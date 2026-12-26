@@ -2,8 +2,8 @@ import os
 import stat
 import unittest
 
-from dutchman import adapters
-from dutchman.errors import DutchmanError
+from dutchman_core import adapters
+from dutchman_core.errors import DutchmanError
 
 from helpers import TempConsumer, vendor_root
 

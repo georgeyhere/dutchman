@@ -10,7 +10,7 @@ except ModuleNotFoundError:  # Python 3.10
             "Dutchman needs Python 3.11+, or the 'tomli' package on Python 3.10."
         ) from exc
 
-from .errors import ConfigError
+from ..errors import ConfigError
 
 TOMLDecodeError = _toml.TOMLDecodeError
 

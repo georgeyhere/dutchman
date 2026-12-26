@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Optional
 
 from .checkpoint import Provenance
-from .errors import DutchmanError
+from ..errors import DutchmanError
 
 SCHEMA = 1
 RUNNING, SUCCESS, FAILED = "running", "success", "failed"

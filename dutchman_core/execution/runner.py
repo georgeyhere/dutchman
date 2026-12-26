@@ -32,13 +32,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple
 
-from . import __version__
-from .errors import DutchmanError
-from .evidence import file_identity, record_problem, store
-from .generate import StageScript, generate_driver, required_products, write_scripts
-from .layout import HW, new_run_id
-from .results import FAILED, SUCCESS, ResultStore, Run
-from .workspace import ProjectLock, owned_path, remove_owned  # noqa: F401  (ProjectLock re-exported)
+from .. import __version__
+from ..errors import DutchmanError
+from ..artifacts.evidence import file_identity, record_problem, store
+from ..vivado.generate import StageScript, generate_driver, required_products, write_scripts
+from ..artifacts.layout import HW, new_run_id
+from ..artifacts.results import FAILED, SUCCESS, ResultStore, Run
+# ProjectLock is re-exported.
+from ..artifacts.workspace import ProjectLock, owned_path, remove_owned  # noqa: F401
 
 
 @dataclass(frozen=True)

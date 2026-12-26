@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Dict, Optional, Tuple
 
 from . import toml
-from .errors import ConfigError
+from ..errors import ConfigError
 
 CONFIG_NAME = "dutchman.toml"
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")

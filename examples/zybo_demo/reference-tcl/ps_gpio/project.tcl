@@ -1,7 +1,7 @@
 # Dutchman stage: project
 # Project: ps_gpio  (<repo>/examples/zybo_demo/ps_gpio/dutchman.toml)
 # Create the Vivado project, add sources, build block designs, write the early XSA.
-# Generator: dutchman.generate.stage_project
+# Generator: dutchman_core.vivado.generate.stage_project
 #
 # Generated from the project config; edit dutchman.toml, not this file.
 # Rerun by hand from any folder:
@@ -9,7 +9,7 @@
 
 ################################################################################
 # Setup
-# Generator: dutchman.generate._Script.__init__
+# Generator: dutchman_core.vivado.generate._Script.__init__
 ################################################################################
 set_param general.maxThreads 8
 # Board repositories must be set before a project is created or opened.
@@ -19,12 +19,12 @@ set_property board_part digilentinc.com:zybo-z7-20:part0:1.2 [current_project]
 
 ################################################################################
 # Hook point project.pre: no hooks declared
-# Generator: dutchman.generate._Script.hooks
+# Generator: dutchman_core.vivado.generate._Script.hooks
 ################################################################################
 
 ################################################################################
 # Input sources
-# Generator: dutchman.generate.stage_project
+# Generator: dutchman_core.vivado.generate.stage_project
 ################################################################################
 # Constraints, in the order declared
 add_files -norecurse -fileset constrs_1 [list <repo>/examples/zybo_demo/common/constr/zybo_leds.xdc]
@@ -49,19 +49,19 @@ foreach bd $new_bds {
 
 ################################################################################
 # Main command: set top and compile order
-# Generator: dutchman.generate.stage_project
+# Generator: dutchman_core.vivado.generate.stage_project
 ################################################################################
 set_property top system_wrapper [current_fileset]
 update_compile_order -fileset sources_1
 
 ################################################################################
 # Hook point project.post: no hooks declared
-# Generator: dutchman.generate._Script.hooks
+# Generator: dutchman_core.vivado.generate._Script.hooks
 ################################################################################
 
 ################################################################################
 # Products
-# Generator: dutchman.generate.stage_project
+# Generator: dutchman_core.vivado.generate.stage_project
 ################################################################################
 # Early metadata-only XSA: lets firmware build before synthesis.
 file mkdir <repo>/examples/zybo_demo/build/ps_gpio/xsa
@@ -69,7 +69,7 @@ write_hw_platform -fixed -force -file <repo>/examples/zybo_demo/build/ps_gpio/xs
 
 ################################################################################
 # Close / session handoff
-# Generator: dutchman.generate._close_for_next
+# Generator: dutchman_core.vivado.generate._close_for_next
 ################################################################################
 # A chained make hw (hw.tcl) keeps the project open for the next stage.
 if {![info exists dutchman_chain]} {

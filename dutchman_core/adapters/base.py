@@ -4,7 +4,7 @@ import os
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
-from ..tcl import quote, tcl_list
+from ..vivado.tcl import quote, tcl_list
 
 # Physical states of a design checkpoint, least to most complete.
 CHECKPOINT_STATES = ("unplaced", "placed", "routed")
@@ -61,7 +61,7 @@ class ToolAdapter:
     def checkpoint_guard(self, part, min_state):
         """Tcl lines, run right after open_checkpoint of an explicit DCP, that
         stop the stage unless the open design has `part` and at least
-        `min_state`. Every value goes through dutchman.tcl."""
+        `min_state`. Every value goes through dutchman_core.vivado.tcl."""
         raise NotImplementedError
     def refresh_compile_order_command(self):
         """Vivado Tcl command that recomputes the source compile order."""

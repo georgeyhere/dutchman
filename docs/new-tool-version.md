@@ -42,7 +42,7 @@ something the adapter, or the example, has to handle.
 
 ## 2. Write the adapter module
 
-Create `dutchman/adapters/v2027_1.py`. Subclass the closest existing adapter
+Create `dutchman_core/adapters/v2027_1.py`. Subclass the closest existing adapter
 if the new release is mostly the same, or `ToolAdapter` if you'd rather start
 clean. Override only what differs.
 
@@ -103,7 +103,7 @@ behaviour, so their scripts don't change.
 
 ## 3. Register it
 
-Add the adapter to the registry in `dutchman/adapters/__init__.py`:
+Add the adapter to the registry in `dutchman_core/adapters/__init__.py`:
 
 ```python
 from .v2026_2 import Adapter2026_2
@@ -168,7 +168,7 @@ or stay on the old one. Revert the `sed` if it stays.
 ## Checklist
 
 - [ ] Differences checked: layout, batch flags, parameters, commands
-- [ ] `dutchman/adapters/v<version>.py` written, with an accurate docstring
+- [ ] `dutchman_core/adapters/v<version>.py` written, with an accurate docstring
 - [ ] Registered in `ADAPTERS`
 - [ ] Tests added, full suite passes, 2026.2 scripts unchanged
 - [ ] Both example projects build, with route slack reported and no new fatal DRCs

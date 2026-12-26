@@ -19,6 +19,8 @@ import subprocess
 import sys
 import unittest
 
+from dutchman_core import checkout_root
+from dutchman_core.execution import cli
 from helpers import vendor_root
 from helpers import FAKE_MARKERS, MINIMAL, REPO
 
@@ -335,6 +337,36 @@ class SpacePathTests(ConsumerCmdBase):
         self.assertTrue(os.path.isfile(os.path.join(self.build("beta"),
                                                     "scripts", "project.tcl")))
         self.assertFalse(os.path.exists(self.build("alpha")))
+
+
+class CheckoutRootTests(ConsumerCmdBase):
+    """Discovery excludes the Dutchman checkout itself, whatever the CLI module's depth."""
+
+    def test_computed_root_is_the_checkout(self):
+        root = checkout_root()
+        self.assertEqual(os.path.realpath(root), os.path.realpath(REPO))
+        self.assertEqual(cli.DUTCHMAN_DIR, root)
+        for name in ("dutchman.py", "dutchman.mk"):
+            self.assertTrue(os.path.isfile(os.path.join(root, name)), name)
+
+    def test_broad_search_does_not_list_vendored_demo_manifests(self):
+        self.project("alpha")
+        # "*" expands to the vendored link itself, so discovery walks into the
+        # checkout (as it would a real submodule folder) and must prune it.
+        proc = self.run_make("-C", self.root, "list", "DUTCHMAN_PROJECTS=*")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("alpha", proc.stdout)
+        self.assertNotIn(os.path.join("examples", "zybo_demo"), proc.stdout)
+        self.assertNotIn("blinky", proc.stdout)
+        self.assertNotIn("ps_gpio", proc.stdout)
+        self.assertEqual(self.vivado_calls(), [])
+
+    def test_search_of_the_vendored_checkout_finds_no_manifest(self):
+        proc = self.run_make("-C", self.root, "list", "DUTCHMAN_PROJECTS=dutchman")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("No dutchman.toml found", proc.stdout)
+        self.assertNotIn(os.path.join("examples", "zybo_demo"), proc.stdout)
+        self.assertEqual(self.vivado_calls(), [])
 
 
 if __name__ == "__main__":

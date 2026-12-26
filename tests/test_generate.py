@@ -4,12 +4,12 @@ import subprocess
 import sys
 import unittest
 
-from dutchman.config import load_project
-from dutchman.generate import (CHAIN_VAR, _BANNER_WIDTH, _Script, _section_banner, generate,
-                               generate_all, generate_driver, marker, required_products,
-                               stages_for, write_scripts)
-from dutchman.layout import Layout
-from dutchman.tcl import quote
+from dutchman_core.configuration.config import load_project
+from dutchman_core.vivado.generate import (CHAIN_VAR, _BANNER_WIDTH, _Script, _section_banner,
+                                           generate, generate_all, generate_driver, marker,
+                                           required_products, stages_for, write_scripts)
+from dutchman_core.artifacts.layout import Layout
+from dutchman_core.vivado.tcl import quote
 
 from helpers import EXAMPLES, MINIMAL, REPO, TempConsumer
 
@@ -99,11 +99,12 @@ class GenerateTests(TempConsumer):
     def test_section_banner_formatter_and_traceability(self):
         rule = "#" * _BANNER_WIDTH
         self.assertEqual(
-            _section_banner("Hook point bitstream.pre: no hooks declared", "dutchman.generate._Script.hooks"),
+            _section_banner("Hook point bitstream.pre: no hooks declared",
+                            "dutchman_core.vivado.generate._Script.hooks"),
             [
                 rule,
                 "# Hook point bitstream.pre: no hooks declared",
-                "# Generator: dutchman.generate._Script.hooks",
+                "# Generator: dutchman_core.vivado.generate._Script.hooks",
                 rule,
             ],
         )
@@ -120,7 +121,8 @@ class GenerateTests(TempConsumer):
             for start, end in zip(rule_indices[0::2], rule_indices[1::2]):
                 self.assertEqual(end - start, 3, (stage, lines[start:end + 1]))
                 self.assertTrue(lines[start + 1].startswith("# "), stage)
-                self.assertTrue(lines[start + 2].startswith("# Generator: dutchman.generate."), stage)
+                self.assertTrue(
+                    lines[start + 2].startswith("# Generator: dutchman_core.vivado.generate."), stage)
                 # No line numbers or machine paths in generator traceability comments.
                 self.assertNotIn(":", lines[start + 2].removeprefix("# Generator: "), stage)
                 self.assertNotIn(os.sep, lines[start + 2], stage)
@@ -128,17 +130,17 @@ class GenerateTests(TempConsumer):
     def test_section_banner_rejects_multiline_and_trailing_backslash(self):
         for bad in ("first\nputs BOOM", "first\rputs BOOM", "first\r\nputs BOOM", "trailing\\"):
             with self.assertRaises(ValueError):
-                _section_banner(bad, "dutchman.generate.test")
+                _section_banner(bad, "dutchman_core.vivado.generate.test")
             with self.assertRaises(ValueError):
                 _section_banner("Valid label", bad)
 
     def test_section_banner_emits_only_comment_lines_for_legal_edge_cases(self):
         cases = (
-            ("Setup", "dutchman.generate._Script.__init__"),
-            ("", "dutchman.generate.test"),
-            ("Hook [a] $b {c} \"d\" ; #e", "dutchman.generate._Script.hooks"),
-            ("Internal\\slash keeps going", "dutchman.generate.test"),
-            ("Spaces   and\ttabs", "dutchman.generate.test"),
+            ("Setup", "dutchman_core.vivado.generate._Script.__init__"),
+            ("", "dutchman_core.vivado.generate.test"),
+            ("Hook [a] $b {c} \"d\" ; #e", "dutchman_core.vivado.generate._Script.hooks"),
+            ("Internal\\slash keeps going", "dutchman_core.vivado.generate.test"),
+            ("Spaces   and\ttabs", "dutchman_core.vivado.generate.test"),
         )
         for label, source in cases:
             lines = _section_banner(label, source)
@@ -153,13 +155,14 @@ class GenerateTests(TempConsumer):
         for field, bad in (("stage", "opt\nputs BOOM"),
                            ("summary", "bad\rsummary"),
                            ("generator", "gen\\")):
-            kwargs = {"stage": "opt", "summary": "summary", "generator": "dutchman.generate.test"}
+            kwargs = {"stage": "opt", "summary": "summary",
+                      "generator": "dutchman_core.vivado.generate.test"}
             kwargs[field] = bad
             with self.assertRaises(ValueError):
                 _Script(self.layout, **kwargs)
         bad_layout = Layout(os.path.join(self.root, "bad\nbuild"), self.p)
         with self.assertRaises(ValueError):
-            _Script(bad_layout, "opt", "summary", "dutchman.generate.test")
+            _Script(bad_layout, "opt", "summary", "dutchman_core.vivado.generate.test")
         with self.assertRaises(ValueError):
             generate_driver(self.layout, "run\nid", [generate(self.layout, "opt")], chain=False)
 
@@ -194,7 +197,7 @@ class GenerateTests(TempConsumer):
             for label in labels:
                 self.assertIn(label, text, (stage, label))
         hw = self.hw()
-        self.assertIn("# Generator: dutchman.generate.generate_driver", hw.text)
+        self.assertIn("# Generator: dutchman_core.vivado.generate.generate_driver", hw.text)
         self.assertIn("#" * _BANNER_WIDTH, hw.text)
         self.assertIn("# Setup", hw.text)
         self.assertIn("# Main command: source stage scripts", hw.text)
@@ -204,7 +207,7 @@ class GenerateTests(TempConsumer):
         lines = self.text("bitstream").splitlines()
         idx = lines.index("# Hook point bitstream.pre: no hooks declared")
         self.assertEqual(lines[idx - 1], rule)
-        self.assertEqual(lines[idx + 1], "# Generator: dutchman.generate._Script.hooks")
+        self.assertEqual(lines[idx + 1], "# Generator: dutchman_core.vivado.generate._Script.hooks")
         self.assertEqual(lines[idx + 2], rule)
 
     def test_route_reads_phys_opt_when_enabled(self):

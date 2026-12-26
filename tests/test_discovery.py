@@ -1,9 +1,10 @@
 import os
 import unittest
 
-from dutchman.discovery import (discover_projects, find_configs, load_projects, select,
-                                select_manifests, validate_selection)
-from dutchman.errors import DutchmanError
+from dutchman_core.configuration.discovery import (discover_projects, find_configs,
+                                                   load_projects, select, select_manifests,
+                                                   validate_selection)
+from dutchman_core.errors import DutchmanError
 
 from helpers import MINIMAL, TempConsumer
 

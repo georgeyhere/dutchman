@@ -15,7 +15,7 @@ import stat
 from dataclasses import dataclass
 from typing import Optional
 
-from .generate import required_products
+from ..vivado.generate import required_products
 from .results import FAILED, RUNNING, SUCCESS, ResultStore
 
 CURRENT, MISSING, STALE, RUNNING_STATUS, FAILED_STATUS = (
