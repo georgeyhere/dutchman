@@ -16,7 +16,7 @@ def find_configs(consumer_root, search_paths, exclude=()):
     """Return sorted absolute paths of every dutchman.toml under the search paths.
 
     Each search path is relative to consumer_root and may be a glob such as
-    'prj/*'. Folders in `exclude` (for example the Dutchman checkout itself)
+    ``prj/*``. Folders in ``exclude`` (for example the Dutchman checkout itself)
     are skipped with everything below them.
     """
     consumer_root = os.path.abspath(consumer_root)

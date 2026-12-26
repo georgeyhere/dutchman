@@ -8,6 +8,11 @@ every stage in one Vivado session. Linux only. Vivado 2026.2 qualified.
 Status: Phase 1 (foundation). Stage scripts generate and run one at a time,
 or chained by `make hw`. Skipping unchanged stages, status, firmware and the later modules come in Phases 2 to 4.
 
+Full documentation, including the architecture, adapters, the example and
+how to add a tool version, is in [`docs/`](docs/index.md) and builds with
+Sphinx for Read the Docs (`pip install -r docs/requirements.txt && sphinx-build
+docs docs/_build/html`).
+
 ## Use it from a project
 
 ```make
