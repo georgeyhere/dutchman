@@ -1,10 +1,10 @@
-# Dutchman stage: place (attempt default)
+# Dutchman stage: place
 # Project: blinky  (<repo>/examples/zybo_demo/blinky/dutchman.toml)
 # Place from the opt checkpoint.
 #
 # Generated from the project config; edit dutchman.toml, not this file.
 # Rerun by hand from any folder:
-#   vivado -mode batch -notrace -source <repo>/examples/zybo_demo/build/blinky/scripts/default/place.tcl
+#   vivado -mode batch -notrace -source <repo>/examples/zybo_demo/build/blinky/scripts/place.tcl
 
 set_param general.maxThreads 4
 # In a chained make hw, the previous stage left this design open.
@@ -19,8 +19,8 @@ place_design -directive ExtraNetDelay_high
 
 # Hook point place.post: no hooks declared
 
-file mkdir <repo>/examples/zybo_demo/build/blinky/attempts/default
-write_checkpoint -force <repo>/examples/zybo_demo/build/blinky/attempts/default/place.dcp
-report_timing_summary -file <repo>/examples/zybo_demo/build/blinky/attempts/default/place_timing.rpt
-report_utilization -file <repo>/examples/zybo_demo/build/blinky/attempts/default/place_utilization.rpt
+file mkdir <repo>/examples/zybo_demo/build/blinky/place
+write_checkpoint -force <repo>/examples/zybo_demo/build/blinky/place/place.dcp
+report_timing_summary -file <repo>/examples/zybo_demo/build/blinky/place/place_timing.rpt
+report_utilization -file <repo>/examples/zybo_demo/build/blinky/place/place_utilization.rpt
 puts "DUTCHMAN: place finished"

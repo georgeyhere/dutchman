@@ -3,6 +3,10 @@
 Each stage has one template function below. The scripts show the Vivado
 commands directly; there is no library of shared procs. Every config value
 goes through tcl.quote(), and the same config always gives the same text.
+
+A stage given an explicit checkpoint (DCP=) gets its own script under
+scripts/dcp/: it always opens that checkpoint, then runs the adapter's native
+part and physical-state check before any change to the design.
 """
 
 import os
@@ -10,7 +14,7 @@ from dataclasses import dataclass
 from typing import Tuple
 
 from .adapters import adapter_for
-from .layout import ATTEMPT_STAGES, HW, STAGES, Layout
+from .layout import HW, STAGES, Layout
 from .tcl import quote, tcl_list
 
 # hw.tcl sets this variable before it sources the stage scripts. A stage then
@@ -30,17 +34,17 @@ class StageScript:
 
 
 class _Script:
-    def __init__(self, layout, stage, summary):
+    def __init__(self, layout, stage, summary, external=False):
         p = layout.project
         self.layout = layout
         self.lines = [
-            f"# Dutchman stage: {stage}" + (f" (attempt {layout.attempt})" if stage in ATTEMPT_STAGES else ""),
+            f"# Dutchman stage: {stage}" + (" (from an explicit DCP= checkpoint)" if external else ""),
             f"# Project: {p.name}  ({p.config_path})",
             f"# {summary}",
             "#",
             "# Generated from the project config; edit dutchman.toml, not this file.",
             "# Rerun by hand from any folder:",
-            f"#   vivado -mode batch -notrace -source {quote(layout.script(stage))}",
+            f"#   vivado -mode batch -notrace -source {quote(layout.script(stage, external))}",
             "",
             f"set_param general.maxThreads {adapter_for(p.vivado_version).max_threads(p.jobs)}",
         ]
@@ -78,6 +82,14 @@ def _close_for_next(script, what):
     """Close at the end of a stage, unless hw.tcl hands the design to the next."""
     script.add(f"# A chained make hw (hw.tcl) keeps the {what} open for the next stage.",
                CHAIN_OPEN, "    close_project", "}")
+
+
+def _open_explicit(script, checkpoint):
+    """Open a DCP= checkpoint (never a chained design) and check it natively."""
+    adapter = adapter_for(script.layout.project.vivado_version)
+    script.add("# Explicit input checkpoint, read-only. It does not certify local upstream stages.",
+               f"open_checkpoint {quote(checkpoint.path)}")
+    script.add(*adapter.checkpoint_guard(checkpoint.part, checkpoint.min_state))
 
 
 def _mkdir(script, *paths):
@@ -195,19 +207,21 @@ def stage_synth(layout):
 
 _STEP_COMMAND = {"opt": "opt_design", "place": "place_design",
                  "phys_opt": "phys_opt_design", "route": "route_design"}
-_STEP_INPUT = {"opt": "synth", "place": "opt", "phys_opt": "place"}
 _STEP_SUMMARY = {"opt": "Optimise the netlist from the synthesis checkpoint.",
                  "place": "Place from the opt checkpoint.",
                  "phys_opt": "Physical optimisation from the placed checkpoint.",
                  "route": "Route from the placed (or phys_opt) checkpoint."}
 
 
-def stage_checkpoint_step(layout, stage):
+def stage_checkpoint_step(layout, stage, checkpoint=None):
     p = layout.project
     step = p.step(stage)
-    src = layout.routed_input() if stage == "route" else layout.checkpoint(_STEP_INPUT[stage])
-    s = _Script(layout, stage, _STEP_SUMMARY[stage])
-    if stage == "opt":
+    src = layout.checkpoint(layout.predecessor(stage))
+    s = _Script(layout, stage, _STEP_SUMMARY[stage], external=checkpoint is not None)
+    if checkpoint is not None:
+        src = checkpoint.path
+        _open_explicit(s, checkpoint)
+    elif stage == "opt":
         s.add("# opt always opens the synth checkpoint; synth closes its project.",
               f"open_checkpoint {quote(src)}")
     else:
@@ -229,12 +243,18 @@ def stage_checkpoint_step(layout, stage):
     return s, (src,), (layout.checkpoint(stage),)
 
 
-def stage_bitstream(layout):
+def stage_bitstream(layout, checkpoint=None):
     p = layout.project
     hooks = p.bitstream_hooks
-    s = _Script(layout, "bitstream", "Write the bitstream and final XSA from the routed checkpoint.")
-    _open_input(s, f"open_checkpoint {quote(layout.checkpoint('route'))}",
-                "In a chained make hw, route left the routed design open.")
+    s = _Script(layout, "bitstream", "Write the bitstream and final XSA from the routed checkpoint.",
+                external=checkpoint is not None)
+    src = layout.checkpoint("route")
+    if checkpoint is not None:
+        src = checkpoint.path
+        _open_explicit(s, checkpoint)
+    else:
+        _open_input(s, f"open_checkpoint {quote(src)}",
+                    "In a chained make hw, route left the routed design open.")
     s.blank()
     s.hooks("bitstream.pre", hooks.pre)
     s.blank()
@@ -260,7 +280,7 @@ def stage_bitstream(layout):
     s.blank()
     s.hooks("bitstream.post", hooks.post)
     s.add('puts "DUTCHMAN: bitstream finished"')
-    return s, (layout.checkpoint("route"),), tuple(outputs)
+    return s, (src,), tuple(outputs)
 
 
 def _tcl_msg(text):
@@ -276,16 +296,21 @@ def stages_for(project):
     return [st for st in STAGES if st != "phys_opt" or project.step("phys_opt").enabled]
 
 
-def generate(layout, stage):
+def generate(layout, stage, checkpoint=None):
+    """One stage's script. checkpoint: a validated dutchman.checkpoint.CheckpointInput
+    that replaces the stage's local predecessor (opt through bitstream only)."""
+    if checkpoint is not None and (stage in ("project", "synth") or checkpoint.stage != stage):
+        raise ValueError(f"an explicit checkpoint cannot feed stage {stage}")
     if stage == "project":
         s, ins, outs = stage_project(layout)
     elif stage == "synth":
         s, ins, outs = stage_synth(layout)
     elif stage == "bitstream":
-        s, ins, outs = stage_bitstream(layout)
+        s, ins, outs = stage_bitstream(layout, checkpoint)
     else:
-        s, ins, outs = stage_checkpoint_step(layout, stage)
-    return StageScript(stage, layout.script(stage), s.text(), tuple(ins), tuple(outs))
+        s, ins, outs = stage_checkpoint_step(layout, stage, checkpoint)
+    return StageScript(stage, layout.script(stage, checkpoint is not None), s.text(),
+                       tuple(ins), tuple(outs))
 
 
 def generate_hw(layout, stage_scripts=None):
@@ -300,7 +325,7 @@ def generate_hw(layout, stage_scripts=None):
     p = layout.project
     stage_scripts = stage_scripts or [generate(layout, st) for st in stages_for(p)]
     lines = [
-        f"# Dutchman: make hw in one Vivado session (attempt {layout.attempt})",
+        "# Dutchman: make hw in one Vivado session",
         f"# Project: {p.name}  ({p.config_path})",
         "# Runs each stage script in order. Each still writes its checkpoint; the",
         "# design stays open between stages instead of being closed and reopened,",

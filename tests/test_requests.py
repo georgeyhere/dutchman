@@ -17,7 +17,7 @@ from dutchman import cli
 from dutchman.decisions import decide
 from dutchman.errors import DutchmanError
 from dutchman.request import OBSOLETE, resolve
-from helpers import MINIMAL, TempConsumer
+from helpers import MINIMAL, TempConsumer, fake_dcp
 from test_consumer_commands import ConsumerCmdBase
 
 MIGRATION = "ATTEMPT= is obsolete"
@@ -117,11 +117,8 @@ class ObsoleteSelectorTests(RequestCase):
 
 
 class ExplicitInputTests(RequestCase):
-    def dcp(self, rel="inputs/opt in.dcp"):
-        path = os.path.join(self.caller, rel)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        Path(path).write_bytes(b"dcp\n")
-        return path
+    def dcp(self, rel="inputs/opt in.dcp", **kw):
+        return fake_dcp(os.path.join(self.caller, rel), **kw)
 
     def test_dcp_refused_on_aggregate_and_non_checkpoint_targets(self):
         self.dcp()
@@ -141,23 +138,21 @@ class ExplicitInputTests(RequestCase):
 
     def test_dcp_resolves_from_caller_folder_with_f_and_C_folder_with_C(self):
         from_caller = self.dcp()
-        from_root = os.path.join(self.root, "inputs", "opt in.dcp")
-        os.makedirs(os.path.dirname(from_root))
-        Path(from_root).write_bytes(b"dcp\n")
+        from_root = fake_dcp(os.path.join(self.root, "inputs", "opt in.dcp"))
         before = self.snapshot()
         for runner, path in ((self.make, from_caller), (self.make_C, from_root)):
             with self.subTest(runner=runner.__name__):
                 proc = runner("place", "DCP=inputs/opt in.dcp", "DRYRUN=1")
-                # Path-checked and shown, but blocked: compatibility is Phase 2F.
-                self.assert_unchanged(before, proc, ok=False, needle=f"input:   {path}")
-                self.assertIn("Phase 2F", proc.stdout)
-                self.assertIn("unchecked: checkpoint part and physical state", proc.stdout)
+                self.assert_unchanged(before, proc, ok=True, needle=f"input:   {path}")
+                self.assertIn("origin:  external file", proc.stdout)
+                self.assertIn("unchecked: part and physical state are verified natively",
+                              proc.stdout)
 
-    def test_dcp_execution_is_blocked_without_mutation(self):
-        self.dcp()
+    def test_incompatible_dcp_execution_is_refused_without_mutation(self):
+        self.dcp(part="xc7z010clg400-1")
         before = self.snapshot()
         proc = self.make("place", "DCP=inputs/opt in.dcp")
-        self.assert_unchanged(before, proc, ok=False, needle="Phase 2F")
+        self.assert_unchanged(before, proc, ok=False, needle="is for part xc7z010clg400-1")
 
     def test_missing_or_wrong_dcp_is_refused_with_resolved_path(self):
         before = self.snapshot()
@@ -172,9 +167,8 @@ class ExplicitInputTests(RequestCase):
 
     def test_dcp_aliasing_the_stage_output_is_refused(self):
         self.owned_build()
-        own = os.path.join(self.build("alpha"), "attempts", "default", "place.dcp")
-        os.makedirs(os.path.dirname(own))
-        Path(own).write_bytes(b"placed\n")
+        own = os.path.join(self.build("alpha"), "place", "place.dcp")
+        fake_dcp(own, stage="place")
         before = self.snapshot()
         proc = self.make("place", f"DCP={own}", "DRYRUN=1")
         self.assert_unchanged(before, proc, ok=False, needle="own output")
@@ -329,7 +323,7 @@ class DryRunTests(RequestCase):
 
     def test_single_session_preview_names_the_session_script(self):
         proc = self.make("hw", "DRYRUN=1")
-        session = os.path.join(self.build("alpha"), "scripts", "default", "hw.tcl")
+        session = os.path.join(self.build("alpha"), "scripts", "hw.tcl")
         self.assertIn(f"session: {session}", proc.stdout)
         proc = self.make("hw", env={"FAKE_TOUCH_ALL": "1"})
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)

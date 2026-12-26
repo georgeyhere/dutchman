@@ -8,7 +8,7 @@ version means adding one small module and registering it below.
 import os
 
 from ..errors import DutchmanError
-from .base import ToolAdapter
+from .base import CHECKPOINT_STATES, CheckpointFacts, ToolAdapter
 from .v2026_2 import Adapter2026_2
 
 ADAPTERS = {a.version: a for a in (Adapter2026_2(),)}
@@ -48,4 +48,4 @@ def resolve_executable(tool, version, local, environ=None):
         f"Set install_root in .dutchman.local.toml, or DUTCHMAN_XILINX_ROOT, or {env_var}.")
 
 
-__all__ = ["ToolAdapter", "ADAPTERS", "adapter_for", "resolve_executable"]
+__all__ = ["CHECKPOINT_STATES", "CheckpointFacts", "ToolAdapter", "ADAPTERS", "adapter_for", "resolve_executable"]

@@ -35,7 +35,7 @@ exec "__PYTHON__" "$@"
 
 # Fake Vivado: records the sourced script, optionally fails for scripts whose
 # path matches FAKE_FAIL_PATTERN, and with FAKE_TOUCH_ALL creates every output
-# hw.tcl declares for an RTL-only project with the default attempt and top.
+# hw.tcl declares for an RTL-only project with the default top.
 FAKE_VIVADO = """\
 #!/bin/sh
 script=""
@@ -58,13 +58,13 @@ fi
 if [ -n "$FAKE_TOUCH_ALL" ]; then
   root="${script%/scripts/*}"
   proj=$(basename "$root")
-  mkdir -p "$root/project" "$root/synth" "$root/opt" "$root/attempts/default"
+  mkdir -p "$root/project" "$root/synth" "$root/opt" "$root/place" "$root/route" "$root/bit"
   : > "$root/project/$proj.xpr"
   : > "$root/synth/synth.dcp"
   : > "$root/opt/opt.dcp"
-  : > "$root/attempts/default/place.dcp"
-  : > "$root/attempts/default/route.dcp"
-  : > "$root/attempts/default/top.bit"
+  : > "$root/place/place.dcp"
+  : > "$root/route/route.dcp"
+  : > "$root/bit/top.bit"
 fi
 exit 0
 """
@@ -217,7 +217,7 @@ class PlainPathTests(ConsumerCmdBase):
         self.assertTrue(os.path.isfile(os.path.join(self.build("alpha"),
                                                     "scripts", "project.tcl")))
         self.assertTrue(os.path.isfile(os.path.join(self.build("alpha"),
-                                                    "scripts", "default", "hw.tcl")))
+                                                    "scripts", "hw.tcl")))
         self.assertFalse(os.path.exists(self.build("beta")),
                          "only the default project may be built")
         argv = self.argv_lines()[-1]
@@ -255,9 +255,8 @@ class PlainPathTests(ConsumerCmdBase):
                              env={"FAKE_TOUCH_ALL": "1"})
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(self.vivado_calls(),
-                         [os.path.join(self.build("alpha"), "scripts", "default", "hw.tcl")])
-        self.assertTrue(os.path.isfile(os.path.join(self.build("alpha"), "attempts",
-                                                    "default", "top.bit")))
+                         [os.path.join(self.build("alpha"), "scripts", "hw.tcl")])
+        self.assertTrue(os.path.isfile(os.path.join(self.build("alpha"), "bit", "top.bit")))
         self.assertFalse(os.path.exists(self.build("beta")))
 
     def test_all_with_broken_manifest_is_preflight_failure(self):
@@ -281,7 +280,7 @@ class PlainPathTests(ConsumerCmdBase):
         self.assertIn("alpha", proc.stdout + proc.stderr)
         self.assertIn("FAILED", proc.stdout + proc.stderr)
         self.assertEqual(self.vivado_calls(),
-                         [os.path.join(self.build("alpha"), "scripts", "default", "hw.tcl")])
+                         [os.path.join(self.build("alpha"), "scripts", "hw.tcl")])
         self.assertFalse(os.path.exists(self.build("zeta")))
 
 

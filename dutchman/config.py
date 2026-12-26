@@ -52,6 +52,16 @@ SYNTH_ARGS = {
     "more_options": "MORE OPTIONS",
 }
 
+# Phase 1 keys that no longer mean anything. They fail with migration guidance
+# so an old manifest cannot silently select or clean a different scope.
+_ATTEMPTS_GONE = (
+    "is obsolete: each build root now keeps one active result per stage, so named "
+    "attempts no longer exist. Remove it. To keep a second set of results, use a separate "
+    "build root (DUTCHMAN_BUILD_DIR=build/<name>); to start from a legacy checkpoint, "
+    "supply it on one stage with DCP=<file>. Start with a fresh build root.")
+OBSOLETE_KEYS = {"attempts": _ATTEMPTS_GONE, "attempt": _ATTEMPTS_GONE}
+OBSOLETE_BUILD_KEYS = {"attempt": _ATTEMPTS_GONE, "attempts": _ATTEMPTS_GONE}
+
 HDL_EXTENSIONS = {".v": "verilog", ".sv": "systemverilog", ".vh": "verilog header",
                   ".svh": "systemverilog header", ".vhd": "vhdl", ".vhdl": "vhdl"}
 
@@ -362,6 +372,10 @@ def _parse_project(path, data, operation):
     if isinstance(jobs, int) and jobs < 1:
         build.problem("jobs", "must be at least 1")
         jobs = 1
+    for key, guidance in OBSOLETE_BUILD_KEYS.items():
+        if build.has(key):
+            build.used.add(key)
+            build.problem(key, guidance)
     hw_session = build.string("hw_session", "single")
     if hw_session not in HW_SESSIONS:
         build.problem("hw_session", f"must be one of {', '.join(repr(m) for m in HW_SESSIONS)}")
@@ -452,6 +466,10 @@ def _parse_project(path, data, operation):
         top.problem("apps", "need a [platform] table")
     apps_t.finish()
 
+    for key, guidance in OBSOLETE_KEYS.items():
+        if top.has(key):
+            top.used.add(key)
+            top.problem(key, guidance)
     top.finish()
     if problems:
         raise ConfigError(path, problems)

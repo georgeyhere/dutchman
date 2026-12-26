@@ -6,8 +6,7 @@ A single-stage target runs its stage in a fresh batch Vivado; `make hw` runs
 every stage in one Vivado session. Linux only. Vivado 2026.2 qualified.
 
 Status: Phase 1 (foundation). Stage scripts generate and run one at a time,
-or chained by `make hw`. Skipping unchanged stages, named-attempt
-status, firmware and the later modules come in Phases 2 to 4.
+or chained by `make hw`. Skipping unchanged stages, status, firmware and the later modules come in Phases 2 to 4.
 
 ## Use it from a project
 
@@ -49,15 +48,26 @@ to choose another folder, or give absolute paths. Append `DRYRUN=1` to any write
 without writing, locking or launching anything; a blocked preview exits
 nonzero. Dutchman writes only into build folders it owns and refuses
 unmarked output, symlink escapes, overlap with sources and a second writer
-of the same project. `ATTEMPT=` is obsolete and refused: use a separate
-build root instead. `DCP=` and `XSA=` are parsed and path-checked; running
-from an explicit checkpoint arrives with the checkpoint compatibility checks.
+of the same project.
 
-`make hw` runs a generated `scripts/<attempt>/hw.tcl`, which sources each
+Each project keeps one active result per stage under `build/<project>/`
+(`synth/`, `opt/`, `place/`, `phys_opt/`, `route/`, `bit/`). `ATTEMPT=` and
+`[attempts]` tables are obsolete and refused: use a separate build root to
+keep a second set of results. `DCP=<file>` replaces one stage's input for one
+project (`opt`, `place`, `phys_opt`, `route` or `bit`). The checkpoint must lie
+outside that project's workspace in the selected build root, match
+`[device] part` and be at least unplaced (opt, place), placed (phys_opt,
+route) or routed (bit). Dutchman reads its metadata to reject mismatches
+early, and the generated `scripts/dcp/<stage>.tcl` checks part and state
+natively before changing the design. `phys_opt` needs `[phys_opt] enabled =
+true`. A stage run from an explicit checkpoint does not certify local upstream
+stages. `XSA=` is parsed and path-checked for the later `sw` target.
+
+`make hw` runs a generated `scripts/hw.tcl`, which sources each
 stage script in turn in one batch Vivado. Each stage still writes its
 checkpoint and reports, but the design stays open from one stage to the next
 instead of being closed and reopened, and Vivado starts once. The whole run
-logs to `logs/<attempt>/hw.log`. For a design large enough that holding one
+logs to `logs/hw.log`. For a design large enough that holding one
 session through every stage costs too much memory, set
 
 ```toml

@@ -4,8 +4,7 @@
     python3 tools/update_reference_tcl.py          # rewrite the reference files
     python3 tools/update_reference_tcl.py --check  # exit 1 if they are out of date
 
-The scripts are generated exactly as `make generate` would, for the default
-attempt, then the repository path is replaced by <repo> so no machine path is
+The scripts are generated exactly as `make generate` would, then the repository path is replaced by <repo> so no machine path is
 checked in. The reference lives in examples/zybo_demo/reference-tcl/.
 """
 

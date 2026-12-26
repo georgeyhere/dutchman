@@ -1,4 +1,4 @@
-# Dutchman: make hw in one Vivado session (attempt default)
+# Dutchman: make hw in one Vivado session
 # Project: blinky  (<repo>/examples/zybo_demo/blinky/dutchman.toml)
 # Runs each stage script in order. Each still writes its checkpoint; the
 # design stays open between stages instead of being closed and reopened,
@@ -7,7 +7,7 @@
 #
 # Generated from the project config; edit dutchman.toml, not this file.
 # Rerun by hand from any folder:
-#   vivado -mode batch -notrace -source <repo>/examples/zybo_demo/build/blinky/scripts/default/hw.tcl
+#   vivado -mode batch -notrace -source <repo>/examples/zybo_demo/build/blinky/scripts/hw.tcl
 
 set dutchman_chain 1
 puts "DUTCHMAN: project starting"
@@ -17,11 +17,11 @@ source -notrace <repo>/examples/zybo_demo/build/blinky/scripts/synth.tcl
 puts "DUTCHMAN: opt starting"
 source -notrace <repo>/examples/zybo_demo/build/blinky/scripts/opt.tcl
 puts "DUTCHMAN: place starting"
-source -notrace <repo>/examples/zybo_demo/build/blinky/scripts/default/place.tcl
+source -notrace <repo>/examples/zybo_demo/build/blinky/scripts/place.tcl
 puts "DUTCHMAN: phys_opt starting"
-source -notrace <repo>/examples/zybo_demo/build/blinky/scripts/default/phys_opt.tcl
+source -notrace <repo>/examples/zybo_demo/build/blinky/scripts/phys_opt.tcl
 puts "DUTCHMAN: route starting"
-source -notrace <repo>/examples/zybo_demo/build/blinky/scripts/default/route.tcl
+source -notrace <repo>/examples/zybo_demo/build/blinky/scripts/route.tcl
 puts "DUTCHMAN: bitstream starting"
-source -notrace <repo>/examples/zybo_demo/build/blinky/scripts/default/bitstream.tcl
+source -notrace <repo>/examples/zybo_demo/build/blinky/scripts/bitstream.tcl
 puts "DUTCHMAN: hw finished"

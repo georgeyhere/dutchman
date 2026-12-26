@@ -1,46 +1,39 @@
 """Where everything goes inside a project's build folder.
 
+Each project keeps one active result per stage in the selected build root.
+A second set of results needs a second build root (DUTCHMAN_BUILD_DIR).
+
 build/<project>/
-  .dutchman-workspace, .lock                        ownership marker and writer lock
-                                                    (see workspace.py)
-  scripts/project.tcl, synth.tcl, opt.tcl          shared stages
-  scripts/<attempt>/place.tcl ... bitstream.tcl    per-attempt stages
-  scripts/<attempt>/hw.tcl                          make hw in one session
-  logs/<stage>.log, logs/<attempt>/<stage>.log, logs/<attempt>/hw.log
-  project/<project>.xpr                             the Vivado project
-  xsa/early.xsa                                     metadata-only XSA
-  synth/synth.dcp, opt/opt.dcp                      shared checkpoints
-  attempts/<attempt>/place.dcp ... route.dcp, <top>.bit, <project>.xsa
+  .dutchman-workspace, .lock         ownership marker and writer lock (workspace.py)
+  scripts/<stage>.tcl                standalone stage scripts
+  scripts/hw.tcl                     make hw in one session
+  scripts/dcp/<stage>.tcl            a stage run from an explicit DCP= checkpoint
+  logs/<stage>.log, logs/hw.log
+  project/<project>.xpr              the Vivado project
+  xsa/early.xsa                      metadata-only XSA
+  synth/synth.dcp                    linked design
+  opt/opt.dcp
+  place/place.dcp
+  phys_opt/phys_opt.dcp              when enabled
+  route/route.dcp                    reports alongside each checkpoint
+  bit/<top>.bit, bit/<project>.xsa   bitstream and bit-inclusive handoff
 """
 
 import os
-import re
 
-from .errors import DutchmanError
 from .workspace import LOCK, MARKER, canonical_root
 
-ATTEMPT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
-DEFAULT_ATTEMPT = "default"
-
-SHARED_STAGES = ("project", "synth", "opt")
-ATTEMPT_STAGES = ("place", "phys_opt", "route", "bitstream")
-STAGES = SHARED_STAGES + ATTEMPT_STAGES
-# The chained script for `make hw`. It covers an attempt, so it lives with the
-# attempt's scripts and logs.
+STAGES = ("project", "synth", "opt", "place", "phys_opt", "route", "bitstream")
+# Folder of each stage's result. The bitstream stage is `make bit`.
+STAGE_DIRS = {"project": "project", "synth": "synth", "opt": "opt", "place": "place",
+              "phys_opt": "phys_opt", "route": "route", "bitstream": "bit"}
+# The chained script for `make hw`.
 HW = "hw"
 
 
-def check_attempt(name):
-    if not ATTEMPT_RE.match(name or ""):
-        raise DutchmanError(f"Attempt name '{name}' must start with a letter or digit and use "
-                            "only letters, digits, '.', '_' and '-'.")
-    return name
-
-
 class Layout:
-    def __init__(self, build_root, project, attempt=DEFAULT_ATTEMPT):
+    def __init__(self, build_root, project):
         self.project = project
-        self.attempt = check_attempt(attempt)
         # The same canonical location the workspace guard binds ownership to.
         self.root = canonical_root(build_root, project.name)
 
@@ -68,9 +61,7 @@ class Layout:
         return self.path("xsa", "early.xsa")
 
     def stage_dir(self, stage):
-        if stage in ATTEMPT_STAGES:
-            return self.path("attempts", self.attempt)
-        return self.path(stage) if stage != "project" else self.path("project")
+        return self.path(STAGE_DIRS[stage])
 
     def checkpoint(self, stage):
         return os.path.join(self.stage_dir(stage), f"{stage}.dcp")
@@ -78,14 +69,14 @@ class Layout:
     def report(self, stage, kind):
         return os.path.join(self.stage_dir(stage), f"{stage}_{kind}.rpt")
 
-    def script(self, stage):
-        if stage in ATTEMPT_STAGES or stage == HW:
-            return self.path("scripts", self.attempt, f"{stage}.tcl")
+    def script(self, stage, external=False):
+        """A stage's script. external: the variant that opens a DCP= checkpoint,
+        kept apart so `make tcl` and the standalone scripts are not affected."""
+        if external:
+            return self.path("scripts", "dcp", f"{stage}.tcl")
         return self.path("scripts", f"{stage}.tcl")
 
     def log(self, stage):
-        if stage in ATTEMPT_STAGES or stage == HW:
-            return self.path("logs", self.attempt, f"{stage}.log")
         return self.path("logs", f"{stage}.log")
 
     @property
@@ -96,8 +87,14 @@ class Layout:
     def final_xsa(self):
         return os.path.join(self.stage_dir("bitstream"), f"{self.project.name}.xsa")
 
+    def predecessor(self, stage):
+        """The stage whose checkpoint this stage reads locally (route follows
+        phys_opt when it is enabled, else place)."""
+        if stage == "route":
+            return "phys_opt" if self.project.step("phys_opt").enabled else "place"
+        return {"synth": "project", "opt": "synth", "place": "opt", "phys_opt": "place",
+                "bitstream": "route"}.get(stage)
+
     def routed_input(self):
         """Checkpoint route reads: phys_opt's when enabled, else place's."""
-        if self.project.step("phys_opt").enabled:
-            return self.checkpoint("phys_opt")
-        return self.checkpoint("place")
+        return self.checkpoint(self.predecessor("route"))

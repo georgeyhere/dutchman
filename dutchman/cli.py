@@ -28,6 +28,7 @@ import sys
 
 from . import adapters
 from .decisions import NOTHING, decide, decide_project, render
+from .checkpoint import check_input
 from .discovery import discover_projects
 from .errors import DutchmanError
 from .generate import generate, generate_all, generate_hw, write_scripts
@@ -145,8 +146,14 @@ def _check(request, out, environ):
             notes.append(f"workspace {ws.root} ({ws.state})")
         except DutchmanError as exc:
             problems.append(str(exc))
-        if request.dcp:
-            notes.append(f"DCP {request.dcp}: exists; part and physical state unchecked (Phase 2F)")
+        if request.checkpoint:
+            c = request.checkpoint
+            pv = c.provenance
+            notes.append(f"DCP {c.path}: {pv.origin} origin, sha256 {pv.sha256}")
+            notes.append(f"  needs part {c.part} and at least a {c.min_state} checkpoint; "
+                         f"offline metadata: part {c.offline_part or 'unknown'}, "
+                         f"state {c.offline_state or 'unknown'}")
+            notes.extend(f"  unchecked: {u}" for u in c.unchecked)
         if request.xsa:
             notes.append(f"XSA {request.xsa}: exists, read-only")
         status = "FAILED" if problems else "ok"
@@ -220,22 +227,50 @@ def _write(request, project, mine, out, environ):
 
 
 def _same(a, b):
-    key = lambda d: (d.result, d.action, d.inputs, d.outputs, d.session, d.tool)
+    key = lambda d: (d.result, d.action, d.inputs, d.outputs, d.session, d.tool, d.provenance)
     return [key(d) for d in a] == [key(d) for d in b]
+
+
+def _approved_checkpoint(request, project, decision, adapter, when):
+    """Re-read DCP= and require exactly the provenance the decision approved."""
+    try:
+        checkpoint = check_input(request.checkpoint.path, project, request.build_root,
+                                 decision.result, adapter)
+    except DutchmanError as exc:
+        raise DutchmanError(f"{project.name}: DCP= refused {when}; nothing was run.\n{exc}") from None
+    if checkpoint.provenance != decision.provenance:
+        raise DutchmanError(
+            f"{project.name}: DCP={request.checkpoint.path} changed {when} (content, size or "
+            "file identity differs from the approved decision); nothing was run. Run the "
+            "command again (append DRYRUN=1 to preview it).")
+    return checkpoint
 
 
 def _build(request, project, mine, out, environ):
     layout = Layout(request.build_root, project)
-    with workspace_writer(request.build_root, project) as ws:
+    adapter = adapters.adapter_for(project.vivado_version)
+    explicit = mine[0].provenance is not None
+    if explicit:
+        # Offline validation before any folder, lock or marker is created.
+        _approved_checkpoint(request, project, mine[0], adapter, "before the lock")
+    with workspace_writer(request.build_root, project, undo_on_refusal=explicit) as ws:
         _recheck(request, project, mine, environ, "run")
-        adapter = adapters.adapter_for(project.vivado_version)
         all_scripts = generate_all(layout)
         write_scripts(all_scripts)
         if mine[0].session:
             scripts = [generate_hw(layout)]
+        elif explicit:
+            checkpoint = _approved_checkpoint(request, project, mine[0], adapter,
+                                              "after the locked check")
+            scripts = [generate(layout, mine[0].result, checkpoint)]
+            write_scripts(scripts)
         else:
             scripts = [generate(layout, d.result) for d in mine]
         for script in scripts:
+            if explicit:
+                # Last check, immediately before the tool starts.
+                _approved_checkpoint(request, project, mine[0], adapter,
+                                     "before the stage started")
             result = run_stage(script, layout, mine[0].tool, adapter, out=out,
                                environ=environ, workspace=ws)
             if not result.ok:

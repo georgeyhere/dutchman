@@ -39,7 +39,7 @@ class GenerateTests(TempConsumer):
         path = self.project(config=FULL, files=("rtl/top.v", "c/a.xdc", "bd/system.tcl",
                                                 "hooks/pre place.tcl", "hooks/post.tcl"))
         self.p = load_project(path)
-        self.layout = Layout(os.path.join(self.root, "build"), self.p, "edh")
+        self.layout = Layout(os.path.join(self.root, "build"), self.p)
 
     def text(self, stage):
         return generate(self.layout, stage).text
@@ -71,7 +71,7 @@ class GenerateTests(TempConsumer):
 
     def test_deterministic(self):
         a = [s.text for s in generate_all(self.layout)]
-        b = [s.text for s in generate_all(Layout(os.path.join(self.root, "build"), self.p, "edh"))]
+        b = [s.text for s in generate_all(Layout(os.path.join(self.root, "build"), self.p))]
         self.assertEqual(a, b)
 
     def test_write_only_touches_changed_files(self):
@@ -89,8 +89,16 @@ class GenerateTests(TempConsumer):
     def test_route_reads_phys_opt_when_enabled(self):
         self.assertIn(self.layout.checkpoint("phys_opt"), generate(self.layout, "route").inputs)
 
-    def test_attempt_folders(self):
-        self.assertIn(os.path.join("attempts", "edh", "place.dcp"), self.layout.checkpoint("place"))
+    def test_flat_stage_folders(self):
+        # One active result per stage, each in its own folder; no attempt names.
+        root = self.layout.root
+        self.assertEqual(self.layout.checkpoint("place"), os.path.join(root, "place", "place.dcp"))
+        self.assertEqual(self.layout.checkpoint("route"), os.path.join(root, "route", "route.dcp"))
+        self.assertEqual(self.layout.bitstream, os.path.join(root, "bit", "top.bit"))
+        self.assertEqual(self.layout.script("place"), os.path.join(root, "scripts", "place.tcl"))
+        self.assertEqual(self.layout.log("hw"), os.path.join(root, "logs", "hw.log"))
+        for sc in generate_all(self.layout):
+            self.assertNotIn("attempt", sc.text.lower(), sc.path)
         self.assertTrue(self.layout.checkpoint("opt").endswith(os.path.join("opt", "opt.dcp")))
 
     def test_synth_writes_linked_checkpoint_after_open_run(self):
@@ -115,7 +123,7 @@ class GenerateTests(TempConsumer):
     def test_hw_script_sources_every_stage_in_order(self):
         hw = generate_hw(self.layout)
         self.assertEqual(hw.path, self.layout.script("hw"))
-        self.assertIn(os.path.join("scripts", "edh", "hw.tcl"), hw.path)
+        self.assertIn(os.path.join("scripts", "hw.tcl"), hw.path)
         sourced = [line for line in hw.text.splitlines() if line.startswith("source ")]
         self.assertEqual(len(sourced), len(stages_for(self.p)))
         for line, stage in zip(sourced, stages_for(self.p)):

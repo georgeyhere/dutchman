@@ -13,10 +13,8 @@ Order of checks, all before any file, lock or process is created:
   4. relative paths, resolved from the caller's working directory
   5. project discovery and selection, then validation of only the inputs the
      operation needs (dutchman.discovery)
-  6. explicit inputs against the selected project's outputs
-
-Checkpoint compatibility (part, physical state, provenance) belongs to a
-later task; DCP= is parsed and path-checked here only.
+  6. explicit inputs: DCP= against the selected project's outputs, then
+     path safety, offline part and state, and provenance (dutchman.checkpoint)
 """
 
 import os
@@ -24,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Optional, Tuple
 
 from . import adapters
+from .checkpoint import check_input
 from .discovery import discover_projects, select_manifests, validate_selection
 from .errors import DutchmanError
 
@@ -74,6 +73,7 @@ class Request:
     selection: str = ""              # PROJECT= as given
     goal: Optional[str] = None       # check only
     dcp: Optional[str] = None        # absolute path of an explicit checkpoint
+    checkpoint: Optional[object] = None  # its validated CheckpointInput
     xsa: Optional[str] = None        # absolute path of an explicit handoff
     sim: Tuple[Tuple[str, str], ...] = ()
     dry_run: bool = False
@@ -236,9 +236,13 @@ def resolve(command, *, root, caller_dir=None, search=(), project="", default_pr
             adapters.adapter_for(p.vitis_version)
     if (dcp or xsa) and len(projects) != 1:
         raise DutchmanError("DCP= and XSA= apply to exactly one project.")
+    checkpoint = None
     if dcp:
-        _check_not_output(dcp, projects[0], build_root, STAGE_OF[operation])
-    return Request(projects=tuple(projects), **base)
+        project_ = projects[0]
+        _check_not_output(dcp, project_, build_root, STAGE_OF[operation])
+        checkpoint = check_input(dcp, project_, build_root, STAGE_OF[operation],
+                                 adapters.adapter_for(project_.vivado_version))
+    return Request(projects=tuple(projects), checkpoint=checkpoint, **base)
 
 
 def _check_not_output(dcp, project, build_root, stage):

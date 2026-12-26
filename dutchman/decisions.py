@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Optional, Tuple
 
 from . import adapters
+from .checkpoint import check_input
 from .errors import DutchmanError
 from .generate import generate, generate_all, stages_for
 from .layout import Layout
@@ -40,6 +41,7 @@ class Decision:
     session: Optional[str] = None      # shared script when stages run in one session
     tool: Optional[str] = None         # resolved executable (not probed)
     unchecked: Tuple[str, ...] = ()    # live facts only the tool can confirm
+    provenance: Optional[object] = None  # checkpoint.Provenance of a DCP= input
 
     @property
     def ok(self):
@@ -99,7 +101,16 @@ def decide_project(request, project, environ=None):
     session = None
     if cmd == "hw" and project.hw_session == "single":
         session = layout.script("hw")
-    scripts = [generate(layout, st) for st in stages]
+    checkpoint = checkpoint_blocked = None
+    if request.checkpoint is not None and cmd in DCP_STAGES:
+        # Validated again here, so execution rechecks the file (and its hash)
+        # under the lock rather than trusting the resolve-time result.
+        try:
+            checkpoint = check_input(request.checkpoint.path, project, request.build_root,
+                                     STAGE_OF[cmd], adapters.adapter_for(project.vivado_version))
+        except DutchmanError as exc:
+            checkpoint_blocked = str(exc)
+    scripts = [generate(layout, st, checkpoint) for st in stages]
     producer = {o: sc.stage for sc in (generate(layout, st) for st in stages_for(project))
                 for o in sc.outputs}
     produced = set()
@@ -107,13 +118,15 @@ def decide_project(request, project, environ=None):
     for i, sc in enumerate(scripts):
         blocked = list(refused) + list(tool_blocked)
         unchecked = ()
+        prov = None
         inputs = sc.inputs
         if request.dcp and cmd in DCP_STAGES:
             inputs = (request.dcp,)
-            unchecked = ("checkpoint part and physical state", "checkpoint provenance")
-            blocked.append(
-                f"DCP={request.dcp} resolved and path-checked, but running a stage from an "
-                "explicit checkpoint needs the compatibility checks of Phase 2F. Nothing was run.")
+            if checkpoint_blocked:
+                blocked.append(checkpoint_blocked)
+            else:
+                unchecked = checkpoint.unchecked
+                prov = checkpoint.provenance
         else:
             for need in inputs:
                 if need in produced or os.path.isfile(need):
@@ -125,6 +138,9 @@ def decide_project(request, project, environ=None):
         if cmd == "hw":
             reason = ("hw runs every enabled stage; result reuse arrives in Phase 3"
                       + (" (one session)" if session else " (one process per stage)"))
+        elif prov is not None:
+            reason = ("explicit stage from a supplied checkpoint, in a fresh process; it does "
+                      "not certify local upstream stages")
         else:
             reason = "explicit stage: runs even when its result is current, in a fresh process"
         if i == 0 and new_ws:
@@ -132,7 +148,7 @@ def decide_project(request, project, environ=None):
         decisions.append(Decision(project.name, scope, sc.stage, RUN, reason,
                                   inputs=tuple(inputs), outputs=sc.outputs,
                                   blocked=tuple(blocked), session=session, tool=tool,
-                                  unchecked=unchecked))
+                                  unchecked=unchecked, provenance=prov))
         produced.update(sc.outputs)
     return decisions
 
@@ -168,6 +184,14 @@ def render(request, decisions, out):
         for o in d.outputs:
             label = "remove: " if d.action == REMOVE else "output: "
             print(f"           {label} {o}", file=out)
+        if d.provenance is not None:
+            pv = d.provenance
+            print(f"           origin:  {pv.origin} file", file=out)
+            if pv.candidate_origin:
+                print(f"           candidate: Dutchman {pv.candidate_project}/{pv.candidate_stage}"
+                      f" in {pv.candidate_build_root} ({pv.candidate_status}; "
+                      "needs producer evidence)", file=out)
+            print(f"           sha256:  {pv.sha256} ({pv.size} bytes)", file=out)
         for u in d.unchecked:
             print(f"           unchecked: {u}", file=out)
         for b in d.blocked:

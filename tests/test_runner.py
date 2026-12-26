@@ -124,7 +124,7 @@ class CliTests(TempConsumer):
         rc, out, _ = self.main("generate", "--project", "all")
         self.assertEqual(rc, 0)
         self.assertTrue(os.path.isfile(os.path.join(self.root, "build/alpha/scripts/project.tcl")))
-        self.assertTrue(os.path.isfile(os.path.join(self.root, "build/beta/scripts/default/route.tcl")))
+        self.assertTrue(os.path.isfile(os.path.join(self.root, "build/beta/scripts/route.tcl")))
 
     def test_later_phase_commands_say_so(self):
         rc, _, err = self.main("status")

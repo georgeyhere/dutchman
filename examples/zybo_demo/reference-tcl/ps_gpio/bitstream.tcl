@@ -1,15 +1,15 @@
-# Dutchman stage: bitstream (attempt default)
-# Project: blinky  (<repo>/examples/zybo_demo/blinky/dutchman.toml)
+# Dutchman stage: bitstream
+# Project: ps_gpio  (<repo>/examples/zybo_demo/ps_gpio/dutchman.toml)
 # Write the bitstream and final XSA from the routed checkpoint.
 #
 # Generated from the project config; edit dutchman.toml, not this file.
 # Rerun by hand from any folder:
-#   vivado -mode batch -notrace -source <repo>/examples/zybo_demo/build/blinky/scripts/default/bitstream.tcl
+#   vivado -mode batch -notrace -source <repo>/examples/zybo_demo/build/ps_gpio/scripts/bitstream.tcl
 
-set_param general.maxThreads 4
+set_param general.maxThreads 8
 # In a chained make hw, route left the routed design open.
 if {![info exists dutchman_chain]} {
-    open_checkpoint <repo>/examples/zybo_demo/build/blinky/attempts/default/route.dcp
+    open_checkpoint <repo>/examples/zybo_demo/build/ps_gpio/route/route.dcp
 }
 
 # Hook point bitstream.pre: no hooks declared
@@ -21,10 +21,12 @@ if {$wns eq "" || $whs eq ""} {
     error "No constrained timing paths; cannot check timing. Add clock constraints or set require_timing_met = false."
 }
 if {$wns < 0 || $whs < 0} {
-    error "Timing not met: WNS $wns ns, WHS $whs ns. See <repo>/examples/zybo_demo/build/blinky/attempts/default/route_timing.rpt"
+    error "Timing not met: WNS $wns ns, WHS $whs ns. See <repo>/examples/zybo_demo/build/ps_gpio/route/route_timing.rpt"
 }
 
-write_bitstream -force <repo>/examples/zybo_demo/build/blinky/attempts/default/blinky.bit
+write_bitstream -force <repo>/examples/zybo_demo/build/ps_gpio/bit/system_wrapper.bit
+# The XSA carries its own copy of the bitstream (written again by this command).
+write_hw_platform -fixed -include_bit -force -file <repo>/examples/zybo_demo/build/ps_gpio/bit/ps_gpio.xsa
 
 # Hook point bitstream.post: no hooks declared
 puts "DUTCHMAN: bitstream finished"

@@ -289,7 +289,7 @@ def _missing_dirs(path):
 
 
 @contextlib.contextmanager
-def workspace_writer(build_root, project, create=True):
+def workspace_writer(build_root, project, create=True, undo_on_refusal=False):
     """Hold the project's workspace for writing.
 
     Checks first without writing, then creates the folder if needed, takes the
@@ -298,6 +298,10 @@ def workspace_writer(build_root, project, create=True):
     the lock file of a live writer is left alone. With create=False only an
     already owned workspace is held: otherwise it yields None, creating and
     marking nothing.
+
+    undo_on_refusal: if the body raises DutchmanError and this call marked the
+    workspace, take back the folder, marker and lock it created, but only
+    while the workspace holds nothing else.
     """
     first = inspect_workspace(build_root, project)
     if first.state != OWNED and not create:
@@ -312,6 +316,7 @@ def workspace_writer(build_root, project, create=True):
     except BaseException:
         _undo(made, None)
         raise
+    marked = False
     try:
         try:
             ws = inspect_workspace(build_root, project)
@@ -322,13 +327,28 @@ def workspace_writer(build_root, project, create=True):
                     raise DutchmanError(f"Workspace {ws.root} lost its {MARKER} while waiting "
                                         "for the lock.")
                 _write_marker(ws)
+                marked = True
                 ws = Workspace(ws.project, ws.config, ws.root, OWNED)
         except BaseException:
             _undo(made, lock)
             raise
-        yield ws
+        try:
+            yield ws
+        except DutchmanError:
+            if undo_on_refusal and marked and _only_reserved(ws.root):
+                with contextlib.suppress(OSError):
+                    os.unlink(ws.marker)
+                _undo(made, lock)
+            raise
     finally:
         lock.__exit__(None, None, None)
+
+
+def _only_reserved(root):
+    try:
+        return set(os.listdir(root)) <= set(RESERVED)
+    except OSError:
+        return False
 
 
 def _undo(made, lock):
