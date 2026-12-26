@@ -206,8 +206,10 @@ def _describe(value):
             dict: "a table"}.get(type(value), type(value).__name__)
 
 
-def _resolve_files(table, key, root, patterns, kinds=None):
-    """Expand globs relative to root; each pattern must match at least one file."""
+def _resolve_files(table, key, root, patterns, kinds=None, *, validate=True):
+    """Normalize paths, expanding and checking globs for active inputs."""
+    if not validate:
+        return [os.path.normpath(os.path.join(root, pattern)) for pattern in patterns]
     out = []
     for pattern in patterns:
         full = os.path.normpath(os.path.join(root, pattern))
@@ -229,21 +231,21 @@ def _resolve_files(table, key, root, patterns, kinds=None):
     return out
 
 
-def _resolve_dirs(table, key, root, paths):
+def _resolve_dirs(table, key, root, paths, *, validate=True):
     out = []
     for p in paths:
         full = os.path.normpath(os.path.join(root, p))
-        if not os.path.isdir(full):
+        if validate and not os.path.isdir(full):
             table.problem(key, f"folder not found: {p}")
         else:
             out.append(full)
     return out
 
 
-def _hooks(step_table, root):
+def _hooks(step_table, root, validate):
     hooks = step_table.table("hooks")
-    pre = _resolve_files(hooks, "pre", root, hooks.strings("pre"), {".tcl"})
-    post = _resolve_files(hooks, "post", root, hooks.strings("post"), {".tcl"})
+    pre = _resolve_files(hooks, "pre", root, hooks.strings("pre"), {".tcl"}, validate=validate)
+    post = _resolve_files(hooks, "post", root, hooks.strings("post"), {".tcl"}, validate=validate)
     hooks.finish(["pre", "post"])
     return Hooks(tuple(pre), tuple(post))
 
@@ -252,40 +254,81 @@ def _scalar_ok(value):
     return isinstance(value, (str, int, bool)) and not isinstance(value, float)
 
 
-def load_project(path):
-    """Load and validate one dutchman.toml. Raises ConfigError listing every problem."""
+def _read_name(top):
+    name = top.string("name", required=True)
+    if name == "all":
+        top.problem("name", "'all' is reserved for project selection")
+    elif isinstance(name, str) and not NAME_RE.fullmatch(name):
+        top.problem("name", "must start with a letter and use only letters, digits, '_' and '-'")
+    return name
+
+
+def manifest_name(path, data):
+    problems = []
+    name = _read_name(_Table(data, "", problems))
+    if problems:
+        raise ConfigError(path, problems)
+    return name
+
+
+def read_manifest(path):
+    try:
+        return toml.load(path)
+    except UnicodeDecodeError:
+        raise ConfigError(path, ["manifest must be UTF-8"]) from None
+
+
+def load_project(path, *, operation=None):
+    """Validate a project's schema and the inputs required by the operation.
+
+    With no operation, retain full Phase 1 validation for existing callers.
+    Scoped results carry unresolved declarations for inactive stages; generate
+    and execute only the stages covered by the operation.
+    """
     path = os.path.abspath(path)
+    return _parse_project(path, read_manifest(path), operation)
+
+
+def validate_manifest_schema(path, data):
+    """Check structure and unknown keys without consulting input paths."""
+    _parse_project(path, data, "discovery")
+
+
+def _parse_project(path, data, operation):
     root = os.path.dirname(path)
-    data = toml.load(path)
+    full = operation is None
+    aggregate_hw = operation in {"hw", "all", "generate", "tcl"}
+    project_inputs = full or aggregate_hw or operation == "project"
+    hardware = project_inputs or operation in {"synth", "bit", "bitstream", *CHECKPOINT_STEPS}
+    software = full or operation == "sw" or (operation == "all" and bool(data.get("apps")))
     problems = []
     top = _Table(data, "", problems)
 
-    name = top.string("name", required=True)
-    if isinstance(name, str) and not NAME_RE.match(name):
-        top.problem("name", "must start with a letter and use only letters, digits, '_' and '-'")
+    name = _read_name(top)
     description = top.string("description", "")
 
     tools = top.table("tools")
-    vivado = tools.string("vivado", required=True)
-    vitis = tools.string("vitis")
+    vivado = tools.string("vivado", required=hardware)
+    vitis = tools.string("vitis", required=software and not full)
     tools.finish()
 
     device = top.table("device")
-    part = device.string("part", required=True)
+    part = device.string("part", required=hardware and operation != "synth")
     board_part = device.string("board_part")
     device.finish()
 
     repos = top.table("repositories")
-    board_repos = _resolve_dirs(repos, "boards", root, repos.strings("boards"))
-    ip_repos = _resolve_dirs(repos, "ip", root, repos.strings("ip"))
+    board_paths = repos.strings("boards")
+    ip_repos = _resolve_dirs(repos, "ip", root, repos.strings("ip"), validate=project_inputs)
     repos.finish()
 
     src = top.table("sources")
-    top_name = src.string("top", required=True)
-    rtl = _resolve_files(src, "rtl", root, src.strings("rtl"), set(HDL_EXTENSIONS))
+    top_name = src.string("top", required=project_inputs)
+    rtl = _resolve_files(src, "rtl", root, src.strings("rtl"), set(HDL_EXTENSIONS),
+                         validate=project_inputs)
     constraints = _resolve_files(src, "constraints", root, src.strings("constraints"),
-                                 {".xdc", ".tcl"})
-    ip = _resolve_files(src, "ip", root, src.strings("ip"), {".xci", ".xcix"})
+                                 {".xdc", ".tcl"}, validate=project_inputs)
+    ip = _resolve_files(src, "ip", root, src.strings("ip"), {".xci", ".xcix"}, validate=project_inputs)
     bds = []
     for i, entry in enumerate(src.get("block_designs", list, [])):
         if isinstance(entry, str):
@@ -300,14 +343,19 @@ def load_project(path):
             bd.problem("format", "must be 'exported' or 'authored'")
         bd.finish()
         if script:
-            found = _resolve_files(bd, "script", root, [script], {".tcl"})
+            found = _resolve_files(bd, "script", root, [script], {".tcl"}, validate=project_inputs)
             if len(found) == 1:
                 bds.append(BlockDesign(found[0], fmt))
             elif len(found) > 1:
                 bd.problem("script", "must name exactly one file, not a pattern")
-    if not (rtl or bds or ip) and src.has("top"):
+    if project_inputs and not (rtl or bds or ip) and src.has("top"):
         src.problem(None, "declares no rtl, ip or block_designs")
     src.finish()
+    uses_boards = bool(board_part or bds)
+    check_boards = full or (uses_boards and (project_inputs or operation == "synth"))
+    board_repos = _resolve_dirs(repos, "boards", root, board_paths, validate=check_boards)
+    if not full and not uses_boards:
+        board_repos = []
 
     build = top.table("build")
     jobs = build.get("jobs", int, 4)
@@ -321,7 +369,7 @@ def load_project(path):
     build.finish()
 
     project_table = top.table("project")
-    project_hooks = _hooks(project_table, root)
+    project_hooks = _hooks(project_table, root, project_inputs)
     project_table.finish(["hooks"])
 
     steps = {}
@@ -335,7 +383,7 @@ def load_project(path):
                 synth.problem(key, f"must be a string, integer or true/false, got {_describe(value)}")
             else:
                 args.append((SYNTH_ARGS[key], value))
-    synth_hooks = _hooks(synth, root)
+    synth_hooks = _hooks(synth, root, full or aggregate_hw or operation == "synth")
     synth.finish(list(SYNTH_ARGS) + ["hooks"])
     directive = dict(args).get("DIRECTIVE")
     steps["synth"] = Step(directive=directive, hooks=synth_hooks, args=tuple(sorted(args)))
@@ -347,12 +395,14 @@ def load_project(path):
         if step_name != "phys_opt" and t.has("enabled"):
             t.problem("enabled", f"is only allowed for phys_opt; {step_name} always runs")
             enabled = True
-        hooks = _hooks(t, root)
+        hooks = _hooks(t, root, full or (enabled and (aggregate_hw or operation == step_name)))
         t.finish(["directive", "hooks"] + (["enabled"] if step_name == "phys_opt" else []))
+        if operation == step_name and not enabled:
+            t.problem("enabled", f"stage '{step_name}' is disabled in the config")
         steps[step_name] = Step(directive=directive, hooks=hooks, enabled=enabled)
 
     bit = top.table("bitstream")
-    bitstream_hooks = _hooks(bit, root)
+    bitstream_hooks = _hooks(bit, root, full or aggregate_hw or operation in {"bit", "bitstream"})
     bit.finish(["hooks"])
 
     quality = top.table("quality")
@@ -362,11 +412,11 @@ def load_project(path):
     platform = None
     if top.has("platform"):
         pt = top.table("platform")
-        cpu = pt.string("cpu", required=True)
+        cpu = pt.string("cpu", required=software)
         os_name = pt.string("os", "standalone")
         xsa = pt.string("xsa")
         if xsa:
-            found = _resolve_files(pt, "xsa", root, [xsa], {".xsa"})
+            found = _resolve_files(pt, "xsa", root, [xsa], {".xsa"}, validate=full)
             xsa = found[0] if found else None
         bsp_t = pt.table("bsp")
         bsp = []
@@ -387,14 +437,18 @@ def load_project(path):
         if not NAME_RE.match(app_name):
             apps_t.problem(app_name, "app names use only letters, digits, '_' and '-'")
         sources = _resolve_files(at, "sources", root, at.strings("sources"),
-                                 {".c", ".h", ".cpp", ".cc", ".hpp", ".s", ".S"})
-        if not at.has("sources"):
+                                 {".c", ".h", ".cpp", ".cc", ".hpp", ".s"}, validate=software)
+        if software and not at.has("sources"):
             at.problem("sources", "is required")
-        include = _resolve_dirs(at, "include", root, at.strings("include"))
+        elif software and at.data.get("sources") == [] and not full:
+            at.problem("sources", "requires at least one source file")
+        include = _resolve_dirs(at, "include", root, at.strings("include"), validate=software)
         cflags = at.strings("cflags")
         at.finish(["sources", "include", "cflags"])
         apps.append(App(app_name, tuple(sources), tuple(include), tuple(cflags)))
-    if apps and platform is None:
+    if operation == "sw" and not apps:
+        top.problem("apps", "software requires at least one configured application")
+    if software and apps and platform is None:
         top.problem("apps", "need a [platform] table")
     apps_t.finish()
 

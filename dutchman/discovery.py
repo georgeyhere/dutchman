@@ -2,8 +2,10 @@
 
 import glob
 import os
+from dataclasses import dataclass
 
-from .config import CONFIG_NAME, load_project
+from .config import (CONFIG_NAME, load_project, manifest_name, read_manifest,
+                     validate_manifest_schema)
 from .errors import ConfigError, DutchmanError
 
 # Folders never searched: build output, VCS data, and Vivado/Vitis workspaces.
@@ -49,36 +51,107 @@ def load_projects(consumer_root, search_paths, exclude=()):
             projects.append(load_project(path))
         except ConfigError as exc:
             errors.append(str(exc))
-    by_name = {}
-    for p in projects:
-        if p.name in by_name:
-            errors.append(f"Two projects are both named '{p.name}':\n  {by_name[p.name].config_path}"
-                          f"\n  {p.config_path}")
-        by_name.setdefault(p.name, p)
+    errors.extend(map(str, _duplicates(projects)))
     if errors:
         raise DutchmanError("\n".join(errors))
     return sorted(projects, key=lambda p: p.name)
 
 
+@dataclass(frozen=True)
+class Manifest:
+    name: str
+    config_path: str
+
+
+@dataclass(frozen=True)
+class Discovery:
+    manifests: tuple[Manifest, ...]
+    diagnostics: tuple[ConfigError, ...]
+    unidentified: tuple[ConfigError, ...]
+
+
+def discover_projects(consumer_root, search_paths, exclude=()):
+    """Read manifest identities and schema without checking build dependencies."""
+    manifests, diagnostics, unidentified = [], [], []
+    for path in find_configs(consumer_root, search_paths, exclude):
+        try:
+            data = read_manifest(path)
+            name = manifest_name(path, data)
+        except ConfigError as exc:
+            diagnostics.append(exc)
+            unidentified.append(exc)
+            continue
+        manifests.append(Manifest(name, path))
+        try:
+            validate_manifest_schema(path, data)
+        except ConfigError as exc:
+            diagnostics.append(exc)
+    duplicates = _duplicates(manifests)
+    return Discovery(tuple(sorted(manifests, key=lambda p: p.name)),
+                     tuple(diagnostics + duplicates), tuple(unidentified))
+
+
+def _duplicates(projects):
+    first = {}
+    errors = []
+    for p in projects:
+        if p.name in first:
+            errors.append(ConfigError(p.config_path, [
+                f"Two projects are both named '{p.name}': {first[p.name]} and {p.config_path}"
+            ]))
+        first.setdefault(p.name, p.config_path)
+    return errors
+
+
+def select_manifests(discovery, requested, default=None):
+    """Resolve selection independently of the requested operation's inputs."""
+    requested = (requested or "").strip()
+    default = (default or "").strip()
+    if not requested and default == "all":
+        raise DutchmanError("The default project must be a name; 'all' is reserved for explicit selection.")
+    if requested == "all" and discovery.unidentified:
+        raise DutchmanError("\n".join(map(str, discovery.unidentified)))
+    if not discovery.manifests and discovery.unidentified:
+        raise DutchmanError("\n".join(map(str, discovery.unidentified)))
+    return select(discovery.manifests, requested, default)
+
+
+def validate_selection(manifests, operation):
+    """Preflight every selected manifest in name order before returning projects."""
+    projects, errors = [], []
+    for manifest in sorted(manifests, key=lambda p: p.name):
+        try:
+            project = load_project(manifest.config_path, operation=operation)
+            if project.name != manifest.name:
+                raise ConfigError(manifest.config_path, ["project name changed since discovery"])
+            projects.append(project)
+        except ConfigError as exc:
+            errors.append(str(exc))
+    if errors:
+        raise DutchmanError("\n".join(errors))
+    return projects
+
+
 def select(projects, requested, default=None):
     """Pick projects for PROJECT=<requested>: a name, 'all', or empty."""
-    names = [p.name for p in projects]
+    projects = sorted(projects, key=lambda p: p.name)
     listing = "\n".join(f"  {p.name:<20} {os.path.relpath(p.config_path)}" for p in projects)
     if not projects:
         raise DutchmanError("No dutchman.toml found under the project search path.")
     requested = (requested or "").strip()
     if requested == "all":
-        return list(projects)
-    if not requested:
-        if len(projects) == 1:
-            return list(projects)
-        if default:
-            requested = default
-        else:
+        chosen = projects
+    else:
+        name = requested or default
+        if not name and len(projects) == 1:
+            return projects
+        if not name:
             raise DutchmanError("Several projects found; choose one with PROJECT=<name> "
                                 "(or PROJECT=all):\n" + listing)
-    for p in projects:
-        if p.name == requested:
-            return [p]
-    raise DutchmanError(f"No project named '{requested}'. Projects found:\n" + listing
-                        + ("" if requested not in names else ""))
+        chosen = [p for p in projects if p.name == name]
+        if not chosen:
+            raise DutchmanError(f"No project named '{name}'. Projects found:\n" + listing)
+    errors = _duplicates(chosen)
+    if errors:
+        raise DutchmanError("\n".join(map(str, errors)))
+    return chosen

@@ -1,7 +1,8 @@
 import os
 import unittest
 
-from dutchman.discovery import find_configs, load_projects, select
+from dutchman.discovery import (discover_projects, find_configs, load_projects, select,
+                                select_manifests, validate_selection)
 from dutchman.errors import DutchmanError
 
 from helpers import MINIMAL, TempConsumer
@@ -82,6 +83,72 @@ class SelectTests(TempConsumer):
 
     def test_single_project_needs_no_name(self):
         self.assertEqual([p.name for p in select(self.projects[:1], "")], ["alpha"])
+
+
+class ScopedDiscoveryTests(TempConsumer):
+    def discover(self):
+        build_root = os.path.join(self._tmp, "isolated build")
+        discovery = discover_projects(self.root, ["."], exclude=[build_root])
+        self.assertFalse(os.path.exists(build_root))
+        return discovery
+
+    def test_discovery_reports_parse_schema_and_reserved_name_errors_with_paths(self):
+        good = self.project("good")
+        unknown = self.project("unknown", MINIMAL.replace('"demo"', '"other"') + "bogus = 1\n")
+        bad_toml = self.project("syntax", "name = [", files=())
+        reserved = self.project("reserved", 'name = "all"\n', files=())
+        encoding = self.project("encoding", files=())
+        with open(encoding, "wb") as manifest:
+            manifest.write(b"\xff")
+        discovery = self.discover()
+        errors = {e.source: str(e) for e in discovery.diagnostics}
+        self.assertIn("bogus", errors[unknown])
+        self.assertIn("invalid TOML", errors[bad_toml])
+        self.assertIn("reserved", errors[reserved])
+        self.assertIn("UTF-8", errors[encoding])
+        chosen = select_manifests(discovery, "demo")
+        self.assertEqual(validate_selection(chosen, "hw")[0].config_path, good)
+        with self.assertRaisesRegex(DutchmanError, "bogus"):
+            validate_selection(select_manifests(discovery, "other"), "hw")
+        with self.assertRaisesRegex(DutchmanError, "invalid TOML"):
+            select_manifests(discovery, "all")
+
+    def test_duplicate_is_listed_and_cannot_be_selected(self):
+        first = self.project("first")
+        second = self.project("second")
+        discovery = self.discover()
+        diagnostic, = discovery.diagnostics
+        self.assertIn(first, str(diagnostic))
+        self.assertIn(second, str(diagnostic))
+        for name in ("demo", "all"):
+            with self.subTest(name=name), self.assertRaisesRegex(DutchmanError, "both named"):
+                select_manifests(discovery, name)
+
+    def test_explicit_selection_overrides_default_and_bad_defaults_fail(self):
+        self.project()
+        discovery = self.discover()
+        self.assertEqual(select_manifests(discovery, "", None)[0].name, "demo")
+        self.assertEqual(select_manifests(discovery, "demo", "missing")[0].name, "demo")
+        with self.assertRaisesRegex(DutchmanError, "No project named 'missing'"):
+            select_manifests(discovery, "", "missing")
+        with self.assertRaisesRegex(DutchmanError, "reserved"):
+            select_manifests(discovery, "", "all")
+
+    def test_preflight_collects_selected_input_failures_in_name_order(self):
+        self.project("a-zeta", MINIMAL.replace('"demo"', '"zeta"'), files=())
+        self.project("z-alpha", MINIMAL.replace('"demo"', '"alpha"'), files=())
+        self.project("good", MINIMAL.replace('"demo"', '"good"'))
+        discovery = self.discover()
+        self.assertEqual(discovery.diagnostics, ())
+        self.assertEqual(validate_selection(select_manifests(discovery, "good"), "hw")[0].name,
+                         "good")
+        selected = select_manifests(discovery, "all")
+        self.assertEqual([p.name for p in selected], ["alpha", "good", "zeta"])
+        with self.assertRaises(DutchmanError) as exc:
+            validate_selection(reversed(selected), "hw")
+        message = str(exc.exception)
+        self.assertIn("file not found", message)
+        self.assertLess(message.index("z-alpha"), message.index("a-zeta"))
 
 
 if __name__ == "__main__":

@@ -119,5 +119,64 @@ class ExampleConfigTests(unittest.TestCase):
         self.assertEqual(len(p.constraints), 2)
 
 
+class OperationConfigTests(TempConsumer):
+    def test_missing_app_source_does_not_block_hardware(self):
+        cfg = MINIMAL.replace('[device]', 'vitis = "2026.2"\n[device]') + """
+[platform]
+cpu = "ps7_cortexa9_0"
+[apps.console]
+sources = ["src/missing.c"]
+"""
+        path = self.project(config=cfg)
+        self.assertEqual(load_project(path, operation="hw").name, "demo")
+        for operation in ("sw", "all"):
+            with self.subTest(operation=operation), self.assertRaisesRegex(ConfigError, "missing.c"):
+                load_project(path, operation=operation)
+
+    def test_only_board_users_need_board_repositories(self):
+        cfg = MINIMAL + '[repositories]\nboards = ["missing-boards"]\n'
+        path = self.project(config=cfg)
+        self.assertEqual(load_project(path, operation="hw").board_repos, ())
+        path = self.project(config=cfg.replace("[sources]", 'board_part = "vendor:board:part:1.0"\n[sources]'))
+        with self.assertRaisesRegex(ConfigError, "missing-boards"):
+            load_project(path, operation="hw")
+
+    def test_route_and_clean_do_not_require_project_sources(self):
+        cfg = MINIMAL + '[project.hooks]\npre = ["missing-project.tcl"]\n'
+        cfg += '[route.hooks]\npost = ["hooks/route.tcl"]\n'
+        cfg += '[phys_opt.hooks]\npre = ["unused.tcl"]\n'
+        path = self.project(config=cfg, files=("hooks/route.tcl",))
+        self.assertEqual(load_project(path, operation="clean").name, "demo")
+        route = load_project(path, operation="route")
+        self.assertEqual(route.step("route").hooks.post,
+                         (os.path.join(os.path.dirname(path), "hooks/route.tcl"),))
+        with self.assertRaisesRegex(ConfigError, "missing-project.tcl"):
+            load_project(path, operation="project")
+        with self.assertRaisesRegex(ConfigError, "is disabled"):
+            load_project(path, operation="phys_opt")
+        os.remove(route.step("route").hooks.post[0])
+        with self.assertRaisesRegex(ConfigError, "hooks/route.tcl"):
+            load_project(path, operation="route")
+
+    def test_unknown_keys_are_errors_even_in_inactive_sections(self):
+        path = self.project(config=MINIMAL + '[apps.console]\nsorce = ["missing.c"]\n')
+        with self.assertRaisesRegex(ConfigError, "sorce: unknown key"):
+            load_project(path, operation="hw")
+
+    def test_software_only_does_not_require_hardware_inputs(self):
+        path = self.project(config="""
+name = "demo"
+[tools]
+vitis = "2026.2"
+[platform]
+cpu = "ps7_cortexa9_0"
+[apps.console]
+sources = ["main.c"]
+""", files=("main.c",))
+        self.assertEqual(load_project(path, operation="sw").apps[0].name, "console")
+        with self.assertRaisesRegex(ConfigError, "vivado: is required"):
+            load_project(path, operation="all")
+
+
 if __name__ == "__main__":
     unittest.main()
