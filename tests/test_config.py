@@ -18,7 +18,6 @@ class ConfigTests(TempConsumer):
         p = load_project(self.project())
         self.assertEqual(p.name, "demo")
         self.assertEqual(p.jobs, 4)
-        self.assertTrue(p.require_timing_met)
         self.assertEqual(p.hw_session, "single")
         self.assertFalse(p.step("phys_opt").enabled)
         self.assertTrue(p.step("place").enabled)
@@ -109,6 +108,19 @@ class ConfigTests(TempConsumer):
         cfg = MINIMAL.replace('["c/a.xdc"]', '["c/z.xdc", "c/a.xdc"]')
         p = load_project(self.project(config=cfg, files=("rtl/top.v", "c/a.xdc", "c/z.xdc")))
         self.assertEqual([os.path.basename(c) for c in p.constraints], ["z.xdc", "a.xdc"])
+
+    def test_obsolete_quality_table_fails_with_migration_guidance(self):
+        for body in ("[quality]\nrequire_timing_met = true\n",
+                     "[quality]\nrequire_timing_met = false\n",
+                     "[quality]\n"):
+            with self.subTest(body=body):
+                probs = self.problems(MINIMAL + body)
+                self.assertTrue(any("quality: is obsolete" in p and "Remove [quality]" in p
+                                    and "require_timing_met" in p for p in probs), probs)
+        path = self.project(config=MINIMAL + "[quality]\nrequire_timing_met = false\n")
+        for op in ("hw", "route", "discovery"):
+            with self.subTest(op=op), self.assertRaisesRegex(ConfigError, "quality: is obsolete"):
+                load_project(path, operation=op)
 
 
 class ExampleConfigTests(unittest.TestCase):

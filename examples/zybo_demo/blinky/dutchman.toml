@@ -26,6 +26,3 @@ hooks.pre = ["timing/report_before_place.tcl"]
 [phys_opt]
 enabled = true
 directive = "Explore"
-
-[quality]
-require_timing_met = true

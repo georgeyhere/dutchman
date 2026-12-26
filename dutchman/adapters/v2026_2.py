@@ -15,6 +15,7 @@ Datashard mem-6a339a3616324956ab08ba7b4520226f):
 """
 
 import json
+import math
 import os
 import re
 import zipfile
@@ -29,6 +30,9 @@ _DESIGN_STATES = {"synthesized": "unplaced", "optimized": "unplaced",
                   "routed": "routed"}
 _PART = re.compile(r'<Part\b[^>]*\bName="([^"]+)"')
 _MAX_MEMBER = 64 * 1024 * 1024
+_TIMING_COLUMNS = {"WNS(ns)": "wns", "WHS(ns)": "whs"}
+_DASH_ROW = re.compile(r"^[ -]+$")
+_DASH_RUN = re.compile(r"-+")
 
 
 class Adapter2026_2(ToolAdapter):
@@ -39,6 +43,20 @@ class Adapter2026_2(ToolAdapter):
         # <root>/<Tool>/<version>/bin/<tool>, which is why this lives in the adapter.
         folder = {"vivado": "Vivado", "vitis": "Vitis"}[tool]
         return os.path.join(install_root, self.version, folder, "bin", tool)
+
+    def parse_timing_summary(self, path):
+        """Parse Design Timing Summary WNS/WHS using dash-row column boundaries.
+
+        Per 2N native evidence (Vivado 2026.2), report_timing_summary has no
+        -json flag and header names contain spaces, so slice each row at the
+        end of each dash run rather than splitting on whitespace.
+        """
+        try:
+            with open(path, encoding="utf-8", errors="replace") as stream:
+                lines = stream.read().splitlines()
+        except OSError:
+            return {}
+        return _parse_design_timing_summary(lines)
 
     def checkpoint_facts(self, path):
         try:
@@ -107,3 +125,50 @@ class Adapter2026_2(ToolAdapter):
             os.path.join(project_dir, f"{project_name}.srcs", "sources_1", "ip"),
             os.path.join(project_dir, f"{project_name}.gen", "sources_1", "ip"),
         )
+
+
+def _parse_design_timing_summary(lines):
+    """Extract finite WNS/WHS floats from a Vivado Design Timing Summary table."""
+    section_start = None
+    for idx, line in enumerate(lines):
+        if line.strip() == "| Design Timing Summary":
+            section_start = idx + 1
+            break
+    if section_start is None:
+        return {}
+    dash_idx = None
+    for idx in range(section_start, len(lines)):
+        stripped = lines[idx].strip()
+        if not stripped:
+            continue
+        if stripped.startswith("|") and not stripped.startswith("| -"):
+            return {}
+        if _DASH_ROW.fullmatch(lines[idx]) and len(_DASH_RUN.findall(lines[idx])) >= 2:
+            dash_idx = idx
+            break
+    if dash_idx is None:
+        return {}
+    header_idx = next((i for i in range(dash_idx - 1, section_start - 1, -1) if lines[i].strip()), None)
+    value_idx = next((i for i in range(dash_idx + 1, len(lines)) if lines[i].strip()), None)
+    if header_idx is None or value_idx is None:
+        return {}
+    dash_line = lines[dash_idx]
+    header_line = lines[header_idx]
+    value_line = lines[value_idx]
+    ends = [m.end() for m in _DASH_RUN.finditer(dash_line)]
+    metrics = {}
+    for col, end in enumerate(ends):
+        start = 0 if col == 0 else ends[col - 1]
+        stop = end if col < len(ends) - 1 else None
+        header = header_line[start:stop].strip()
+        key = _TIMING_COLUMNS.get(header)
+        if key is None:
+            continue
+        raw = value_line[start:stop].strip()
+        try:
+            value = float(raw)
+        except ValueError:
+            continue
+        if math.isfinite(value):
+            metrics[key] = value
+    return metrics

@@ -52,6 +52,45 @@ class AdapterTests(TempConsumer):
         a = adapters.adapter_for("2026.2")
         self.assertEqual((a.max_threads(1), a.max_threads(16)), (1, 8))
 
+    def test_parse_timing_summary_uses_dash_row_columns(self):
+        a = adapters.adapter_for("2026.2")
+        report = (
+            "------------------------------------------------------------------------------------------------\n"
+            "| Design Timing Summary\n"
+            "| ---------------------\n"
+            "------------------------------------------------------------------------------------------------\n"
+            "\n"
+            "    WNS(ns)      TNS(ns)  TNS Failing Endpoints  TNS Total Endpoints      WHS(ns)      THS(ns)  THS Failing Endpoints  THS Total Endpoints     WPWS(ns)     TPWS(ns)  TPWS Failing Endpoints  TPWS Total Endpoints\n"
+            "    -------      -------  ---------------------  -------------------      -------      -------  ---------------------  -------------------     --------     --------  ----------------------  --------------------\n"
+            "      5.436        0.000                      0                   27        0.252        0.000                      0                   27        3.500        0.000                       0                    28\n"
+            "\n"
+            "All user specified timing constraints are met.\n"
+        )
+        p = self.write("route_timing.rpt", report)
+        self.assertEqual(a.parse_timing_summary(p), {"wns": 5.436, "whs": 0.252})
+
+    def test_parse_timing_summary_negative_slack_and_missing_values(self):
+        a = adapters.adapter_for("2026.2")
+        neg = (
+            "| Design Timing Summary\n"
+            "| ---------------------\n"
+            "    WNS(ns)      TNS(ns)  TNS Failing Endpoints  TNS Total Endpoints      WHS(ns)      THS(ns)\n"
+            "    -------      -------  ---------------------  -------------------      -------      -------\n"
+            "     -0.327      -28.484                     27                   27        0.248        0.000\n"
+        )
+        self.assertEqual(a.parse_timing_summary(self.write("neg.rpt", neg)),
+                         {"wns": -0.327, "whs": 0.248})
+        na = (
+            "| Design Timing Summary\n"
+            "| ---------------------\n"
+            "    WNS(ns)      TNS(ns)      WHS(ns)      THS(ns)\n"
+            "    -------      -------      -------      -------\n"
+            "         NA           NA        0.100        0.000\n"
+        )
+        self.assertEqual(a.parse_timing_summary(self.write("na.rpt", na)), {"whs": 0.1})
+        self.assertEqual(a.parse_timing_summary(self.write("empty.rpt", "no summary here\n")), {})
+        self.assertEqual(a.parse_timing_summary(os.path.join(self.root, "missing.rpt")), {})
+
 
 class LocalFileTests(TempConsumer):
     def test_reads_local_file(self):

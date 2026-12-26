@@ -88,7 +88,7 @@ running). Every script also starts with that command in a comment.
 
 See `examples/zybo_demo/*/dutchman.toml`. Tables: `[tools]`, `[device]`,
 `[repositories]`, `[sources]`, `[build]`, `[project]`, `[synth]`, `[opt]`,
-`[place]`, `[phys_opt]`, `[route]`, `[bitstream]`, `[quality]`, `[platform]`,
+`[place]`, `[phys_opt]`, `[route]`, `[bitstream]`, `[platform]`,
 `[apps.*]`. Each step table takes `directive` and `hooks.pre` / `hooks.post`
 (Tcl files sourced at that point). Paths are relative to the `dutchman.toml`.
 Unknown keys, missing files and wrong types are all reported before any tool

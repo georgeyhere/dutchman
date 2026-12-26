@@ -47,6 +47,7 @@ class StageOutcome:
     ok: bool
     run_id: str            # the result store's run id for this stage
     reason: str
+    metrics: Tuple[Tuple[str, float], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -201,7 +202,7 @@ def run_session(layout, ws, run_id, scripts, *, chain, vivado, adapter, mode,
         # Interrupted or refused after a record started: nothing it started
         # may stay running or look current.
         for sc, results, run in started:
-            _finish(results, run, sc, FAILED, layout, driver, log, cwd)
+            _finish(results, run, sc, FAILED, layout, driver, log, cwd, adapter)
         raise
 
     names = [sc.stage for sc in scripts]
@@ -226,8 +227,9 @@ def run_session(layout, ws, run_id, scripts, *, chain, vivado, adapter, mode,
             reason = _products_problem(ws, layout, sc)
         ok = reason is None
         verified = verified and ok
-        _finish(results, run, sc, SUCCESS if ok else FAILED, layout, driver, log, cwd)
-        outcomes.append(StageOutcome(sc.stage, ok, run.run_id, reason or "verified"))
+        metrics = _finish(results, run, sc, SUCCESS if ok else FAILED, layout, driver, log, cwd, adapter)
+        outcomes.append(StageOutcome(sc.stage, ok, run.run_id, reason or "verified",
+                                     tuple(sorted(metrics.items()))))
     result = SessionResult(driver.stage, returncode, log, driver.path, argv, tuple(outcomes))
     _report(result, layout, scripts, vivado, adapter, cwd, out)
     return result
@@ -253,18 +255,22 @@ def _products_problem(ws, layout, sc):
     return None
 
 
-def _finish(results, run, sc, state, layout, driver, log, cwd):
+def _finish(results, run, sc, state, layout, driver, log, cwd, adapter):
     evidence = {}
     for name, src in (("log", log), ("console", os.path.join(cwd, driver.stage + ".stdout")),
                       ("driver", driver.path), ("script", sc.path)):
         _keep(run, name, src, evidence)
     outputs = {}
+    metrics = {}
     for kind, path in required_products(layout, sc.stage):
         if kind.startswith("report:"):
             _keep(run, kind.replace(":", "_"), path, evidence)
         if state == SUCCESS:
             outputs[kind] = file_identity(path)
-    results.finish(run, state=state, outputs=outputs, metrics={}, evidence_paths=evidence)
+    if state == SUCCESS and sc.stage == "route":
+        metrics = adapter.parse_timing_summary(layout.report("route", "timing"))
+    results.finish(run, state=state, outputs=outputs, metrics=metrics, evidence_paths=evidence)
+    return metrics
 
 
 def _keep(run, name, src, evidence):
@@ -287,10 +293,27 @@ def _text_hash(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _format_slack(value):
+    return f"{value:.3f} ns" if isinstance(value, (int, float)) else "unavailable"
+
+
+def _report_route_timing(result, layout, out):
+    route = next((s for s in result.stages if s.stage == "route" and s.ok), None)
+    if route is None:
+        return
+    metrics = dict(route.metrics)
+    print(f"  timing: WNS {_format_slack(metrics.get('wns'))}, "
+          f"WHS {_format_slack(metrics.get('whs'))}", file=out)
+    print(f"  reports: {layout.report('route', 'timing')}, "
+          f"{layout.report('route', 'route_status')}, "
+          f"{layout.report('route', 'drc')}", file=out)
+
+
 def _report(result, layout, scripts, vivado, adapter, cwd, out):
     name = layout.project.name
     if result.ok:
         print(f"dutchman: {name}: verified " + ", ".join(s.stage for s in result.stages), file=out)
+        _report_route_timing(result, layout, out)
         out.flush()
         return
     bad = result.failed
@@ -302,6 +325,7 @@ def _report(result, layout, scripts, vivado, adapter, cwd, out):
     good = [s.stage for s in result.stages if s.ok]
     if good:
         print(f"  verified before the failure: {', '.join(good)}", file=out)
+    _report_route_timing(result, layout, out)
     replay_log = os.path.join(cwd, f"replay-{bad.stage}.log")
     print(f"  stage:  {bad.stage}", file=out)
     print(f"  log:    {result.log}", file=out)

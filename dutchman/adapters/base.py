@@ -46,6 +46,14 @@ class ToolAdapter:
         """Value for general.maxThreads; Vivado on Linux accepts 1..8."""
         return max(1, min(8, jobs))
 
+    def parse_timing_summary(self, path):
+        """Parse WNS/WHS (ns) from a stage timing summary report.
+
+        Returns available finite float metrics (e.g. {"wns": 5.436, "whs": 0.252}),
+        or an empty dict when the report is missing, unreadable, or lacks a valid table.
+        """
+        return {}
+
     def checkpoint_facts(self, path):
         """Offline CheckpointFacts for a DCP, read without the tool."""
         raise NotImplementedError

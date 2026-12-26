@@ -40,7 +40,14 @@ FAKE = textwrap.dedent("""\
     echo "fake vivado ran display=${DISPLAY:-unset}" >> "$log"
     [ -n "$FAKE_LOG_TEXT" ] && printf '%s\\n' "$FAKE_LOG_TEXT" >> "$log"
     if [ -n "$FAKE_TOUCH" ]; then
-      while IFS= read -r f; do mkdir -p "$(dirname "$f")"; echo x > "$f"; done < "$FAKE_TOUCH"
+      while IFS= read -r f; do
+        mkdir -p "$(dirname "$f")"
+        case "$f" in
+          *route_timing.rpt)
+            if [ -n "$FAKE_TIMING_REPORT" ]; then cp "$FAKE_TIMING_REPORT" "$f"; else echo x > "$f"; fi ;;
+          *) echo x > "$f" ;;
+        esac
+      done < "$FAKE_TOUCH"
     fi
     if [ -n "$FAKE_EMPTY" ]; then
       while IFS= read -r f; do mkdir -p "$(dirname "$f")"; : > "$f"; done < "$FAKE_EMPTY"
@@ -442,6 +449,84 @@ class SingleSessionTests(SessionCase):
         for st in stages:
             self.assertEqual(self.latest(st)["effective_inputs"]["session"], "per_stage")
             self.assertEqual(self.status(st).status, CURRENT, st)
+
+
+def _timing_report(wns, whs, tns="0.000", failing="0"):
+    return (
+        "------------------------------------------------------------------------------------------------\n"
+        "| Design Timing Summary\n"
+        "| ---------------------\n"
+        "------------------------------------------------------------------------------------------------\n"
+        "\n"
+        "    WNS(ns)      TNS(ns)  TNS Failing Endpoints  TNS Total Endpoints      WHS(ns)      THS(ns)\n"
+        "    -------      -------  ---------------------  -------------------      -------      -------\n"
+        f"     {wns:>6}       {tns:>6}                     {failing:>2}                   27       {whs:>6}        0.000\n"
+    )
+
+
+class TimingReportingTests(SessionCase):
+    def write_timing(self, text):
+        path = os.path.join(self._tmp, "timing.rpt")
+        Path(path).write_text(text, encoding="utf-8")
+        return path
+
+    def test_negative_slack_records_metrics_retains_reports_and_reaches_bitstream_in_both_modes(self):
+        rpt = self.write_timing(_timing_report("-0.327", "0.248", tns="-4.120", failing="3"))
+        stages = ("project", "synth", "opt", "place", "route", "bitstream")
+        for mode in ("single", "per_stage"):
+            with self.subTest(mode=mode):
+                root_dir = os.path.join(self._tmp, f"mode-{mode}")
+                os.makedirs(root_dir, exist_ok=True)
+                cfg = MINIMAL + f'[build]\nhw_session = "{mode}"\n'
+                self.p = load_project(self.project(config=cfg))
+                self.layout = Layout(os.path.join(self.root, f"build-{mode}"), self.p)
+                open(self.calls, "w").close()
+                rc, out, err = self.main("hw", "--build-dir", os.path.join(self.root, f"build-{mode}"),
+                                         touch=self.products(*stages), timing_report=rpt)
+                self.assertEqual(rc, 0, out + err)
+                route = self.latest("route")
+                self.assertEqual(route["metrics"], {"wns": -0.327, "whs": 0.248})
+                for key in ("report_timing", "report_route_status", "report_drc"):
+                    self.assertTrue(os.path.isfile(route["evidence_paths"][key]), (mode, key))
+                self.assertEqual(self.status("bitstream").status, CURRENT)
+                self.assertIn("timing: WNS -0.327 ns, WHS 0.248 ns", out)
+                for kind in ("timing", "route_status", "drc"):
+                    self.assertIn(self.layout.report("route", kind), out)
+                calls = [os.path.basename(c) for c in self.vivado_calls()]
+                if mode == "single":
+                    self.assertEqual(calls, ["hw.tcl"])
+                    self.assertIn(self.layout.script("bitstream"), driver_sources(self.vivado_calls()[0]))
+                else:
+                    self.assertEqual(calls, [f"{s}.tcl" for s in stages])
+
+    def test_fatal_bitstream_drc_fails_bitstream_and_keeps_route_metrics_in_both_modes(self):
+        rpt = self.write_timing(_timing_report("-0.327", "0.248", tns="-4.120", failing="3"))
+        early = ("project", "synth", "opt", "place", "route")
+        for mode in ("single", "per_stage"):
+            with self.subTest(mode=mode):
+                cfg = MINIMAL + f'[build]\nhw_session = "{mode}"\n'
+                self.p = load_project(self.project(config=cfg))
+                build_dir = os.path.join(self.root, f"drc-{mode}")
+                self.layout = Layout(build_dir, self.p)
+                open(self.calls, "w").close()
+                kw = dict(rc=1, stop_at="bitstream") if mode == "single" else dict(fail_driver="bitstream.tcl")
+                rc, out, err = self.main("hw", "--build-dir", build_dir,
+                                         touch=self.products(*early), timing_report=rpt,
+                                         log_text="ERROR: [DRC NSTD-1] Unspecified I/O Standard", **kw)
+                self.assertEqual(rc, 1, out + err)
+                self.assertEqual(self.status("route").status, CURRENT)
+                self.assertEqual(self.latest("route")["metrics"], {"wns": -0.327, "whs": 0.248})
+                self.assertEqual(self.status("bitstream").status, FAILED_STATUS)
+                self.assertIn("bitstream", out)
+                self.assertIn("timing: WNS -0.327 ns, WHS 0.248 ns", out)
+
+    def test_unavailable_timing_metrics_are_reported_explicitly(self):
+        rpt = self.write_timing("no summary table\n")
+        record_chain(self.layout, "place")
+        rc, out, err = self.main("route", touch=self.products("route"), timing_report=rpt)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.latest("route")["metrics"], {})
+        self.assertIn("timing: WNS unavailable, WHS unavailable", out)
 
 
 class TargetRecordTests(SessionCase):

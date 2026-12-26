@@ -59,7 +59,12 @@ _ATTEMPTS_GONE = (
     "attempts no longer exist. Remove it. To keep a second set of results, use a separate "
     "build root (DUTCHMAN_BUILD_DIR=build/<name>); to start from a legacy checkpoint, "
     "supply it on one stage with DCP=<file>. Start with a fresh build root.")
-OBSOLETE_KEYS = {"attempts": _ATTEMPTS_GONE, "attempt": _ATTEMPTS_GONE}
+_QUALITY_GONE = (
+    "is obsolete: Dutchman no longer has a timing gate, thresholds, or waivers. "
+    "Remove [quality] (and require_timing_met). Route WNS/WHS are always reported "
+    "and negative slack alone does not stop write_bitstream; Vivado still enforces "
+    "fatal DRCs.")
+OBSOLETE_KEYS = {"attempts": _ATTEMPTS_GONE, "attempt": _ATTEMPTS_GONE, "quality": _QUALITY_GONE}
 OBSOLETE_BUILD_KEYS = {"attempt": _ATTEMPTS_GONE, "attempts": _ATTEMPTS_GONE}
 
 HDL_EXTENSIONS = {".v": "verilog", ".sv": "systemverilog", ".vh": "verilog header",
@@ -125,7 +130,6 @@ class Project:
     project_hooks: Hooks
     steps: Dict[str, Step] = field(hash=False)
     bitstream_hooks: Hooks = Hooks()
-    require_timing_met: bool = True
     platform: Optional[Platform] = None
     apps: Tuple[App, ...] = ()
     hw_session: str = "single"
@@ -419,10 +423,6 @@ def _parse_project(path, data, operation):
     bitstream_hooks = _hooks(bit, root, full or aggregate_hw or operation in {"bit", "bitstream"})
     bit.finish(["hooks"])
 
-    quality = top.table("quality")
-    require_timing_met = quality.get("require_timing_met", bool, True)
-    quality.finish()
-
     platform = None
     if top.has("platform"):
         pt = top.table("platform")
@@ -480,6 +480,6 @@ def _parse_project(path, data, operation):
         board_repos=tuple(board_repos), ip_repos=tuple(ip_repos), top=top_name,
         rtl=tuple(rtl), constraints=tuple(constraints), ip=tuple(ip),
         block_designs=tuple(bds), jobs=jobs, project_hooks=project_hooks, steps=steps,
-        bitstream_hooks=bitstream_hooks, require_timing_met=require_timing_met,
+        bitstream_hooks=bitstream_hooks,
         platform=platform, apps=tuple(apps), hw_session=hw_session,
     )

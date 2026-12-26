@@ -235,12 +235,17 @@ class GenerateTests(TempConsumer):
         for stage in stages_for(self.p):
             self.assertIn(generate(self.layout, stage).path, hw.text)
 
-    def test_timing_gate_can_be_disabled(self):
-        self.assertIn("Timing not met", self.text("bitstream"))
-        cfg = FULL + "[quality]\nrequire_timing_met = false\n"
-        p = load_project(self.project(config=cfg, files=()))
-        t = generate(Layout(os.path.join(self.root, "build"), p), "bitstream").text
-        self.assertNotIn("Timing not met", t)
+    def test_bitstream_has_no_timing_gate_and_reaches_write_bitstream(self):
+        t = self.text("bitstream")
+        for forbidden in ("require_timing_met", "Timing not met", "get_timing_paths", "waiver"):
+            self.assertNotIn(forbidden, t)
+        if TCLSH:
+            rc, calls = self.run_fake("bitstream", env={"FAKE_WNS": "-0.327"})
+            self.assertEqual(rc, 0, calls[-1:])
+            self.assertIn("write_bitstream", [c[1] for c in calls if c[0] == "CALL"])
+            rc, calls = self.run_fake("hw", env={"FAKE_WNS": "-0.327"})
+            self.assertEqual(rc, 0, calls[-1:])
+            self.assertIn("write_bitstream", [c[1] for c in calls if c[0] == "CALL"])
 
     @unittest.skipUnless(TCLSH, "tclsh not installed")
     def test_every_script_runs_under_tcl_with_paths_intact(self):
@@ -352,6 +357,24 @@ if __name__ == "__main__":
 
 
 class ReferenceTclTests(unittest.TestCase):
+    def test_blinky_reference_tcl_matches_generated_output(self):
+        p = load_project(os.path.join(EXAMPLES, "blinky", "dutchman.toml"))
+        demo = os.path.dirname(EXAMPLES)
+        layout = Layout(os.path.join(EXAMPLES, "build"), p)
+        ref_dir = os.path.join(EXAMPLES, "reference-tcl", "blinky")
+        for sc in generate_all(layout):
+            rel = os.path.relpath(sc.path, os.path.join(layout.root, "scripts"))
+            with open(os.path.join(ref_dir, rel), encoding="utf-8") as f:
+                self.assertEqual(f.read(), sc.text.replace(REPO, "<repo>"), rel)
+
+    def test_ps_gpio_reference_bitstream_has_no_timing_gate(self):
+        path = os.path.join(EXAMPLES, "reference-tcl", "ps_gpio", "bitstream.tcl")
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        for forbidden in ("require_timing_met", "Timing not met", "get_timing_paths"):
+            self.assertNotIn(forbidden, text)
+        self.assertIn("write_bitstream -force", text)
+
     def test_checked_in_reference_tcl_is_current(self):
         if not os.path.isdir(os.path.join(EXAMPLES, "deps", "vivado-boards")):
             self.skipTest("needs the Digilent board files for ps_gpio")
