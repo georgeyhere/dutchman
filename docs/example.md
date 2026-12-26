@@ -34,15 +34,22 @@ examples/zybo_demo/
 ## The Makefile
 
 ```make
-HERE := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
+dutchman_sp := $(subst ,, )
+dutchman_mf := $(patsubst |%,%,$(subst $(dutchman_sp),|,$(MAKEFILE_LIST)))
+HERE := $(subst |,$(dutchman_sp),$(dir $(abspath \
+    $(if $(filter /%,$(dutchman_mf)),,$(subst $(dutchman_sp),|,$(CURDIR))/)$(dutchman_mf))))
 DUTCHMAN_PROJECTS := blinky ps_gpio
 DUTCHMAN_DEFAULT_PROJECT := blinky
-include $(HERE)../../dutchman.mk
+include $(subst $(dutchman_sp),\ ,$(HERE)../../dutchman.mk)
 ```
 
 In a real repository Dutchman would be a submodule and the last line would be
-`include $(HERE)dutchman/dutchman.mk`. Here the example sits inside the
-Dutchman repository, so it includes `../../dutchman.mk`.
+`include $(subst $(dutchman_sp),\ ,$(HERE)dutchman/dutchman.mk)`. Here the
+example sits inside the Dutchman repository, so it includes `../../dutchman.mk`.
+The first lines are the space-safe idiom from the dutchman.mk header: Make's
+path functions split words on spaces, so the Makefile's own path is read from
+`MAKEFILE_LIST` with spaces encoded as `|` and the include escapes them, so
+consumer paths with spaces work.
 
 `DUTCHMAN_PROJECTS` lists the two project folders. Dutchman searches each for
 a `dutchman.toml`. `DUTCHMAN_DEFAULT_PROJECT` makes plain `make hw` build
