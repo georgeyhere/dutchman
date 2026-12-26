@@ -10,7 +10,16 @@ inputs, required products are declared per stage, evidence is persisted
 atomically and verified per stage in both session modes, timing is reported
 with no Dutchman gate, and Vivado 2026.2 qualification passed both demos in
 both modes, external `DCP=` entry, crash recovery, custom IP/BD forms and
-standalone-IP isolation for both container formats). Explicitly pending for
+standalone-IP isolation for both container formats). Phase 2 follow-ups
+(F1–F11, Orca run `run_7b8467621797`) are integrated and reviewed: the
+shipped example works from paths with spaces and documents clean-checkout
+runs, the Sphinx docs match the Phase 2 contracts, generated Tcl carries
+section banners with generator traceability, manifest parsing, session
+preparation/verification and op building are refactored without behaviour
+change, `dutchman.mk` uses a one-line consumer bootstrap with an
+ambiguity-diagnosing path resolver, and the internal package is renamed to
+grouped `dutchman_core` with `required_products` decoupled into layout.
+Explicitly pending for
 later phases: native standalone `.xci` refresh and GUI copy-back, native Make
 runs from space-containing paths, candidate Dutchman provenance promotion,
 and staging relative sibling files (such as `.coe`) beside a container. The
