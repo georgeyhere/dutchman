@@ -369,6 +369,44 @@ class ExplicitStageTests(SessionCase):
 
 
 class SingleSessionTests(SessionCase):
+    def test_preparation_failure_finalizes_only_records_already_started(self):
+        prior = record_chain(self.layout, "bitstream")
+        blocked = self.layout.checkpoint("synth")
+        remove_owned = runner.remove_owned
+
+        def fail_on_synth(ws, path):
+            if path == blocked:
+                raise runner.DutchmanError("injected preparation failure")
+            remove_owned(ws, path)
+
+        with mock.patch.object(runner, "remove_owned", side_effect=fail_on_synth):
+            rc, out, err = self.main("hw")
+
+        self.assertEqual(rc, 2, out + err)
+        self.assertIn("injected preparation failure", out + err)
+        self.assertEqual(self.vivado_calls(), [])
+        for stage in ("project", "synth"):
+            record = self.latest(stage)
+            self.assertNotEqual(record["run_id"], prior[stage])
+            self.assertEqual(record["state"], FAILED)
+            self.assertEqual(record["outputs"], {})
+            evidence = record["evidence_paths"]
+            self.assertIn("driver", evidence)
+            self.assertIn("script", evidence)
+            self.assertNotIn("log", evidence)
+            self.assertNotIn("console", evidence)
+        for kind in ("report_utilization", "report_timing"):
+            evidence_path = self.latest("synth")["evidence_paths"][kind]
+            self.assertEqual(Path(evidence_path).read_bytes(), b"product\n")
+        for path in self.products("project"):
+            self.assertFalse(os.path.exists(path), path)
+        self.assertEqual(Path(blocked).read_bytes(), b"product\n")
+        for stage in ("opt", "place", "route", "bitstream"):
+            self.assertEqual(self.latest(stage)["run_id"], prior[stage])
+            self.assertEqual(self.latest(stage)["state"], SUCCESS)
+            for path in self.products(stage):
+                self.assertEqual(Path(path).read_bytes(), b"product\n")
+
     def test_chain_verifies_each_stage_independently(self):
         timing = self.layout.report("place", "timing")
         stages = ("project", "synth", "opt", "place", "route", "bitstream")
@@ -390,6 +428,7 @@ class SingleSessionTests(SessionCase):
             self.assertEqual(self.status(st).status, FAILED_STATUS, st)
 
     def test_session_stopping_during_route_keeps_earlier_stages(self):
+        prior = record_chain(self.layout, "bitstream")
         stages = ("project", "synth", "opt", "place")
         rc, out, _ = self.main("hw", touch=self.products(*stages) + [self.layout.checkpoint("route")],
                                stop_at="route", rc=1)
@@ -398,6 +437,12 @@ class SingleSessionTests(SessionCase):
         self.assertTrue(all(s.current for s in ids.values()), ids)
         self.assertEqual(self.status("route").status, FAILED_STATUS)
         self.assertEqual(self.status("bitstream").status, FAILED_STATUS)
+        bit = self.latest("bitstream")
+        self.assertNotEqual(bit["run_id"], prior["bitstream"])
+        self.assertEqual(bit["outputs"], {})
+        self.assertIn("log", bit["evidence_paths"])
+        for path in self.products("bitstream"):
+            self.assertFalse(os.path.exists(path), path)
         rc, _, err = self.main("bit")
         self.assertEqual(rc, 2)
         # route resumes from the verified place without repeating earlier stages.
@@ -606,6 +651,7 @@ class PerStageCrashTests(SessionCase):
     def test_crash_after_route_dcp_in_per_stage_hw(self):
         self.p = load_project(self.project(config=MINIMAL + '[build]\nhw_session = "per_stage"\n'))
         self.layout = Layout(os.path.join(self.root, "build"), self.p)
+        prior = record_chain(self.layout, "bitstream")
         early = ("project", "synth", "opt", "place")
         rc, out, _ = self.main("hw", touch=self.products(*early) + [self.layout.checkpoint("route")],
                                fail_driver="route.tcl")
@@ -615,10 +661,14 @@ class PerStageCrashTests(SessionCase):
         place = self.status("place")
         self.assertEqual(place.status, CURRENT)
         self.assertEqual(self.latest("route")["upstream_run_ids"], {"place": place.run_id})
-        self.assertEqual([r["state"] for r in store(self.layout, "route").read().records], [FAILED])
+        records = store(self.layout, "route").read().records
+        self.assertEqual([r["state"] for r in records], [SUCCESS, FAILED])
         self.assertIn("route FAILED", out)
-        # bit never started and is not eligible.
-        self.assertEqual(self.status("bitstream").status, MISSING)
+        self.assertEqual(self.status("bitstream").status, STALE)
+        self.assertEqual(self.latest("bitstream")["run_id"], prior["bitstream"])
+        self.assertEqual(self.latest("bitstream")["state"], SUCCESS)
+        for path in self.products("bitstream"):
+            self.assertEqual(Path(path).read_bytes(), b"product\n")
         rc, _, err = self.main("bit")
         self.assertEqual(rc, 2)
         self.assertIn("route", err)
@@ -628,7 +678,7 @@ class PerStageCrashTests(SessionCase):
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(self.status("place").run_id, place.run_id)
         self.assertEqual([r["state"] for r in store(self.layout, "route").read().records],
-                         [FAILED, SUCCESS])
+                         [SUCCESS, FAILED, SUCCESS])
         self.assertEqual(self.latest("route")["upstream_run_ids"], {"place": place.run_id})
 
 

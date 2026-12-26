@@ -268,10 +268,13 @@ Step by step:
 7. **Generate and run.** Stage scripts are regenerated, and `begin_run()`
    creates this run's `scripts/<run-id>/` and `logs/<run-id>/`. `hw.tcl`
    there sources the standalone stage scripts in order and prints a marker
-   around each. `runner.run_vivado_session()` deletes each stage's old
-   outputs, starts one Vivado with the adapter's command line, waits, and
-   verifies each stage: exit status, its `complete` marker in this run's log
-   and every required product. Evidence is persisted per stage. `hw.tcl`
+   around each. `runner.run_vivado_session()` prepares every selected stage
+   before launching Vivado. In stage order it records the new run as running
+   and removes that stage's declared old outputs. If Vivado stops early, even
+   stages it never reached have lost their prior declared outputs and get
+   failed records. After Vivado exits, the runner checks the exit status,
+   ordered log markers, predecessor verification and required products.
+   Evidence is persisted per stage. `hw.tcl`
    sets `dutchman_chain`, so each stage script skips reopening the design.
    The exception is opt, which always opens `synth.dcp`: synth closes its
    project so that opt onward run outside the project, as single-stage runs
@@ -283,7 +286,9 @@ Step by step:
 
 With `[build] hw_session = "per_stage"`, step 7 is a loop instead: each stage
 runs from its own driver in its own fresh Vivado, logs to its own file, and
-the first failure stops the run. On the zybo_demo projects the single session
+the first failure stops the run. Later stages keep their prior files and
+records, whose freshness still depends on their predecessors. On the
+zybo_demo projects the single session
 was 29 to 49% faster (Phase 1 baseline).
 
 `make tcl` (alias `generate`) writes the standalone scripts under the same

@@ -35,9 +35,9 @@ from typing import Optional, Tuple
 from . import __version__
 from .errors import DutchmanError
 from .evidence import file_identity, record_problem, store
-from .generate import generate_driver, required_products, write_scripts
+from .generate import StageScript, generate_driver, required_products, write_scripts
 from .layout import HW, new_run_id
-from .results import FAILED, SUCCESS
+from .results import FAILED, SUCCESS, ResultStore, Run
 from .workspace import ProjectLock, owned_path, remove_owned  # noqa: F401  (ProjectLock re-exported)
 
 
@@ -69,6 +69,13 @@ class SessionResult:
 
     def run_id(self, stage):
         return next(s.run_id for s in self.stages if s.stage == stage)
+
+
+@dataclass(frozen=True)
+class _PreparedStage:
+    script: StageScript
+    results: ResultStore
+    run: Run
 
 
 def begin_run(layout, ws):
@@ -147,6 +154,9 @@ def run_vivado_session(layout, ws, run_id, scripts, *, chain, vivado, adapter, m
     from begin_run. upstream maps the first stage's predecessor to the run id
     it consumes; provenance is a DCP= input's checkpoint.Provenance. Returns a
     SessionResult; tool failures are results, refusals raise DutchmanError.
+
+    Every selected stage is prepared (record started, its own outputs
+    removed) before Vivado is launched, even in a chain.
     """
     out = out or sys.stdout
     project = layout.project
@@ -171,46 +181,61 @@ def run_vivado_session(layout, ws, run_id, scripts, *, chain, vivado, adapter, m
     git = git_context(os.path.dirname(project.config_path))
     argv = tuple(adapter.vivado_batch_command(vivado, driver.path, log))
 
-    started = []   # (StageScript, store, Run)
-    returncode = None
+    prepared = []
     try:
         previous = dict(upstream or {})
-        for sc in scripts:
-            results = store(layout, sc.stage)
-            run = results.start(
-                effective_inputs={"script": sc.path, "script_sha256": _text_hash(sc.text),
-                                  "inputs": list(sc.inputs), "session": mode,
-                                  "driver": driver.path},
-                producer=producer, upstream_run_ids=previous, git=git,
-                provenance=provenance if not started else None)
-            started.append((sc, results, run))
-            # Stage-local preparation: only this stage's own products.
-            for path in sc.outputs:
+        # Prepare every selected stage before launching Vivado, even in a chain.
+        for stage_script in scripts:
+            stage = _start_stage(layout, stage_script, driver, mode, producer, previous, git,
+                                 provenance if not prepared else None)
+            # Track the record before removal so a preparation failure finalizes it too.
+            prepared.append(stage)
+            for path in stage_script.outputs:
                 remove_owned(ws, path)
-            previous = {sc.stage: run.run_id}
-        print(f"dutchman: {project.name}: " + ", ".join(sc.stage for sc in scripts)
-              + (" (one session)" if chain else ""), file=out)
-        print(f"  driver: {driver.path}", file=out)
-        print(f"  log:    {log}", file=out)
-        out.flush()
-        with open(os.path.join(cwd, driver.stage + ".stdout"), "w", encoding="utf-8") as console:
-            proc = subprocess.run(argv, cwd=cwd, env=adapter.child_environment(environ),
-                                  stdout=console, stderr=subprocess.STDOUT,
-                                  stdin=subprocess.DEVNULL)
-        returncode = proc.returncode
+            previous = {stage_script.stage: stage.run.run_id}
+        returncode = _invoke_vivado(layout, scripts, chain, driver, log, cwd, argv,
+                                    adapter, environ, out)
     except BaseException:
-        # Interrupted or refused after a record started: nothing it started
-        # may stay running or look current.
-        for sc, results, run in started:
-            _finish(results, run, sc, FAILED, layout, driver, log, cwd, adapter)
+        # Finalize every prepared stage as failed, then propagate.
+        for stage in prepared:
+            _finish(stage, FAILED, layout, driver, log, cwd, adapter)
         raise
 
-    names = [sc.stage for sc in scripts]
+    outcomes = _verify_stages(prepared, layout, ws, run_id, returncode, driver, log, cwd, adapter)
+    result = SessionResult(driver.stage, returncode, log, driver.path, argv, outcomes)
+    _report(result, layout, scripts, vivado, adapter, cwd, out)
+    return result
+
+
+def _start_stage(layout, script, driver, mode, producer, previous, git, provenance):
+    results = store(layout, script.stage)
+    run = results.start(
+        effective_inputs={"script": script.path, "script_sha256": _text_hash(script.text),
+                          "inputs": list(script.inputs), "session": mode, "driver": driver.path},
+        producer=producer, upstream_run_ids=previous, git=git, provenance=provenance)
+    return _PreparedStage(script, results, run)
+
+
+def _invoke_vivado(layout, scripts, chain, driver, log, cwd, argv, adapter, environ, out):
+    print(f"dutchman: {layout.project.name}: " + ", ".join(sc.stage for sc in scripts)
+          + (" (one session)" if chain else ""), file=out)
+    print(f"  driver: {driver.path}", file=out)
+    print(f"  log:    {log}", file=out)
+    out.flush()
+    with open(os.path.join(cwd, driver.stage + ".stdout"), "w", encoding="utf-8") as console:
+        proc = subprocess.run(argv, cwd=cwd, env=adapter.child_environment(environ),
+                              stdout=console, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    return proc.returncode
+
+
+def _verify_stages(prepared, layout, ws, run_id, returncode, driver, log, cwd, adapter):
+    names = [stage.script.stage for stage in prepared]
     began, complete = session_progress(log, run_id, names)
     last_started = began[-1] if began else None
     outcomes = []
     verified = True
-    for sc, results, run in started:
+    for stage in prepared:
+        sc = stage.script
         reason = None
         if not verified:
             reason = "its predecessor in this session was not verified"
@@ -227,12 +252,10 @@ def run_vivado_session(layout, ws, run_id, scripts, *, chain, vivado, adapter, m
             reason = _products_problem(ws, layout, sc)
         ok = reason is None
         verified = verified and ok
-        metrics = _finish(results, run, sc, SUCCESS if ok else FAILED, layout, driver, log, cwd, adapter)
-        outcomes.append(StageOutcome(sc.stage, ok, run.run_id, reason or "verified",
+        metrics = _finish(stage, SUCCESS if ok else FAILED, layout, driver, log, cwd, adapter)
+        outcomes.append(StageOutcome(sc.stage, ok, stage.run.run_id, reason or "verified",
                                      tuple(sorted(metrics.items()))))
-    result = SessionResult(driver.stage, returncode, log, driver.path, argv, tuple(outcomes))
-    _report(result, layout, scripts, vivado, adapter, cwd, out)
-    return result
+    return tuple(outcomes)
 
 
 def _products_problem(ws, layout, sc):
@@ -255,7 +278,9 @@ def _products_problem(ws, layout, sc):
     return None
 
 
-def _finish(results, run, sc, state, layout, driver, log, cwd, adapter):
+def _finish(stage, state, layout, driver, log, cwd, adapter):
+    sc = stage.script
+    run = stage.run
     evidence = {}
     for name, src in (("log", log), ("console", os.path.join(cwd, driver.stage + ".stdout")),
                       ("driver", driver.path), ("script", sc.path)):
@@ -269,7 +294,9 @@ def _finish(results, run, sc, state, layout, driver, log, cwd, adapter):
             outputs[kind] = file_identity(path)
     if state == SUCCESS and sc.stage == "route":
         metrics = adapter.parse_timing_summary(layout.report("route", "timing"))
-    results.finish(run, state=state, outputs=outputs, metrics=metrics, evidence_paths=evidence)
+    stage.results.finish(
+        run, state=state, outputs=outputs, metrics=metrics, evidence_paths=evidence
+    )
     return metrics
 
 
