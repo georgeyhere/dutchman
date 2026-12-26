@@ -1,6 +1,8 @@
 """Where everything goes inside a project's build folder.
 
 build/<project>/
+  .dutchman-workspace, .lock                        ownership marker and writer lock
+                                                    (see workspace.py)
   scripts/project.tcl, synth.tcl, opt.tcl          shared stages
   scripts/<attempt>/place.tcl ... bitstream.tcl    per-attempt stages
   scripts/<attempt>/hw.tcl                          make hw in one session
@@ -15,6 +17,7 @@ import os
 import re
 
 from .errors import DutchmanError
+from .workspace import LOCK, MARKER, canonical_root
 
 ATTEMPT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 DEFAULT_ATTEMPT = "default"
@@ -38,14 +41,19 @@ class Layout:
     def __init__(self, build_root, project, attempt=DEFAULT_ATTEMPT):
         self.project = project
         self.attempt = check_attempt(attempt)
-        self.root = os.path.join(os.path.abspath(build_root), project.name)
+        # The same canonical location the workspace guard binds ownership to.
+        self.root = canonical_root(build_root, project.name)
 
     def path(self, *parts):
         return os.path.join(self.root, *parts)
 
     @property
     def lock(self):
-        return self.path(".lock")
+        return self.path(LOCK)
+
+    @property
+    def marker(self):
+        return self.path(MARKER)
 
     @property
     def xpr(self):

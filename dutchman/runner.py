@@ -4,8 +4,6 @@ The script is a single stage, or hw.tcl, which chains every stage in the one
 process; its declared outputs are then every stage's outputs.
 """
 
-import errno
-import fcntl
 import os
 import re
 import shlex
@@ -15,41 +13,7 @@ from dataclasses import dataclass
 from typing import Tuple
 
 from .errors import DutchmanError
-
-
-class ProjectLock:
-    """An exclusive per-project lock, so two builds of one project never overlap.
-
-    Uses flock on build/<project>/.lock; the kernel drops it if the process dies.
-    """
-
-    def __init__(self, path, project_name):
-        self.path = path
-        self.project_name = project_name
-        self.fd = None
-
-    def __enter__(self):
-        os.makedirs(os.path.dirname(self.path), exist_ok=True)
-        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
-        try:
-            fcntl.flock(self.fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as exc:
-            os.close(self.fd)
-            self.fd = None
-            if exc.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
-                raise DutchmanError(
-                    f"Another build of '{self.project_name}' is running (lock: {self.path}). "
-                    "Wait for it to finish, or stop it first.") from None
-            raise
-        os.ftruncate(self.fd, 0)
-        os.write(self.fd, f"{os.getpid()}\n".encode())
-        return self
-
-    def __exit__(self, *exc):
-        if self.fd is not None:
-            fcntl.flock(self.fd, fcntl.LOCK_UN)
-            os.close(self.fd)
-            self.fd = None
+from .workspace import ProjectLock, owned_path  # noqa: F401  (ProjectLock re-exported)
 
 
 @dataclass(frozen=True)
@@ -86,20 +50,28 @@ def rerun_command(cwd, argv):
     return f"cd {shlex.quote(cwd)} && " + " ".join(shlex.quote(a) for a in argv)
 
 
-def run_stage(script, layout, vivado, adapter, out=None, environ=None):
-    """Run one StageScript. Call inside a ProjectLock.
+def run_stage(script, layout, vivado, adapter, out=None, environ=None, workspace=None):
+    """Run one StageScript. Call inside a ProjectLock, or pass the Workspace a
+    workspace_writer yielded.
 
     The stage's old outputs are removed first, so a failed run can never leave
-    an earlier result looking current. Success needs exit status 0 and every
-    declared output present.
+    an earlier result looking current. Every output is checked before any is
+    removed. Success needs exit status 0 and every declared output present.
     """
     out = out or sys.stdout
-    root = os.path.realpath(layout.root) + os.sep
-    for path in script.outputs:
-        if not os.path.realpath(path).startswith(root):
-            raise DutchmanError(f"Refusing to remove output outside the build folder: {path}")
-        if os.path.isfile(path):
+    if workspace is not None:
+        doomed = [owned_path(workspace, p) for p in script.outputs]
+    else:
+        root = os.path.realpath(layout.root) + os.sep
+        doomed = list(script.outputs)
+        for path in doomed:
+            if not os.path.realpath(path).startswith(root):
+                raise DutchmanError(f"Refusing to remove output outside the build folder: {path}")
+    for path in doomed:
+        if os.path.isfile(path) and not os.path.islink(path):
             os.remove(path)
+        elif os.path.islink(path):
+            os.unlink(path)
     log = layout.log(script.stage)
     cwd = os.path.dirname(log)
     os.makedirs(cwd, exist_ok=True)
