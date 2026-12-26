@@ -81,9 +81,11 @@ at `examples/zybo_demo/deps/vivado-boards`. Clone or symlink them there:
 git clone https://github.com/Digilent/vivado-boards examples/zybo_demo/deps/vivado-boards
 ```
 
-Without them, every command that loads the configs, `make list` included,
-stops with `[repositories] boards: folder not found`, because config
-validation checks every folder before anything runs.
+Without them, `make list` still succeeds (discovery reads manifest
+identities and schema without checking external folders) and blinky
+commands work normally. ps_gpio and `PROJECT=all` commands that validate
+inputs stop with `[repositories] boards: folder not found:
+../deps/vivado-boards/new/board_files`.
 
 ## blinky: RTL only
 
