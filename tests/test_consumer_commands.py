@@ -1,0 +1,311 @@
+"""Consumer commands driven through real GNU Make (Phase 2 reproductions).
+
+Each test builds a throwaway consumer with two temporary manifests, then runs
+the real `make` against dutchman.mk with a recording Python entry point and a
+fake Vivado, and checks the consumer contract from docs/usage-model.md:
+
+  * the same invocation works via `make -C` and via an external `make -f`,
+    including consumer paths with spaces, with the entry-point argv captured;
+  * default selection, duplicate names, malformed manifests, unselected board
+    repos, and PROJECT=all with one broken project behave as documented;
+  * preflight failures launch zero tool processes.
+
+Some assertions here fail at the Phase 1 baseline; reproducing those failures
+is the point. Do not weaken assertions to make them pass.
+"""
+
+import os
+import subprocess
+import sys
+import unittest
+
+from helpers import MINIMAL, REPO
+
+# Records every dutchman.py invocation's argv (one tab-separated line per
+# call), then runs the real Python so behavior stays genuine.
+RECORDING_PYTHON = """\
+#!/bin/sh
+{
+  printf 'argv'
+  for a in "$@"; do printf '\\t%s' "$a"; done
+  printf '\\n'
+} >> "$DUTCHMAN_ARGV_LOG"
+exec "__PYTHON__" "$@"
+"""
+
+# Fake Vivado: records the sourced script, optionally fails for scripts whose
+# path matches FAKE_FAIL_PATTERN, and with FAKE_TOUCH_ALL creates every output
+# hw.tcl declares for an RTL-only project with the default attempt and top.
+FAKE_VIVADO = """\
+#!/bin/sh
+script=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -source) script="$2"; shift ;;
+  esac
+  shift
+done
+if [ -n "$FAKE_CALLS" ]; then
+  printf '%s\\n' "$script" >> "$FAKE_CALLS"
+fi
+if [ -n "$FAKE_FAIL_PATTERN" ]; then
+  case "$script" in
+    *"$FAKE_FAIL_PATTERN"*)
+      echo "fake vivado: failing by design ($FAKE_FAIL_PATTERN)" >&2
+      exit 1 ;;
+  esac
+fi
+if [ -n "$FAKE_TOUCH_ALL" ]; then
+  root="${script%/scripts/*}"
+  proj=$(basename "$root")
+  mkdir -p "$root/project" "$root/synth" "$root/opt" "$root/attempts/default"
+  : > "$root/project/$proj.xpr"
+  : > "$root/synth/synth.dcp"
+  : > "$root/opt/opt.dcp"
+  : > "$root/attempts/default/place.dcp"
+  : > "$root/attempts/default/route.dcp"
+  : > "$root/attempts/default/top.bit"
+fi
+exit 0
+"""
+
+
+class ConsumerCmdBase(unittest.TestCase):
+    """A consumer with a Makefile that includes dutchman.mk the documented way."""
+
+    folder_name = "consumer"
+    default_project = "alpha"
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        self._tmp = tempfile.mkdtemp(prefix="dutchman-consumer-cmd-")
+        self.addCleanup(shutil.rmtree, self._tmp, ignore_errors=True)
+        self.root = os.path.join(self._tmp, self.folder_name)
+        os.makedirs(self.root)
+        # Dutchman as the consumer's submodule: dutchman.mk and dutchman.py
+        # resolve through this link, as in examples/zybo_demo.
+        os.symlink(REPO, os.path.join(self.root, "dutchman"))
+        self.write("Makefile", f"""
+HERE := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
+DUTCHMAN_PROJECTS := prj/*
+DUTCHMAN_DEFAULT_PROJECT := {self.default_project}
+include $(HERE)dutchman/dutchman.mk
+""")
+        # Tools live outside the consumer root so discovery never sees them.
+        self.bin = os.path.join(self._tmp, "bin")
+        os.makedirs(self.bin)
+        self.argv_log = os.path.join(self._tmp, "argv.log")
+        self.calls_file = os.path.join(self._tmp, "vivado-calls")
+        self.fake_vivado = self._write_exe("fake-vivado", FAKE_VIVADO)
+        self.recorder = self._write_exe(
+            "recording-python", RECORDING_PYTHON.replace("__PYTHON__", sys.executable))
+
+    def write(self, rel, text):
+        path = os.path.join(self.root, rel)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return path
+
+    def _write_exe(self, name, text):
+        path = os.path.join(self.bin, name)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(path, 0o755)
+        return path
+
+    def project(self, name, folder=None, extra="", config=None):
+        """One consumer manifest plus its sources; returns the manifest path."""
+        folder = folder or os.path.join("prj", name)
+        for f in ("rtl/top.v", "c/a.xdc"):
+            self.write(os.path.join(folder, f), "// test\n")
+        text = config if config is not None else MINIMAL.replace(
+            'name = "demo"', f'name = "{name}"')
+        return self.write(os.path.join(folder, "dutchman.toml"), text + extra)
+
+    def manifest(self, name):
+        return MINIMAL.replace('name = "demo"', f'name = "{name}"')
+
+    def run_make(self, *args, env=None, cwd=None):
+        environ = dict(os.environ)
+        environ.update({
+            "DUTCHMAN_PYTHON": self.recorder,
+            "DUTCHMAN_VIVADO_2026_2": self.fake_vivado,
+            "FAKE_CALLS": self.calls_file,
+            "DUTCHMAN_ARGV_LOG": self.argv_log,
+        })
+        environ.update(env or {})
+        return subprocess.run(["make", "--no-print-directory", *args],
+                              cwd=cwd or self._tmp, capture_output=True,
+                              text=True, env=environ, timeout=120)
+
+    def build(self, project):
+        return os.path.join(self.root, "build", project)
+
+    def argv_lines(self):
+        """Every recorded dutchman.py invocation as a list of arguments."""
+        if not os.path.exists(self.argv_log):
+            return []
+        with open(self.argv_log, encoding="utf-8") as f:
+            return [line.rstrip("\n").split("\t")[1:] for line in f if line.startswith("argv")]
+
+    def vivado_calls(self):
+        if not os.path.exists(self.calls_file):
+            return []
+        with open(self.calls_file, encoding="utf-8") as f:
+            return [line.rstrip("\n") for line in f if line.strip()]
+
+    def assert_preflight_failure(self, proc, needle):
+        """A failed selection must name the problem and launch no tool."""
+        self.assertNotEqual(proc.returncode, 0, proc.stdout)
+        combined = proc.stdout + proc.stderr
+        self.assertIn(needle, combined)
+        self.assertEqual(self.vivado_calls(), [])
+
+
+class PlainPathTests(ConsumerCmdBase):
+    """The consumer contract, with and without `make -C`/`-f`, plain paths."""
+
+    def test_make_C_lists_projects_and_captures_argv(self):
+        self.project("alpha")
+        self.project("beta")
+        proc = self.run_make("-C", self.root, "list")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("alpha", proc.stdout)
+        self.assertIn("beta", proc.stdout)
+        self.assertEqual(self.vivado_calls(), [])  # inspection launches no tools
+        calls = self.argv_lines()
+        self.assertEqual(len(calls), 1, calls)
+        argv = calls[0]
+        self.assertTrue(argv[0].endswith(os.path.join("dutchman", "dutchman.py")), argv[0])
+        self.assertEqual(argv[1], "list")
+        self.assertEqual(argv[argv.index("--root") + 1], self.root)
+        self.assertEqual(argv[argv.index("--search") + 1], "prj/*")
+        self.assertEqual(argv[argv.index("--project") + 1], "")
+        self.assertEqual(argv[argv.index("--default-project") + 1], "alpha")
+
+    def test_make_external_f_plain_path(self):
+        self.project("alpha")
+        self.project("beta")
+        proc = self.run_make("-f", os.path.join(self.root, "Makefile"), "list",
+                             cwd=self._tmp)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("alpha", proc.stdout)
+        self.assertIn("beta", proc.stdout)
+        self.assertEqual(self.vivado_calls(), [])
+
+    def test_default_project_is_selected(self):
+        self.project("alpha")
+        self.project("beta")
+        proc = self.run_make("-C", self.root, "generate")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(self.build("alpha"),
+                                                    "scripts", "project.tcl")))
+        self.assertTrue(os.path.isfile(os.path.join(self.build("alpha"),
+                                                    "scripts", "default", "hw.tcl")))
+        self.assertFalse(os.path.exists(self.build("beta")),
+                         "only the default project may be built")
+        argv = self.argv_lines()[-1]
+        self.assertEqual(argv[1], "generate")
+        self.assertEqual(argv[argv.index("--project") + 1], "")
+        self.assertEqual(argv[argv.index("--default-project") + 1], "alpha")
+
+    def test_duplicate_names_fail_before_any_tool(self):
+        self.project("demo", folder="prj/a")
+        self.project("demo", folder="prj/b")
+        proc = self.run_make("-C", self.root, "generate", "PROJECT=all")
+        self.assert_preflight_failure(proc, "Two projects are both named 'demo'")
+        self.assertIn(os.path.join("prj", "a", "dutchman.toml"), proc.stdout + proc.stderr)
+        self.assertIn(os.path.join("prj", "b", "dutchman.toml"), proc.stdout + proc.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.root, "build")))
+
+    def test_malformed_manifest_is_listed(self):
+        # The usage model: `make list` surfaces malformed manifests instead of
+        # dying on them, and never runs tools.
+        self.project("alpha")
+        self.project("beta", extra="\nbogus = 1\n")
+        proc = self.run_make("-C", self.root, "list")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("alpha", proc.stdout)
+        self.assertIn("bogus", proc.stdout + proc.stderr)
+        self.assertIn("beta", proc.stdout + proc.stderr)
+        self.assertEqual(self.vivado_calls(), [])
+
+    def test_unselected_missing_board_repo_does_not_block_selected(self):
+        # The usage model: a missing, unrelated board repo must never block
+        # the selected project.
+        self.project("alpha")
+        self.project("beta", extra='\n[repositories]\nboards = ["../missing-boards"]\n')
+        proc = self.run_make("-C", self.root, "hw", "PROJECT=alpha",
+                             env={"FAKE_TOUCH_ALL": "1"})
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertEqual(self.vivado_calls(),
+                         [os.path.join(self.build("alpha"), "scripts", "default", "hw.tcl")])
+        self.assertTrue(os.path.isfile(os.path.join(self.build("alpha"), "attempts",
+                                                    "default", "top.bit")))
+        self.assertFalse(os.path.exists(self.build("beta")))
+
+    def test_all_with_broken_manifest_is_preflight_failure(self):
+        # PROJECT=all validates the whole selection before any tool starts.
+        self.project("alpha")
+        self.project("beta", extra="\nbogus = 1\n")
+        proc = self.run_make("-C", self.root, "hw", "PROJECT=all",
+                             env={"FAKE_TOUCH_ALL": "1"})
+        self.assert_preflight_failure(proc, "bogus")
+        self.assertFalse(os.path.exists(self.build("alpha")))
+        self.assertFalse(os.path.exists(self.build("beta")))
+
+    def test_all_stops_on_first_build_failure(self):
+        # Name order, stop on the first build failure: alpha fails in the tool,
+        # so zeta must never launch.
+        self.project("alpha")
+        self.project("zeta")
+        proc = self.run_make("-C", self.root, "hw", "PROJECT=all",
+                             env={"FAKE_TOUCH_ALL": "1", "FAKE_FAIL_PATTERN": "alpha"})
+        self.assertNotEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("alpha", proc.stdout + proc.stderr)
+        self.assertIn("FAILED", proc.stdout + proc.stderr)
+        self.assertEqual(self.vivado_calls(),
+                         [os.path.join(self.build("alpha"), "scripts", "default", "hw.tcl")])
+        self.assertFalse(os.path.exists(self.build("zeta")))
+
+
+class SpacePathTests(ConsumerCmdBase):
+    """The same invocations under a consumer path with spaces (usage model:
+    'The same invocation must work from another folder with make -C or
+    make -f, including consumer paths with spaces.')"""
+
+    folder_name = "consumer with spaces"
+
+    def test_make_C_path_with_spaces(self):
+        self.project("alpha")
+        self.project("beta")
+        proc = self.run_make("-C", self.root, "list")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("alpha", proc.stdout)
+        self.assertIn("beta", proc.stdout)
+        self.assertEqual(self.vivado_calls(), [])
+
+    def test_make_external_f_path_with_spaces(self):
+        self.project("alpha")
+        self.project("beta")
+        proc = self.run_make("-f", os.path.join(self.root, "Makefile"), "list",
+                             cwd=self._tmp)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("alpha", proc.stdout)
+        self.assertIn("beta", proc.stdout)
+        self.assertEqual(self.vivado_calls(), [])
+
+    def test_make_C_path_with_spaces_builds_selected_project(self):
+        self.project("alpha")
+        self.project("beta")
+        proc = self.run_make("-C", self.root, "generate", "PROJECT=beta")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertTrue(os.path.isfile(os.path.join(self.build("beta"),
+                                                    "scripts", "project.tcl")))
+        self.assertFalse(os.path.exists(self.build("alpha")))
+
+
+if __name__ == "__main__":
+    unittest.main()
