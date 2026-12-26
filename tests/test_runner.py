@@ -1,92 +1,573 @@
+"""Sessions, stage evidence and explicit-stage prerequisites, with a fake Vivado.
+
+Every case runs in a throwaway consumer whose path has spaces and a dollar
+sign, and needs no Xilinx tools.
+"""
+
 import io
 import os
-import stat
+import shlex
 import subprocess
 import sys
 import textwrap
 import unittest
+from pathlib import Path
+from unittest import mock
 
-from dutchman import cli
-from dutchman.adapters import adapter_for
+from dutchman import cli, runner
 from dutchman.config import load_project
-from dutchman.errors import DutchmanError
-from dutchman.generate import StageScript
+from dutchman.evidence import CURRENT, FAILED_STATUS, MISSING, RUNNING_STATUS, STALE, stage_status, store
+from dutchman.generate import required_products
 from dutchman.layout import Layout
-from dutchman.runner import ProjectLock, failed_stage, run_stage
+from dutchman.results import FAILED, SUCCESS
+from dutchman.runner import ProjectLock, session_progress
 
-from helpers import EXAMPLES, MINIMAL, REPO, TempConsumer
+from helpers import (EXAMPLES, FAKE_MARKERS, MINIMAL, REPO, TempConsumer, driver_sources,
+                     record_chain, record_success)
 
-# A fake vivado: writes its -log, touches FAKE_TOUCH files, exits FAKE_RC.
+# A fake vivado. It records the driver it ran, copies the driver's markers to
+# its -log (see helpers.FAKE_MARKERS), appends FAKE_LOG_TEXT, writes "x" to each
+# path listed in the file FAKE_TOUCH, writes each path in FAKE_EMPTY empty and
+# exits FAKE_RC, or 1 when the driver's file name is FAKE_FAIL_DRIVER.
 FAKE = textwrap.dedent("""\
     #!/bin/sh
     log=""; script=""
     while [ $# -gt 0 ]; do
       case "$1" in -log) log="$2"; shift;; -source) script="$2"; shift;; esac; shift
     done
-    echo "fake vivado ran $script display=${DISPLAY:-unset}" > "$log"
-    [ -n "$FAKE_LOG_TEXT" ] && printf "$FAKE_LOG_TEXT" >> "$log"
-    [ -n "$FAKE_CALLS" ] && echo "$script" >> "$FAKE_CALLS"
-    for f in $FAKE_TOUCH; do mkdir -p "$(dirname "$f")"; : > "$f"; done
+    [ -n "$FAKE_CALLS" ] && printf '%s\\n' "$script" >> "$FAKE_CALLS"
+    """) + FAKE_MARKERS + textwrap.dedent("""\
+    echo "fake vivado ran display=${DISPLAY:-unset}" >> "$log"
+    [ -n "$FAKE_LOG_TEXT" ] && printf '%s\\n' "$FAKE_LOG_TEXT" >> "$log"
+    if [ -n "$FAKE_TOUCH" ]; then
+      while IFS= read -r f; do mkdir -p "$(dirname "$f")"; echo x > "$f"; done < "$FAKE_TOUCH"
+    fi
+    if [ -n "$FAKE_EMPTY" ]; then
+      while IFS= read -r f; do mkdir -p "$(dirname "$f")"; : > "$f"; done < "$FAKE_EMPTY"
+    fi
+    case "$script" in *"/$FAKE_FAIL_DRIVER") exit 1 ;; esac
     exit ${FAKE_RC:-0}
     """)
 
 
-class RunnerTests(TempConsumer):
+class SessionCase(TempConsumer):
+    folder_name = "my consumer $x"
+
     def setUp(self):
         super().setUp()
         self.p = load_project(self.project())
         self.layout = Layout(os.path.join(self.root, "build"), self.p)
-        self.exe = os.path.join(self.root, "bin", "vivado")
+        self.exe = os.path.join(self._tmp, "bin", "vivado")
         os.makedirs(os.path.dirname(self.exe))
-        with open(self.exe, "w") as f:
-            f.write(FAKE)
-        os.chmod(self.exe, os.stat(self.exe).st_mode | stat.S_IXUSR)
-        self.out_file = self.layout.checkpoint("opt")
-        self.script = StageScript("opt", self.layout.script("opt"), "", (), (self.out_file,))
-        os.makedirs(os.path.dirname(self.script.path))
-        open(self.script.path, "w").close()
+        Path(self.exe).write_text(FAKE)
+        os.chmod(self.exe, 0o755)
+        self.calls = os.path.join(self._tmp, "calls")
 
-    def run_it(self, **env):
-        environ = dict(os.environ, DISPLAY=":0", **env)
-        buf = io.StringIO()
-        with ProjectLock(self.layout.lock, self.p.name):
-            r = run_stage(self.script, self.layout, self.exe, adapter_for("2026.2"), out=buf, environ=environ)
-        return r, buf.getvalue()
+    def products(self, *stages, but=()):
+        return [p for st in stages for _, p in required_products(self.layout, st) if p not in but]
 
-    def test_success_needs_outputs(self):
-        r, _ = self.run_it(FAKE_TOUCH=self.out_file)
-        self.assertTrue(r.ok)
-        with open(r.log) as f:
-            self.assertIn("display=unset", f.read())
+    def listing(self, name, paths):
+        path = os.path.join(self._tmp, name)
+        Path(path).write_text("".join(p + "\n" for p in paths))
+        return path
 
-    def test_nonzero_exit_fails_and_prints_rerun(self):
-        r, text = self.run_it(FAKE_RC="1", FAKE_TOUCH=self.out_file)
-        self.assertFalse(r.ok)
-        self.assertIn("FAILED (exit status 1)", text)
-        self.assertIn("rerun:  cd ", text)
-        self.assertIn(self.layout.log("opt"), text)
+    def main(self, *args, touch=(), empty=(), **fake):
+        environ = dict(os.environ, DUTCHMAN_VIVADO_2026_2=self.exe, FAKE_CALLS=self.calls,
+                       DISPLAY=":0")
+        environ.pop("FAKE_STOP_AT", None)
+        if touch:
+            environ["FAKE_TOUCH"] = self.listing("touch", touch)
+        if empty:
+            environ["FAKE_EMPTY"] = self.listing("empty", empty)
+        environ.update({f"FAKE_{k.upper()}": str(v) for k, v in fake.items()})
+        out, err = io.StringIO(), io.StringIO()
+        old, sys.stderr = sys.stderr, err
+        try:
+            rc = cli.main([*args, "--root", self.root], out=out, environ=environ)
+        finally:
+            sys.stderr = old
+        return rc, out.getvalue(), err.getvalue()
 
-    def test_missing_output_fails_even_with_exit_zero(self):
-        r, text = self.run_it()
-        self.assertFalse(r.ok)
-        self.assertIn("missing outputs", text)
+    def vivado_calls(self):
+        try:
+            return Path(self.calls).read_text().splitlines()
+        except FileNotFoundError:
+            return []
 
-    def test_old_output_removed_before_run(self):
-        os.makedirs(os.path.dirname(self.out_file), exist_ok=True)
-        open(self.out_file, "w").close()
-        r, _ = self.run_it(FAKE_RC="1")
-        self.assertFalse(os.path.exists(self.out_file))
+    def status(self, stage):
+        return stage_status(self.layout, stage)
 
-    def test_chained_failure_names_the_running_stage(self):
-        self.script = StageScript("hw", self.layout.script("hw"), "", (), (self.out_file,))
-        os.makedirs(os.path.dirname(self.script.path), exist_ok=True)
-        open(self.script.path, "w").close()
-        r, text = self.run_it(FAKE_RC="1", FAKE_LOG_TEXT="DUTCHMAN: synth starting\\nDUTCHMAN: synth finished\\n"
-                                                         "DUTCHMAN: opt starting\\nERROR: boom\\n")
-        self.assertFalse(r.ok)
-        self.assertIn("stage:  opt", text)
-        self.assertEqual(failed_stage(r.log), "opt")
+    def latest(self, stage):
+        return store(self.layout, stage).read().latest
 
+    def snapshot(self):
+        return {str(p): (p.read_bytes() if p.is_file() else None)
+                for p in Path(self.root, "build").rglob("*")}
+
+    def assert_replay_line(self, text, stage):
+        line = next(l for l in text.splitlines() if l.strip().startswith("replay:"))
+        argv = shlex.split(line.split("replay:", 1)[1])
+        self.assertEqual(argv[0], "cd")
+        self.assertEqual(argv[2], "&&")
+        self.assertEqual(argv[3], self.exe)
+        self.assertEqual(argv[argv.index("-source") + 1], self.layout.script(stage))
+        replay_log = argv[argv.index("-log") + 1]
+        self.assertNotEqual(os.path.basename(replay_log), f"{stage}.log")
+        return argv
+
+
+class ExplicitStageTests(SessionCase):
+    def test_route_with_current_place_and_phys_opt_disabled_runs_route_alone(self):
+        self.assertFalse(self.p.step("phys_opt").enabled)
+        ids = record_chain(self.layout, "bitstream")
+        rc, out, _ = self.main("route", "--dry-run")
+        self.assertEqual(rc, 0)
+        self.assertIn(f"uses:    place run {ids['place']} (current)", out)
+        self.assertEqual([l.split()[1] for l in out.splitlines() if l.strip().startswith("RUN ")],
+                         ["route"])
+        rc, out, err = self.main("route", touch=self.products("route"))
+        self.assertEqual(rc, 0, out + err)
+        calls = self.vivado_calls()
+        self.assertEqual([os.path.basename(c) for c in calls], ["route.tcl"])
+        self.assertEqual(driver_sources(calls[0]), [self.layout.script("route")])
+        place = self.status("place")
+        self.assertEqual((place.status, place.run_id), (CURRENT, ids["place"]))
+        route = self.latest("route")
+        self.assertEqual(route["state"], SUCCESS)
+        self.assertEqual(route["upstream_run_ids"], {"place": ids["place"]})
+        self.assertEqual(route["effective_inputs"]["session"], "explicit")
+        self.assertEqual(self.status("route").status, CURRENT)
+        # The old bitstream consumed the previous route run: no longer eligible.
+        bit = self.status("bitstream")
+        self.assertEqual(bit.status, STALE)
+        self.assertIn("has since been rerun", bit.reason)
+
+    def test_route_with_phys_opt_enabled_uses_the_phys_opt_result(self):
+        self.p = load_project(self.project(config=MINIMAL + "[phys_opt]\n"
+                                                            "enabled = true\n"))
+        self.layout = Layout(os.path.join(self.root, "build"), self.p)
+        ids = record_chain(self.layout, "phys_opt")
+        rc, out, err = self.main("route", touch=self.products("route"))
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.latest("route")["upstream_run_ids"], {"phys_opt": ids["phys_opt"]})
+        # A place rerun makes phys_opt, and so route, ineligible.
+        record_success(self.layout, "place", content=b"new place\n")
+        rc, out, err = self.main("route", "--dry-run")
+        self.assertEqual(rc, 2)
+        self.assertIn("route needs a current phys_opt result", out)
+        self.assertIn("place run", out)
+
+    def test_stale_place_blocks_route_without_mutation(self):
+        def changed_place():
+            Path(self.layout.checkpoint("place")).write_bytes(b"replaced by hand\n")
+
+        def failed_place():
+            results = store(self.layout, "place")
+            run = results.start(effective_inputs={}, producer={"tool": "test"},
+                                upstream_run_ids={"opt": self.latest("opt")["run_id"]}, git={})
+            results.finish(run, state=FAILED, outputs={}, metrics={}, evidence_paths={})
+
+        def interrupted_place():
+            store(self.layout, "place").start(
+                effective_inputs={}, producer={"tool": "test"},
+                upstream_run_ids={"opt": self.latest("opt")["run_id"]}, git={})
+
+        def opt_rerun():
+            record_success(self.layout, "opt", content=b"new opt\n")
+
+        def corrupt_place():
+            Path(store(self.layout, "place").path).write_text("{not json")
+
+        def unrecorded_place():
+            os.remove(store(self.layout, "place").path)
+
+        cases = {"changed checkpoint": (changed_place, STALE, "changed since the run"),
+                 "failed rerun": (failed_place, FAILED_STATUS, "failed"),
+                 "interrupted rerun": (interrupted_place, RUNNING_STATUS, "interrupted"),
+                 "upstream rerun": (opt_rerun, STALE, "has since been rerun"),
+                 "no evidence": (unrecorded_place, MISSING, "no recorded result"),
+                 "corrupt evidence": (corrupt_place, STALE, "evidence is corrupt")}
+        for name, (spoil, status, reason) in cases.items():
+            with self.subTest(name):
+                record_chain(self.layout, "bitstream")
+                spoil()
+                self.assertEqual(self.status("place").status, status)
+                before = self.snapshot()
+                for dry in ((), ("--dry-run",)):
+                    rc, out, err = self.main("route", *dry, touch=self.products("route"))
+                    self.assertEqual(rc, 2, out + err)
+                    self.assertIn("route needs a current place result", out + err)
+                    self.assertIn(reason, out + err)
+                    self.assertIn("make place PROJECT=demo", out + err)
+                    self.assertEqual(self.snapshot(), before)
+                    self.assertEqual(self.vivado_calls(), [])
+
+    def test_crash_after_route_dcp_leaves_place_current_route_failed_bit_ineligible(self):
+        ids = record_chain(self.layout, "bitstream")
+        rc, out, err = self.main("route", touch=[self.layout.checkpoint("route")],
+                                 stop_at="route", rc=1)
+        self.assertEqual(rc, 1, out + err)
+        self.assertEqual((self.status("place").status, self.status("place").run_id),
+                         (CURRENT, ids["place"]))
+        self.assertEqual(self.status("route").status, FAILED_STATUS)
+        self.assertEqual(self.status("bitstream").status, STALE)
+        # The failed route's checkpoint is there for diagnosis only.
+        self.assertTrue(os.path.isfile(self.layout.checkpoint("route")))
+        history = store(self.layout, "route").read()
+        self.assertEqual([r["state"] for r in history.records], [SUCCESS, FAILED])
+        self.assertEqual(history.last_success["run_id"], ids["route"])
+        # The failure names the stage, its log, its script and a replay.
+        self.assertIn("route FAILED (the session stopped during route (exit status 1))", out)
+        log = next(l.split("log:", 1)[1].strip() for l in out.splitlines()
+                   if l.strip().startswith("log:") and "FAILED" not in l)
+        self.assertTrue(log.startswith(os.path.join(self.layout.root, "logs") + os.sep))
+        self.assertTrue(os.path.isfile(log))
+        self.assertIn(f"script: {self.layout.script('route')}", out)
+        self.assert_replay_line(out, "route")
+        # bit is blocked until route succeeds again; route itself may rerun.
+        rc, out, err = self.main("bit", touch=self.products("bitstream"))
+        self.assertEqual(rc, 2)
+        self.assertIn("bitstream needs a current route result", err)
+        self.assertIn("failed", err)
+        rc, out, err = self.main("route", "--dry-run")
+        self.assertEqual(rc, 0, err)
+
+    def test_zero_exit_with_absent_or_empty_report_fails_the_producer(self):
+        drc = self.layout.report("route", "drc")
+        for name, kw, why in (("absent", dict(touch=self.products("route", but=(drc,))),
+                               "was not written"),
+                              ("empty", dict(touch=self.products("route", but=(drc,)),
+                                             empty=[drc]), "is empty")):
+            with self.subTest(name):
+                record_chain(self.layout, "place")
+                rc, out, err = self.main("route", **kw)
+                self.assertEqual(rc, 1, out + err)
+                self.assertIn(f"required product {drc} {why}", out)
+                self.assertEqual(self.status("route").status, FAILED_STATUS)
+                self.assertEqual(self.status("place").status, CURRENT)
+
+    def test_hook_failure_fails_the_stage_even_with_every_product_written(self):
+        record_chain(self.layout, "place")
+        rc, out, err = self.main("route", touch=self.products("route"), stop_at="route", rc=1,
+                                 log_text="ERROR: [Common 17-39] 'source' failed: route.post hook")
+        self.assertEqual(rc, 1)
+        self.assertEqual(self.latest("route")["state"], FAILED)
+        self.assertEqual(self.latest("route")["outputs"], {})
+
+    def test_nonzero_exit_after_the_stage_marker_still_fails(self):
+        record_chain(self.layout, "place")
+        rc, out, _ = self.main("route", touch=self.products("route"), rc=3)
+        self.assertEqual(rc, 1)
+        self.assertIn("exit status 3 after the stage's own Tcl finished", out)
+        self.assertEqual(self.status("route").status, FAILED_STATUS)
+
+    def test_interrupted_session_records_failure_and_kills_nothing_else(self):
+        ids = record_chain(self.layout, "place")
+        real_run = subprocess.run
+
+        def interrupt_vivado(argv, *args, **kwargs):
+            if argv[0] == self.exe:
+                raise KeyboardInterrupt
+            return real_run(argv, *args, **kwargs)
+
+        with mock.patch.object(runner.subprocess, "run", side_effect=interrupt_vivado):
+            with self.assertRaises(KeyboardInterrupt):
+                self.main("route")
+        self.assertEqual(self.latest("route")["state"], FAILED)
+        self.assertEqual(self.status("place").run_id, ids["place"])
+        self.assertEqual(self.status("place").status, CURRENT)
+
+    def test_hard_kill_leaves_running_record_that_is_never_current(self):
+        record_chain(self.layout, "route")
+        # A writer killed outright never finishes its record.
+        store(self.layout, "route").start(
+            effective_inputs={}, producer={"tool": "test"},
+            upstream_run_ids={"place": self.latest("place")["run_id"]}, git={})
+        self.assertEqual(self.status("route").status, RUNNING_STATUS)
+        rc, _, err = self.main("bit")
+        self.assertEqual(rc, 2)
+        self.assertIn("interrupted", err)
+        # The next route run retires the abandoned record as failed.
+        rc, out, err = self.main("route", touch=self.products("route"))
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual([r["state"] for r in store(self.layout, "route").read().records],
+                         [SUCCESS, FAILED, SUCCESS])
+
+    def test_stale_or_foreign_markers_never_certify_a_stage(self):
+        record_chain(self.layout, "place")
+        foreign = ("DUTCHMAN: 20200101-000000-aaaaaa route starting\n"
+                   "DUTCHMAN: 20200101-000000-aaaaaa route complete\n"
+                   "DUTCHMAN: route finished")
+        rc, out, _ = self.main("route", touch=self.products("route"), no_markers=1,
+                               log_text=foreign)
+        self.assertEqual(rc, 1)
+        self.assertIn("no completion marker for this run", out)
+        self.assertEqual(self.status("route").status, FAILED_STATUS)
+
+    def test_manual_replay_never_certifies_a_result(self):
+        record_chain(self.layout, "place")
+        rc, out, _ = self.main("route", touch=[self.layout.checkpoint("route")],
+                               stop_at="route", rc=1)
+        self.assertEqual(rc, 1)
+        argv = self.assert_replay_line(out, "route")
+        line = next(l for l in out.splitlines() if l.strip().startswith("replay:"))
+        env = dict(os.environ, FAKE_TOUCH=self.listing("touch", self.products("route")))
+        proc = subprocess.run(line.split("replay:", 1)[1], shell=True, env=env,
+                              capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(os.path.isfile(argv[argv.index("-log") + 1]))
+        self.assertEqual(self.status("route").status, FAILED_STATUS)
+        rc, _, err = self.main("bit")
+        self.assertEqual(rc, 2)
+        # After a good route, a replay that rewrites its checkpoint makes it stale.
+        rc, out, err = self.main("route", touch=self.products("route"))
+        self.assertEqual(rc, 0, out + err)
+        Path(self.layout.checkpoint("route")).write_bytes(b"replayed\n")
+        self.assertEqual(self.status("route").status, STALE)
+        rc, _, err = self.main("bit")
+        self.assertEqual(rc, 2)
+        self.assertIn("changed since the run", err)
+
+    def test_each_session_has_its_own_log_and_driver(self):
+        record_chain(self.layout, "place")
+        logs = []
+        for _ in range(2):
+            rc, out, err = self.main("route", touch=self.products("route"))
+            self.assertEqual(rc, 0, out + err)
+            logs.append(next(l.split("log:", 1)[1].strip() for l in out.splitlines()
+                             if l.strip().startswith("log:")))
+        self.assertNotEqual(logs[0], logs[1])
+        self.assertNotEqual(os.path.dirname(logs[0]), os.path.dirname(logs[1]))
+        first = Path(logs[0]).read_text()
+        self.assertIn(os.path.basename(os.path.dirname(logs[0])), first)
+        self.assertNotIn(os.path.basename(os.path.dirname(logs[1])), first)
+        calls = self.vivado_calls()
+        self.assertEqual(len(set(calls)), 2)
+
+    def test_success_record_keeps_logs_reports_and_identities(self):
+        ids = record_chain(self.layout, "place")
+        rc, out, err = self.main("route", touch=self.products("route"))
+        self.assertEqual(rc, 0, out + err)
+        record = self.latest("route")
+        self.assertEqual(set(record["outputs"]),
+                         {k for k, _ in required_products(self.layout, "route")})
+        self.assertEqual(record["producer"]["executable"], self.exe)
+        self.assertEqual(record["upstream_run_ids"], {"place": ids["place"]})
+        for name in ("log", "driver", "script", "report_timing", "report_drc"):
+            path = record["evidence_paths"][name]
+            self.assertTrue(path.startswith(str(store(self.layout, "route").path.parent)), name)
+            self.assertTrue(os.path.isfile(path), name)
+        self.assertIn(record["run_id"], record["evidence_paths"]["log"])
+
+
+class SingleSessionTests(SessionCase):
+    def test_chain_verifies_each_stage_independently(self):
+        timing = self.layout.report("place", "timing")
+        stages = ("project", "synth", "opt", "place", "route", "bitstream")
+        rc, out, err = self.main("hw", touch=self.products(*stages, but=(timing,)))
+        self.assertEqual(rc, 1, out + err)
+        self.assertEqual([os.path.basename(c) for c in self.vivado_calls()], ["hw.tcl"])
+        for st in ("project", "synth", "opt"):
+            self.assertEqual(self.status(st).status, CURRENT, st)
+        for st in ("place", "route", "bitstream"):
+            self.assertEqual(self.latest(st)["state"], FAILED, st)
+        self.assertIn(f"hw FAILED at place (required product {timing} was not written)", out)
+        self.assertIn("verified before the failure: project, synth, opt", out)
+        self.assertIn("stage:  place", out)
+        self.assert_replay_line(out, "place")
+        # Only verified predecessors survive: route and bitstream had their markers
+        # and products, but their predecessor failed, so neither is current.
+        for st in ("route", "bitstream"):
+            self.assertTrue(os.path.isfile(self.layout.checkpoint("route")))
+            self.assertEqual(self.status(st).status, FAILED_STATUS, st)
+
+    def test_session_stopping_during_route_keeps_earlier_stages(self):
+        stages = ("project", "synth", "opt", "place")
+        rc, out, _ = self.main("hw", touch=self.products(*stages) + [self.layout.checkpoint("route")],
+                               stop_at="route", rc=1)
+        self.assertEqual(rc, 1)
+        ids = {st: self.status(st) for st in stages}
+        self.assertTrue(all(s.current for s in ids.values()), ids)
+        self.assertEqual(self.status("route").status, FAILED_STATUS)
+        self.assertEqual(self.status("bitstream").status, FAILED_STATUS)
+        rc, _, err = self.main("bit")
+        self.assertEqual(rc, 2)
+        # route resumes from the verified place without repeating earlier stages.
+        open(self.calls, "w").close()
+        rc, out, err = self.main("route", touch=self.products("route"))
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(driver_sources(self.vivado_calls()[0]), [self.layout.script("route")])
+        self.assertEqual(self.latest("route")["upstream_run_ids"],
+                         {"place": ids["place"].run_id})
+
+    def test_successful_chain_links_every_stage_to_its_predecessor(self):
+        stages = ("project", "synth", "opt", "place", "route", "bitstream")
+        rc, out, err = self.main("hw", touch=self.products(*stages))
+        self.assertEqual(rc, 0, out + err)
+        previous = None
+        for st in stages:
+            record = self.latest(st)
+            self.assertEqual(record["state"], SUCCESS, st)
+            self.assertEqual(record["effective_inputs"]["session"], "single")
+            self.assertEqual(record["upstream_run_ids"], {previous: self.latest(previous)["run_id"]}
+                             if previous else {})
+            self.assertEqual(self.status(st).status, CURRENT, st)
+            previous = st
+        logs = {self.latest(st)["effective_inputs"]["driver"] for st in stages}
+        self.assertEqual(len(logs), 1)
+
+    def test_exit_failure_after_every_marker_fails_only_the_last_stage(self):
+        stages = ("project", "synth", "opt", "place", "route", "bitstream")
+        rc, out, _ = self.main("hw", touch=self.products(*stages), rc=1)
+        self.assertEqual(rc, 1)
+        for st in stages[:-1]:
+            self.assertEqual(self.status(st).status, CURRENT, st)
+        self.assertEqual(self.status("bitstream").status, FAILED_STATUS)
+
+    def test_per_stage_sessions_share_a_run_folder_with_one_log_each(self):
+        self.p = load_project(self.project(config=MINIMAL + '[build]\nhw_session = "per_stage"\n'))
+        self.layout = Layout(os.path.join(self.root, "build"), self.p)
+        stages = ("project", "synth", "opt", "place", "route", "bitstream")
+        rc, out, err = self.main("hw", touch=self.products(*stages))
+        self.assertEqual(rc, 0, out + err)
+        calls = self.vivado_calls()
+        self.assertEqual([os.path.basename(c) for c in calls], [f"{s}.tcl" for s in stages])
+        self.assertEqual(len({os.path.dirname(c) for c in calls}), 1)
+        logs = sorted(os.listdir(os.path.dirname(self.latest("route")["evidence_paths"]["log"])))
+        run_logs = os.path.join(self.layout.root, "logs",
+                                os.path.basename(os.path.dirname(calls[0])))
+        self.assertEqual(sorted(f for f in os.listdir(run_logs) if f.endswith(".log")),
+                         sorted(f"{s}.log" for s in stages))
+        self.assertTrue(logs)
+        for st in stages:
+            self.assertEqual(self.latest(st)["effective_inputs"]["session"], "per_stage")
+            self.assertEqual(self.status(st).status, CURRENT, st)
+
+
+class TargetRecordTests(SessionCase):
+    """A stage that would run must have records that can accept a new run."""
+
+    SPOIL = {"corrupt": ("{not json", "evidence", "is corrupt"),
+             "unknown_schema": ('{"schema": 99}\n', "evidence", "is unknown schema")}
+
+    def spoil(self, stage, kind):
+        Path(store(self.layout, stage).path).write_text(self.SPOIL[kind][0])
+
+    def test_corrupt_or_unknown_target_records_block_preview_and_execution(self):
+        stages = ("project", "synth", "opt", "place", "route", "bitstream")
+        for form in (("route",), ("hw",)):
+            for kind in self.SPOIL:
+                with self.subTest(form=form, kind=kind):
+                    record_chain(self.layout, "bitstream")
+                    self.spoil("route", kind)
+                    before = self.snapshot()
+                    for dry in (("--dry-run",), ()):
+                        rc, out, err = self.main(*form, *dry, touch=self.products(*stages))
+                        self.assertEqual(rc, 2, out + err)
+                        self.assertIn(f"route evidence {store(self.layout, 'route').path} "
+                                      f"{self.SPOIL[kind][2]}", out + err)
+                        self.assertIn("fresh build root", out + err)
+                        self.assertEqual(self.snapshot(), before)
+                        self.assertEqual(self.vivado_calls(), [])
+                    os.remove(store(self.layout, "route").path)
+
+    def test_runner_refuses_spoiled_records_before_any_write(self):
+        from dutchman.adapters import adapter_for
+        from dutchman.generate import generate_all
+        from dutchman.workspace import workspace_writer
+        for kind in self.SPOIL:
+            with self.subTest(kind):
+                record_chain(self.layout, "bitstream")
+                self.spoil("route", kind)
+                before = self.snapshot()
+                with workspace_writer(os.path.dirname(self.layout.root), self.p) as ws:
+                    with self.assertRaisesRegex(runner.DutchmanError, "Nothing was run"):
+                        runner.run_session(self.layout, ws, "20261226-000000-abcdef",
+                                           generate_all(self.layout), chain=True,
+                                           vivado=self.exe, adapter=adapter_for("2026.2"),
+                                           mode="single", out=io.StringIO())
+                self.assertEqual(self.snapshot(), before)
+                self.assertEqual(self.vivado_calls(), [])
+                os.remove(store(self.layout, "route").path)
+
+    def test_empty_products_are_never_current_even_when_mutable(self):
+        record_success(self.layout, "project", content=b"")
+        status = self.status("project")
+        self.assertEqual(status.status, STALE)
+        self.assertIn("is empty", status.reason)
+        rc, out, _ = self.main("synth", "--dry-run")
+        self.assertEqual(rc, 2)
+        self.assertIn("synth needs a current project result", out)
+
+    def test_missing_input_still_explains_the_predecessor_record(self):
+        record_chain(self.layout, "place")
+        results = store(self.layout, "place")
+        run = results.start(effective_inputs={}, producer={"tool": "test"},
+                            upstream_run_ids={"opt": self.latest("opt")["run_id"]}, git={})
+        results.finish(run, state=FAILED, outputs={}, metrics={}, evidence_paths={})
+        os.remove(self.layout.checkpoint("place"))
+        before = self.snapshot()
+        rc, out, err = self.main("route")
+        self.assertEqual(rc, 2)
+        self.assertIn("which does not exist", err)
+        self.assertIn(f"Its record says the last place run {run.run_id} failed", err)
+        self.assertIn("make place PROJECT=demo", err)
+        self.assertEqual(self.snapshot(), before)
+        self.assertEqual(self.vivado_calls(), [])
+
+
+class PerStageCrashTests(SessionCase):
+    def test_crash_after_route_dcp_in_per_stage_hw(self):
+        self.p = load_project(self.project(config=MINIMAL + '[build]\nhw_session = "per_stage"\n'))
+        self.layout = Layout(os.path.join(self.root, "build"), self.p)
+        early = ("project", "synth", "opt", "place")
+        rc, out, _ = self.main("hw", touch=self.products(*early) + [self.layout.checkpoint("route")],
+                               fail_driver="route.tcl")
+        self.assertEqual(rc, 1)
+        self.assertEqual([os.path.basename(c) for c in self.vivado_calls()],
+                         [f"{s}.tcl" for s in early + ("route",)])
+        place = self.status("place")
+        self.assertEqual(place.status, CURRENT)
+        self.assertEqual(self.latest("route")["upstream_run_ids"], {"place": place.run_id})
+        self.assertEqual([r["state"] for r in store(self.layout, "route").read().records], [FAILED])
+        self.assertIn("route FAILED", out)
+        # bit never started and is not eligible.
+        self.assertEqual(self.status("bitstream").status, MISSING)
+        rc, _, err = self.main("bit")
+        self.assertEqual(rc, 2)
+        self.assertIn("route", err)
+        # route reruns alone from the same verified place.
+        open(self.calls, "w").close()
+        rc, out, err = self.main("route", touch=self.products("route"))
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.status("place").run_id, place.run_id)
+        self.assertEqual([r["state"] for r in store(self.layout, "route").read().records],
+                         [FAILED, SUCCESS])
+        self.assertEqual(self.latest("route")["upstream_run_ids"], {"place": place.run_id})
+
+
+class ProgressTests(unittest.TestCase):
+    def log(self, text):
+        import tempfile
+        f = tempfile.NamedTemporaryFile("w", delete=False, suffix=".log")
+        f.write(text)
+        f.close()
+        self.addCleanup(os.remove, f.name)
+        return f.name
+
+    def test_markers_must_belong_to_the_run_and_follow_the_order(self):
+        run = "20261226-000000-abcdef"
+        log = self.log(f"DUTCHMAN: other opt starting\n"
+                       f"DUTCHMAN: {run} opt starting\nDUTCHMAN: opt finished\n"
+                       f"DUTCHMAN: {run} opt complete\n"
+                       f"DUTCHMAN: {run} route starting\n"     # place skipped: stop here
+                       f"DUTCHMAN: {run} place starting\n")
+        self.assertEqual(session_progress(log, run, ["opt", "place", "route"]),
+                         (["opt"], ["opt"]))
+        self.assertEqual(session_progress("/nonexistent/log", run, ["opt"]), ([], []))
+
+
+class LockTests(SessionCase):
     def test_second_lock_fails_clearly(self):
         with ProjectLock(self.layout.lock, self.p.name):
             code = ("import sys; sys.path.insert(0, %r)\n"
@@ -97,6 +578,12 @@ class RunnerTests(TempConsumer):
             proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
         self.assertEqual(proc.returncode, 3)
         self.assertIn("Another build of 'demo' is running", proc.stdout)
+
+    def test_tool_runs_without_display(self):
+        record_chain(self.layout, "place")
+        rc, out, err = self.main("route", touch=self.products("route"))
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("display=unset", Path(self.latest("route")["evidence_paths"]["log"]).read_text())
 
 
 class CliTests(TempConsumer):
@@ -125,6 +612,7 @@ class CliTests(TempConsumer):
         self.assertEqual(rc, 0)
         self.assertTrue(os.path.isfile(os.path.join(self.root, "build/alpha/scripts/project.tcl")))
         self.assertTrue(os.path.isfile(os.path.join(self.root, "build/beta/scripts/route.tcl")))
+        self.assertFalse(os.path.exists(os.path.join(self.root, "build/alpha/scripts/hw.tcl")))
 
     def test_later_phase_commands_say_so(self):
         rc, _, err = self.main("status")
@@ -166,7 +654,7 @@ class CliTests(TempConsumer):
         rc, calls, out = self.calls_for_hw("alpha")
         self.assertEqual(rc, 1)  # the fake writes no outputs
         self.assertEqual(calls, ["hw.tcl"])
-        self.assertIn("alpha: hw FAILED (missing outputs", out)
+        self.assertIn("alpha: hw FAILED at project (required product", out)
 
     def test_hw_per_stage_runs_a_process_per_stage(self):
         self.project("prj/c", MINIMAL.replace('"demo"', '"gamma"') + '[build]\nhw_session = "per_stage"\n')

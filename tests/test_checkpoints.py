@@ -26,7 +26,7 @@ from dutchman.errors import ConfigError, DutchmanError
 from dutchman.generate import generate
 from dutchman.layout import Layout
 from dutchman.request import resolve
-from helpers import MINIMAL, REPO, TempConsumer, fake_dcp
+from helpers import MINIMAL, REPO, TempConsumer, driver_sources, fake_dcp
 from test_requests import RequestCase
 
 TCLSH = shutil.which("tclsh")
@@ -71,11 +71,12 @@ class FlatLayoutTests(RequestCase):
         proc = self.make("hw", f"DUTCHMAN_BUILD_DIR={explore}", env={"FAKE_TOUCH_ALL": "1"})
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         for root in (baseline, explore):
-            for rel in ("place/place.dcp", "route/route.dcp", "bit/top.bit", "scripts/hw.tcl"):
+            for rel in ("place/place.dcp", "route/route.dcp", "bit/top.bit"):
                 self.assertTrue(os.path.isfile(os.path.join(root, "alpha", rel)), (root, rel))
             self.assertFalse(os.path.exists(os.path.join(root, "alpha", "attempts")))
-        self.assertEqual(self.vivado_calls(), [os.path.join(baseline, "alpha", "scripts", "hw.tcl"),
-                                               os.path.join(explore, "alpha", "scripts", "hw.tcl")])
+        calls = self.vivado_calls()
+        self.assertEqual([c.split(os.sep + "alpha" + os.sep)[0] for c in calls], [baseline, explore])
+        self.assertEqual([os.path.basename(c) for c in calls], ["hw.tcl", "hw.tcl"])
         proc = self.make("clean", f"DUTCHMAN_BUILD_DIR={explore}")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertFalse(os.path.exists(os.path.join(explore, "alpha", "place")))
@@ -276,7 +277,8 @@ class DcpInputTests(RequestCase):
                          env={"FAKE_TOUCH_ALL": "1"})
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         script = os.path.join(explore, "alpha", "scripts", "dcp", "place.tcl")
-        self.assertEqual(self.vivado_calls(), [script])
+        self.assertEqual(len(self.vivado_calls()), 1)
+        self.assertEqual(driver_sources(self.vivado_calls()[0]), [script])
         text = Path(script).read_text()
         self.assertIn(f"open_checkpoint {{{opt}}}" if " " in opt else f"open_checkpoint {opt}",
                       text)
@@ -290,8 +292,8 @@ class DcpInputTests(RequestCase):
         # A later explicit stage in the same root uses the result locally.
         proc = self.make("route", f"DUTCHMAN_BUILD_DIR={explore}", env={"FAKE_TOUCH_ALL": "1"})
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual(self.vivado_calls()[-1],
-                         os.path.join(explore, "alpha", "scripts", "route.tcl"))
+        self.assertEqual(driver_sources(self.vivado_calls()[-1]),
+                         [os.path.join(explore, "alpha", "scripts", "route.tcl")])
 
     def environ(self):
         return dict(os.environ, DUTCHMAN_VIVADO_2026_2=self.fake_vivado,

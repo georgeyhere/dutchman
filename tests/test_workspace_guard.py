@@ -16,11 +16,11 @@ from dutchman.config import load_project
 from dutchman.errors import DutchmanError
 from dutchman.layout import Layout
 from dutchman.generate import StageScript
-from dutchman.runner import run_stage
+from dutchman.runner import begin_run, run_session
 from dutchman.workspace import (ABSENT, EMPTY, LOCK, MARKER, OWNED, ProjectLock, _inside,
                                 clean_workspace, inspect_workspace, owned_path,
                                 remove_owned, workspace_writer)
-from helpers import MINIMAL, REPO, TempConsumer
+from helpers import FAKE_MARKERS, MINIMAL, REPO, TempConsumer
 
 HOLDER = """\
 import sys, time, os
@@ -395,7 +395,7 @@ class RemovalTests(GuardBase):
         self.assertFalse(os.path.lexists(self.ws_dir / "alias"))
         self.assertTrue((self.ws_dir / "logs" / "inner" / "keep").is_file())
 
-    def test_run_stage_checks_every_output_before_removing_any(self):
+    def test_run_session_checks_every_output_before_removing_any(self):
         ws = self.populate()
         layout = Layout(str(self.build), self.p)
         inside = self.ws_dir / "synth" / "synth.dcp"
@@ -404,15 +404,17 @@ class RemovalTests(GuardBase):
         outside.write_text("foreign sentinel\n")
         script = StageScript("synth", layout.script("synth"), "", (), (str(inside), str(outside)))
         self.assert_refused_unchanged(
-            lambda: run_stage(script, layout, "vivado", None, workspace=ws), "outside workspace")
+            lambda: run_session(layout, ws, "20261226-000000-abcdef", [script], chain=False,
+                                vivado="vivado", adapter=None, mode="explicit"),
+            "outside workspace")
 
 
-# A fake vivado that writes its -log and touches FAKE_TOUCH.
+# A fake vivado that copies its driver's markers to its -log and writes FAKE_TOUCH.
 FAKE = """#!/bin/sh
-log=""
-while [ $# -gt 0 ]; do case "$1" in -log) log="$2"; shift;; esac; shift; done
-echo ran > "$log"
-for f in $FAKE_TOUCH; do mkdir -p "$(dirname "$f")"; : > "$f"; done
+log=""; script=""
+while [ $# -gt 0 ]; do case "$1" in -log) log="$2"; shift;; -source) script="$2"; shift;; esac; shift; done
+""" + FAKE_MARKERS + """
+for f in $FAKE_TOUCH; do mkdir -p "$(dirname "$f")"; echo new > "$f"; done
 exit 0
 """
 
@@ -433,15 +435,17 @@ class ReviewRegressionTests(GuardBase):
         with workspace_writer(alias, self.p) as ws:
             self.assertEqual(layout.root, ws.root)
             out = layout.checkpoint("opt")
+            reports = " ".join(layout.report("opt", k) for k in ("timing", "utilization"))
             self.write("alias/demo/opt/opt.dcp", "old\n")
             script = StageScript("opt", layout.script("opt"), "", (), (out,))
             Path(script.path).parent.mkdir(parents=True)
             Path(script.path).touch()
-            result = run_stage(script, layout, str(exe), adapter_for("2026.2"),
-                               out=io.StringIO(),
-                               environ=dict(os.environ, FAKE_TOUCH=out), workspace=ws)
+            result = run_session(layout, ws, begin_run(layout, ws), [script], chain=False,
+                                 vivado=str(exe), adapter=adapter_for("2026.2"),
+                                 mode="explicit", out=io.StringIO(),
+                                 environ=dict(os.environ, FAKE_TOUCH=f"{out} {reports}"))
         self.assertTrue(result.ok, result)
-        self.assertEqual((real / "demo" / "opt" / "opt.dcp").read_bytes(), b"")
+        self.assertEqual((real / "demo" / "opt" / "opt.dcp").read_bytes(), b"new\n")
 
     def test_clean_with_internal_symlink_in_subfolder(self):
         self.owned()

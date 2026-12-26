@@ -1,97 +1,313 @@
-"""Run one generated script in a fresh tool process, keep its log, report the result.
+"""Run generated stage scripts in a fresh tool process and record their evidence.
 
-The script is a single stage, or hw.tcl, which chains every stage in the one
-process; its declared outputs are then every stage's outputs.
+One session is one Vivado process running one run-specific driver
+(scripts/<run-id>/<name>.tcl) with its own log (logs/<run-id>/<name>.log).
+A single-session make hw drives every stage in one session; per-stage and
+explicit stage runs drive one stage per session. The run folders are created
+exclusively, so a session never overwrites another session's log or driver.
+
+For each stage, in order, before the tool starts: publish a running record in
+the stage's result store, then remove only that stage's own declared
+products. After the session ends, each stage is verified on its own: its
+driver markers for this run must appear in order in this session's log, every
+declared product must be a nonempty regular file, its predecessor in the
+session must have verified, and a nonzero exit fails the stage that was
+running when the session stopped. Only verified stages are recorded as
+successes; every other started stage is recorded as failed (in a single
+session that includes stages the session never reached, since all of their
+records start before the tool does). A crash after route wrote its checkpoint
+therefore leaves place current, route failed and bit ineligible.
+
+There is no incremental scheduling here: the caller chooses the stages.
 """
 
+import hashlib
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
-from typing import Tuple
+from pathlib import Path
+from typing import Optional, Tuple
 
+from . import __version__
 from .errors import DutchmanError
-from .workspace import ProjectLock, owned_path  # noqa: F401  (ProjectLock re-exported)
+from .evidence import file_identity, record_problem, store
+from .generate import generate_driver, required_products, write_scripts
+from .layout import HW, new_run_id
+from .results import FAILED, SUCCESS
+from .workspace import ProjectLock, owned_path, remove_owned  # noqa: F401  (ProjectLock re-exported)
 
 
 @dataclass(frozen=True)
-class RunResult:
+class StageOutcome:
     stage: str
+    ok: bool
+    run_id: str            # the result store's run id for this stage
+    reason: str
+
+
+@dataclass(frozen=True)
+class SessionResult:
+    name: str              # "hw" for a single session, else the stage
     returncode: int
     log: str
+    driver: str
     command: Tuple[str, ...]
-    missing_outputs: Tuple[str, ...]
+    stages: Tuple[StageOutcome, ...]
 
     @property
     def ok(self):
-        return self.returncode == 0 and not self.missing_outputs
+        return self.returncode == 0 and all(s.ok for s in self.stages)
+
+    @property
+    def failed(self) -> Optional[StageOutcome]:
+        return next((s for s in self.stages if not s.ok), None)
+
+    def run_id(self, stage):
+        return next(s.run_id for s in self.stages if s.stage == stage)
 
 
-_MARK = re.compile(r"^DUTCHMAN: (\S+) (starting|finished)\s*$")
+def begin_run(layout, ws):
+    """Create this invocation's own scripts/<run-id>/ and logs/<run-id>/ folders."""
+    for parent in (layout.path("scripts"), layout.path("logs")):
+        owned_path(ws, os.path.join(parent, "x"))
+        os.makedirs(parent, exist_ok=True)
+    while True:
+        run_id = new_run_id()
+        try:
+            os.mkdir(layout.run_logs(run_id))
+        except FileExistsError:
+            continue
+        try:
+            os.mkdir(layout.run_scripts(run_id))
+        except FileExistsError:
+            os.rmdir(layout.run_logs(run_id))
+            continue
+        return run_id
 
 
-def failed_stage(log):
-    """In a chained hw log, the stage that started but never finished, if any."""
-    started = None
+_EVENT = re.compile(r"^DUTCHMAN: (\S+) (\S+) (starting|complete)\s*$")
+
+
+def session_progress(log, run_id, stages):
+    """Stages that started and completed in this run, read from this session's log.
+
+    Markers of other runs are ignored. The run's markers must follow the
+    expected order; reading stops at the first one that does not.
+    """
+    expected = [(st, ev) for st in stages for ev in ("starting", "complete")]
+    seen = []
     try:
-        with open(log, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                m = _MARK.match(line)
-                if m:
-                    started = m.group(1) if m.group(2) == "starting" else None
+        with open(log, encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                m = _EVENT.match(line)
+                if not m or m.group(1) != run_id:
+                    continue
+                if len(seen) < len(expected) and (m.group(2), m.group(3)) == expected[len(seen)]:
+                    seen.append(expected[len(seen)])
+                else:
+                    break
     except OSError:
-        return None
-    return started
+        pass
+    started = [st for st, ev in seen if ev == "starting"]
+    complete = [st for st, ev in seen if ev == "complete"]
+    return started, complete
 
 
-def rerun_command(cwd, argv):
+def replay_command(cwd, argv):
+    """A shell-safe command line that runs argv from cwd."""
     return f"cd {shlex.quote(cwd)} && " + " ".join(shlex.quote(a) for a in argv)
 
 
-def run_stage(script, layout, vivado, adapter, out=None, environ=None, workspace=None):
-    """Run one StageScript. Call inside a ProjectLock, or pass the Workspace a
-    workspace_writer yielded.
+def git_context(folder):
+    """Git revision and dirty state of the consumer, for diagnosis only."""
+    def git(*args):
+        return subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True,
+                              stdin=subprocess.DEVNULL, timeout=30)
+    try:
+        head = git("rev-parse", "HEAD")
+        if head.returncode != 0:
+            return {}
+        dirty = git("status", "--porcelain", "--untracked-files=no")
+        return {"revision": head.stdout.strip(),
+                "dirty": bool(dirty.stdout.strip()) if dirty.returncode == 0 else None}
+    except (OSError, subprocess.SubprocessError):
+        return {}
 
-    The stage's old outputs are removed first, so a failed run can never leave
-    an earlier result looking current. Every output is checked before any is
-    removed. Success needs exit status 0 and every declared output present.
+
+def run_session(layout, ws, run_id, scripts, *, chain, vivado, adapter, mode,
+                upstream=None, provenance=None, out=None, environ=None):
+    """Run scripts (standalone StageScripts, in order) in one fresh tool process.
+
+    Call inside workspace_writer, passing the Workspace it yields and a run_id
+    from begin_run. upstream maps the first stage's predecessor to the run id
+    it consumes; provenance is a DCP= input's checkpoint.Provenance. Returns a
+    SessionResult; tool failures are results, refusals raise DutchmanError.
     """
     out = out or sys.stdout
-    if workspace is not None:
-        doomed = [owned_path(workspace, p) for p in script.outputs]
-    else:
-        root = os.path.realpath(layout.root) + os.sep
-        doomed = list(script.outputs)
-        for path in doomed:
-            if not os.path.realpath(path).startswith(root):
-                raise DutchmanError(f"Refusing to remove output outside the build folder: {path}")
-    for path in doomed:
-        if os.path.isfile(path) and not os.path.islink(path):
-            os.remove(path)
-        elif os.path.islink(path):
-            os.unlink(path)
-    log = layout.log(script.stage)
-    cwd = os.path.dirname(log)
-    os.makedirs(cwd, exist_ok=True)
-    argv = adapter.vivado_batch_command(vivado, script.path, log)
-    print(f"dutchman: {layout.project.name}: {script.stage}", file=out)
-    print(f"  script: {script.path}", file=out)
-    print(f"  log:    {log}", file=out)
-    out.flush()
-    with open(log + ".stdout", "w", encoding="utf-8") as console:
-        proc = subprocess.run(argv, cwd=cwd, env=adapter.child_environment(environ),
-                              stdout=console, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-    missing = tuple(p for p in script.outputs if not os.path.isfile(p))
-    result = RunResult(script.stage, proc.returncode, log, tuple(argv), missing)
-    if not result.ok:
-        why = (f"exit status {proc.returncode}" if proc.returncode
-               else "missing outputs: " + ", ".join(missing))
-        print(f"dutchman: {layout.project.name}: {script.stage} FAILED ({why})", file=out)
-        inner = failed_stage(log) if script.stage == "hw" else None
-        if inner:
-            print(f"  stage:  {inner} (the stage running when the session stopped)", file=out)
+    project = layout.project
+    # Every product must be removable output, and every stage's records must
+    # accept a new run, before any record or file changes.
+    for sc in scripts:
+        for path in sc.outputs:
+            owned_path(ws, path)
+    for sc in scripts:
+        problem = record_problem(layout, sc.stage)
+        if problem:
+            raise DutchmanError(f"{project.name}: {problem} Nothing was run.")
+    driver = generate_driver(layout, run_id, scripts, chain)
+    log = layout.session_log(run_id, driver.stage)
+    cwd = layout.run_logs(run_id)
+    for path in (driver.path, log):
+        if os.path.lexists(path):
+            raise DutchmanError(f"Refusing to reuse {path}: it belongs to another session.")
+    write_scripts([driver])
+    producer = {"tool": "vivado", "version": project.vivado_version, "executable": vivado,
+                "adapter": adapter.version, "generator": f"dutchman {__version__}"}
+    git = git_context(os.path.dirname(project.config_path))
+    argv = tuple(adapter.vivado_batch_command(vivado, driver.path, log))
+
+    started = []   # (StageScript, store, Run)
+    returncode = None
+    try:
+        previous = dict(upstream or {})
+        for sc in scripts:
+            results = store(layout, sc.stage)
+            run = results.start(
+                effective_inputs={"script": sc.path, "script_sha256": _text_hash(sc.text),
+                                  "inputs": list(sc.inputs), "session": mode,
+                                  "driver": driver.path},
+                producer=producer, upstream_run_ids=previous, git=git,
+                provenance=provenance if not started else None)
+            started.append((sc, results, run))
+            # Stage-local preparation: only this stage's own products.
+            for path in sc.outputs:
+                remove_owned(ws, path)
+            previous = {sc.stage: run.run_id}
+        print(f"dutchman: {project.name}: " + ", ".join(sc.stage for sc in scripts)
+              + (" (one session)" if chain else ""), file=out)
+        print(f"  driver: {driver.path}", file=out)
         print(f"  log:    {log}", file=out)
-        print(f"  rerun:  {rerun_command(cwd, argv)}", file=out)
+        out.flush()
+        with open(os.path.join(cwd, driver.stage + ".stdout"), "w", encoding="utf-8") as console:
+            proc = subprocess.run(argv, cwd=cwd, env=adapter.child_environment(environ),
+                                  stdout=console, stderr=subprocess.STDOUT,
+                                  stdin=subprocess.DEVNULL)
+        returncode = proc.returncode
+    except BaseException:
+        # Interrupted or refused after a record started: nothing it started
+        # may stay running or look current.
+        for sc, results, run in started:
+            _finish(results, run, sc, FAILED, layout, driver, log, cwd)
+        raise
+
+    names = [sc.stage for sc in scripts]
+    began, complete = session_progress(log, run_id, names)
+    last_started = began[-1] if began else None
+    outcomes = []
+    verified = True
+    for sc, results, run in started:
+        reason = None
+        if not verified:
+            reason = "its predecessor in this session was not verified"
+        elif sc.stage not in complete:
+            if sc.stage in began:
+                reason = f"the session stopped during {sc.stage} (exit status {returncode})"
+            elif returncode:
+                reason = f"never started; the session stopped earlier (exit status {returncode})"
+            else:
+                reason = "no completion marker for this run in the session log"
+        elif returncode and sc.stage == last_started:
+            reason = f"exit status {returncode} after the stage's own Tcl finished"
+        else:
+            reason = _products_problem(ws, layout, sc)
+        ok = reason is None
+        verified = verified and ok
+        _finish(results, run, sc, SUCCESS if ok else FAILED, layout, driver, log, cwd)
+        outcomes.append(StageOutcome(sc.stage, ok, run.run_id, reason or "verified"))
+    result = SessionResult(driver.stage, returncode, log, driver.path, argv, tuple(outcomes))
+    _report(result, layout, scripts, vivado, adapter, cwd, out)
     return result
+
+
+def _products_problem(ws, layout, sc):
+    """None when every declared and required product is a nonempty regular file."""
+    paths = list(sc.outputs)
+    paths += [p for _, p in required_products(layout, sc.stage) if p not in paths]
+    for path in paths:
+        try:
+            owned_path(ws, path)
+        except DutchmanError as exc:
+            return str(exc)
+        try:
+            st = os.lstat(path)
+        except OSError:
+            return f"required product {path} was not written"
+        if not os.path.isfile(path) or os.path.islink(path):
+            return f"required product {path} is not a regular file"
+        if st.st_size == 0:
+            return f"required product {path} is empty"
+    return None
+
+
+def _finish(results, run, sc, state, layout, driver, log, cwd):
+    evidence = {}
+    for name, src in (("log", log), ("console", os.path.join(cwd, driver.stage + ".stdout")),
+                      ("driver", driver.path), ("script", sc.path)):
+        _keep(run, name, src, evidence)
+    outputs = {}
+    for kind, path in required_products(layout, sc.stage):
+        if kind.startswith("report:"):
+            _keep(run, kind.replace(":", "_"), path, evidence)
+        if state == SUCCESS:
+            outputs[kind] = file_identity(path)
+    results.finish(run, state=state, outputs=outputs, metrics={}, evidence_paths=evidence)
+
+
+def _keep(run, name, src, evidence):
+    """Keep a copy of src in the run's evidence folder.
+
+    A copy, not a hard link: a hand replay may rewrite an active report in
+    place, and that must not alter the recorded history.
+    """
+    if not os.path.isfile(src) or os.path.islink(src):
+        return
+    dest = Path(run.directory) / f"{name}{os.path.splitext(src)[1]}"
+    try:
+        shutil.copyfile(src, dest)
+    except OSError:
+        return
+    evidence[name] = dest
+
+
+def _text_hash(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _report(result, layout, scripts, vivado, adapter, cwd, out):
+    name = layout.project.name
+    if result.ok:
+        print(f"dutchman: {name}: verified " + ", ".join(s.stage for s in result.stages), file=out)
+        out.flush()
+        return
+    bad = result.failed
+    if bad is None:  # every stage verified, yet the process failed
+        bad = result.stages[-1]
+    sc = next(s for s in scripts if s.stage == bad.stage)
+    label = f"{result.name} FAILED at {bad.stage}" if result.name == HW else f"{bad.stage} FAILED"
+    print(f"dutchman: {name}: {label} ({bad.reason})", file=out)
+    good = [s.stage for s in result.stages if s.ok]
+    if good:
+        print(f"  verified before the failure: {', '.join(good)}", file=out)
+    replay_log = os.path.join(cwd, f"replay-{bad.stage}.log")
+    print(f"  stage:  {bad.stage}", file=out)
+    print(f"  log:    {result.log}", file=out)
+    print(f"  script: {sc.path}", file=out)
+    print(f"  driver: {result.driver}", file=out)
+    print(f"  replay: {replay_command(cwd, adapter.vivado_batch_command(vivado, sc.path, replay_log))}",
+          file=out)
+    print("  (a replay is diagnostic; rerun the make target to record a result)", file=out)
+    out.flush()

@@ -5,7 +5,7 @@ import sys
 import unittest
 
 from dutchman.config import load_project
-from dutchman.generate import (CHAIN_VAR, generate, generate_all, generate_hw, required_products,
+from dutchman.generate import (CHAIN_VAR, generate, generate_all, generate_driver, marker, required_products,
                                stages_for, write_scripts)
 from dutchman.layout import Layout
 from dutchman.tcl import quote
@@ -31,6 +31,9 @@ enabled = true
 """
 
 
+RUN_ID = "20261226-000000-abcdef"
+
+
 class GenerateTests(TempConsumer):
     # Spaces, brackets and a dollar sign in every path the scripts mention.
     folder_name = "my consumer [x] $y"
@@ -46,11 +49,15 @@ class GenerateTests(TempConsumer):
     def text(self, stage):
         return generate(self.layout, stage).text
 
+    def hw(self):
+        """The single-session driver for every enabled stage."""
+        return generate_driver(self.layout, RUN_ID, generate_all(self.layout), chain=True)
+
     def run_fake(self, stage, bd_result="", env=None):
         if stage == "hw":
             scripts = generate_all(self.layout)
-            sc = scripts[-1]
-            write_scripts(scripts)
+            sc = self.hw()
+            write_scripts(scripts + [sc])
             follow = os.path.join(self.layout.root, "scripts") + os.sep
         else:
             sc = generate(self.layout, stage)
@@ -98,7 +105,10 @@ class GenerateTests(TempConsumer):
         self.assertEqual(self.layout.checkpoint("route"), os.path.join(root, "route", "route.dcp"))
         self.assertEqual(self.layout.bitstream, os.path.join(root, "bit", "top.bit"))
         self.assertEqual(self.layout.script("place"), os.path.join(root, "scripts", "place.tcl"))
-        self.assertEqual(self.layout.log("hw"), os.path.join(root, "logs", "hw.log"))
+        self.assertEqual(self.layout.session_log(RUN_ID, "hw"),
+                         os.path.join(root, "logs", RUN_ID, "hw.log"))
+        self.assertEqual(self.layout.driver(RUN_ID, "route"),
+                         os.path.join(root, "scripts", RUN_ID, "route.tcl"))
         for sc in generate_all(self.layout):
             self.assertNotIn("attempt", sc.text.lower(), sc.path)
         self.assertTrue(self.layout.checkpoint("opt").endswith(os.path.join("opt", "opt.dcp")))
@@ -150,7 +160,7 @@ class GenerateTests(TempConsumer):
         for stage in stages_for(self.p):
             sc = generate(self.layout, stage)
             self.assertEqual(sc.outputs, tuple(p for _, p in required_products(self.layout, stage)))
-        hw = generate_hw(self.layout)
+        hw = self.hw()
         expected = tuple(o for st in stages_for(self.p) for o in generate(self.layout, st).outputs)
         self.assertEqual(hw.outputs, expected)
         self.assertEqual(len(set(hw.outputs)), len(hw.outputs))
@@ -221,7 +231,7 @@ class GenerateTests(TempConsumer):
 
     def test_standalone_and_chained_scripts_share_products(self):
         # hw.tcl sources the same stage scripts, so it adds no products of its own.
-        hw = generate_hw(self.layout)
+        hw = self.hw()
         for stage in stages_for(self.p):
             self.assertIn(generate(self.layout, stage).path, hw.text)
 
@@ -240,9 +250,9 @@ class GenerateTests(TempConsumer):
             self.assertTrue(calls, stage)
 
     def test_hw_script_sources_every_stage_in_order(self):
-        hw = generate_hw(self.layout)
-        self.assertEqual(hw.path, self.layout.script("hw"))
-        self.assertIn(os.path.join("scripts", "hw.tcl"), hw.path)
+        hw = self.hw()
+        self.assertEqual(hw.path, os.path.join(self.layout.root, "scripts", RUN_ID, "hw.tcl"))
+        self.assertIn(f"puts {quote(marker(RUN_ID, 'route', 'complete'))}", hw.text)
         sourced = [line for line in hw.text.splitlines() if line.startswith("source ")]
         self.assertEqual(len(sourced), len(stages_for(self.p)))
         for line, stage in zip(sourced, stages_for(self.p)):
@@ -250,8 +260,8 @@ class GenerateTests(TempConsumer):
         self.assertIn(self.layout.checkpoint("route"), hw.outputs)
         self.assertIn(self.layout.bitstream, hw.outputs)
 
-    def test_per_stage_session_has_no_hw_script(self):
-        self.assertEqual(generate_all(self.layout)[-1].stage, "hw")
+    def test_tcl_writes_no_session_driver(self):
+        self.assertNotIn("hw", [s.stage for s in generate_all(self.layout)])
         cfg = FULL + "[build]\nhw_session = \"per_stage\"\n"
         p = load_project(self.project(config=cfg, files=()))
         stages = [s.stage for s in generate_all(Layout(os.path.join(self.root, "build"), p))]

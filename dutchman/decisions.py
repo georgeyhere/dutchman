@@ -7,6 +7,9 @@ if any is blocked, and rechecks each project's decisions under its lock
 before writing.
 
 Phase 2 has no reuse engine: every requested stage runs. Reasons say why.
+An explicit stage without DCP= reads its local predecessor only when the
+predecessor's recorded result is current (dutchman.evidence); otherwise it is
+blocked before anything is written.
 """
 
 import os
@@ -16,6 +19,7 @@ from typing import Optional, Tuple
 from . import adapters
 from .checkpoint import check_input
 from .errors import DutchmanError
+from .evidence import MISSING, record_problem, stage_status
 from .generate import generate, generate_all, stages_for
 from .layout import Layout
 from .local import load_local
@@ -42,6 +46,7 @@ class Decision:
     tool: Optional[str] = None         # resolved executable (not probed)
     unchecked: Tuple[str, ...] = ()    # live facts only the tool can confirm
     provenance: Optional[object] = None  # checkpoint.Provenance of a DCP= input
+    upstream: Tuple[Tuple[str, str], ...] = ()  # (predecessor stage, its current run id)
 
     @property
     def ok(self):
@@ -100,7 +105,8 @@ def decide_project(request, project, environ=None):
     stages = stages_for(project) if cmd == "hw" else [STAGE_OF[cmd]]
     session = None
     if cmd == "hw" and project.hw_session == "single":
-        session = layout.script("hw")
+        # The run id is chosen when the run starts; a preview names the pattern.
+        session = os.path.join(layout.path("scripts"), "<run-id>", "hw.tcl")
     checkpoint = checkpoint_blocked = None
     if request.checkpoint is not None and cmd in DCP_STAGES:
         # Validated again here, so execution rechecks the file (and its hash)
@@ -119,7 +125,14 @@ def decide_project(request, project, environ=None):
         blocked = list(refused) + list(tool_blocked)
         unchecked = ()
         prov = None
+        upstream = ()
         inputs = sc.inputs
+        if not refused:
+            # The stage's own records must accept a new run; a corrupt or
+            # unknown-schema history is refused before anything is written.
+            problem = record_problem(layout, sc.stage)
+            if problem:
+                blocked.append(f"{project.name}: {problem}")
         if request.dcp and cmd in DCP_STAGES:
             inputs = (request.dcp,)
             if checkpoint_blocked:
@@ -128,13 +141,32 @@ def decide_project(request, project, environ=None):
                 unchecked = checkpoint.unchecked
                 prov = checkpoint.provenance
         else:
+            missing = False
+            pred = layout.predecessor(sc.stage)
             for need in inputs:
                 if need in produced or os.path.isfile(need):
                     continue
+                missing = True
                 prev = producer.get(need)
+                note = ""
+                if prev is not None and prev == pred and not refused:
+                    # Still explain what the predecessor's own record says.
+                    status = stage_status(layout, prev)
+                    if status.status != MISSING:
+                        note = f" Its record says {status.reason}."
                 fix = (f" Run {request.repair('bit' if prev == 'bitstream' else prev, project.name)} first."
                        if prev else "")
-                blocked.append(f"{project.name}: {sc.stage} needs {need}, which does not exist.{fix}")
+                blocked.append(f"{project.name}: {sc.stage} needs {need}, which does not exist."
+                               f"{note}{fix}")
+            # A refused workspace is not read through.
+            if cmd != "hw" and pred is not None and not refused and not missing:
+                status = stage_status(layout, pred)
+                if status.current:
+                    upstream = ((pred, status.run_id),)
+                else:
+                    blocked.append(f"{project.name}: {sc.stage} needs a current {pred} result, "
+                                   f"but {status.reason}. Run {request.repair(pred, project.name)} "
+                                   "first.")
         if cmd == "hw":
             reason = ("hw runs every enabled stage; result reuse arrives in Phase 3"
                       + (" (one session)" if session else " (one process per stage)"))
@@ -148,7 +180,7 @@ def decide_project(request, project, environ=None):
         decisions.append(Decision(project.name, scope, sc.stage, RUN, reason,
                                   inputs=tuple(inputs), outputs=sc.outputs,
                                   blocked=tuple(blocked), session=session, tool=tool,
-                                  unchecked=unchecked, provenance=prov))
+                                  unchecked=unchecked, provenance=prov, upstream=upstream))
         produced.update(sc.outputs)
     return decisions
 
@@ -181,6 +213,8 @@ def render(request, decisions, out):
             print(f"           tool:    {d.tool} (version not probed)", file=out)
         for i in d.inputs:
             print(f"           input:   {i}", file=out)
+        for stage, run_id in d.upstream:
+            print(f"           uses:    {stage} run {run_id} (current)", file=out)
         for o in d.outputs:
             label = "remove: " if d.action == REMOVE else "output: "
             print(f"           {label} {o}", file=out)

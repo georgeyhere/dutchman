@@ -17,7 +17,8 @@ from .adapters import adapter_for
 from .layout import HW, STAGES, Layout
 from .tcl import quote, tcl_list
 
-# hw.tcl sets this variable before it sources the stage scripts. A stage then
+# A single-session run driver sets this variable before it sources the stage
+# scripts (see generate_driver). A stage then
 # keeps its design open for the next stage, and opens its input only when no
 # earlier stage in the same session left it open.
 CHAIN_VAR = "dutchman_chain"
@@ -119,12 +120,12 @@ class _Script:
 
 
 def _open_input(script, command, note):
-    """Open a stage's input, unless hw.tcl's previous stage left it open."""
+    """Open a stage's input, unless the previous stage of a single session left it open."""
     script.add(f"# {note}", CHAIN_OPEN, f"    {command}", "}")
 
 
 def _close_for_next(script, what):
-    """Close at the end of a stage, unless hw.tcl hands the design to the next."""
+    """Close at the end of a stage, unless a single session hands the design on."""
     script.add(f"# A chained make hw (hw.tcl) keeps the {what} open for the next stage.",
                CHAIN_OPEN, "    close_project", "}")
 
@@ -367,45 +368,55 @@ def generate(layout, stage, checkpoint=None):
                        tuple(ins), tuple(outs))
 
 
-def generate_hw(layout, stage_scripts=None):
-    """hw.tcl: every enabled stage in one Vivado session, in order.
+def marker(run_id, stage, event):
+    """The completion-evidence line a run driver prints: event is starting or complete.
 
-    Each stage script still writes its checkpoint and reports; the chain only
-    skips closing the design at the end of one stage and reopening it at the
-    start of the next. The one reopen left is synth.dcp at opt, so that opt
-    and later stages run outside the project, exactly as single-stage runs do.
-    Its outputs are all the stage outputs.
+    Only the driver prints these, so a hand replay of a standalone stage script
+    (which prints its own "DUTCHMAN: <stage> finished") can never pass for one.
+    """
+    return f"DUTCHMAN: {run_id} {stage} {event}"
+
+
+def generate_driver(layout, run_id, stage_scripts, chain):
+    """A run-specific driver, scripts/<run-id>/<name>.tcl, generated for one session.
+
+    chain (single session): every given stage in one Vivado process, handing
+    the open design from stage to stage; the name is hw. Otherwise exactly one
+    stage, named after it. The driver sources the standalone stage scripts
+    unchanged and prints a marker before and after each one: `source` returns
+    only when the stage script ran to its end, so a complete marker records
+    that the stage's own Tcl finished in this run. Python still checks every
+    product before it accepts the stage.
     """
     p = layout.project
-    stage_scripts = stage_scripts or [generate(layout, st) for st in stages_for(p)]
+    if not chain and len(stage_scripts) != 1:
+        raise ValueError("a per-stage driver runs exactly one stage")
+    name = HW if chain else stage_scripts[0].stage
+    path = layout.driver(run_id, name)
     lines = [
-        "# Dutchman: make hw in one Vivado session",
+        f"# Dutchman run {run_id}: " + ("every selected stage in one Vivado session"
+                                        if chain else f"the {name} stage in a fresh process"),
         f"# Project: {p.name}  ({p.config_path})",
-        "# Runs each stage script in order. Each still writes its checkpoint; the",
-        "# design stays open between stages instead of being closed and reopened,",
-        "# except that opt opens the synth checkpoint (see synth.tcl).",
-        "# Set [build] hw_session = \"per_stage\" to run one process per stage.",
-        "#",
-        "# Generated from the project config; edit dutchman.toml, not this file.",
-        "# Rerun by hand from any folder:",
-        f"#   vivado -mode batch -notrace -source {quote(layout.script(HW))}",
+        "# Generated for this run only; Dutchman reads its markers from this run's log.",
+        "# To replay a stage by hand, source its standalone script instead (a replay",
+        "# is diagnostic and never records a result).",
         "",
-        f"set {CHAIN_VAR} 1",
     ]
+    if chain:
+        lines += ["# Stages keep their design open for the next stage, except that opt",
+                  "# opens the synth checkpoint (see synth.tcl).",
+                  f"set {CHAIN_VAR} 1"]
     for sc in stage_scripts:
-        lines += [f'puts "DUTCHMAN: {sc.stage} starting"', f"source -notrace {quote(sc.path)}"]
-    lines.append('puts "DUTCHMAN: hw finished"')
+        lines += [f"puts {quote(marker(run_id, sc.stage, 'starting'))}",
+                  f"source -notrace {quote(sc.path)}",
+                  f"puts {quote(marker(run_id, sc.stage, 'complete'))}"]
     outputs = tuple(o for sc in stage_scripts for o in sc.outputs)
-    return StageScript(HW, layout.script(HW), "\n".join(lines) + "\n",
-                       stage_scripts[0].inputs, outputs)
+    return StageScript(name, path, "\n".join(lines) + "\n", stage_scripts[0].inputs, outputs)
 
 
 def generate_all(layout):
-    """Every stage script, plus hw.tcl when make hw runs as one session."""
-    scripts = [generate(layout, st) for st in stages_for(layout.project)]
-    if layout.project.hw_session == "single":
-        scripts.append(generate_hw(layout, scripts))
-    return scripts
+    """Every standalone stage script. Run drivers are written only when a run starts."""
+    return [generate(layout, st) for st in stages_for(layout.project)]
 
 
 def write_scripts(scripts):

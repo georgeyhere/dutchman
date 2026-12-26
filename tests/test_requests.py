@@ -17,7 +17,9 @@ from dutchman import cli
 from dutchman.decisions import decide
 from dutchman.errors import DutchmanError
 from dutchman.request import OBSOLETE, resolve
-from helpers import MINIMAL, TempConsumer, fake_dcp
+from dutchman.config import load_project
+from dutchman.layout import Layout
+from helpers import MINIMAL, TempConsumer, driver_sources, fake_dcp, record_chain
 from test_consumer_commands import ConsumerCmdBase
 
 MIGRATION = "ATTEMPT= is obsolete"
@@ -79,9 +81,11 @@ class RequestCase(ConsumerCmdBase):
         """An owned workspace with output, made by the real tcl command."""
         proc = self.make("tcl", f"PROJECT={project}")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        # Recorded results through opt, so an explicit place previews as runnable.
+        layout = Layout(os.path.join(self.root, "build"),
+                        load_project(os.path.join(self.root, "prj", project, "dutchman.toml")))
+        record_chain(layout, "opt")
         sentinel = os.path.join(self.build(project), "opt", "opt.dcp")
-        os.makedirs(os.path.dirname(sentinel))
-        Path(sentinel).write_bytes(b"opt sentinel\n")
         return sentinel
 
 
@@ -286,7 +290,7 @@ class DryRunTests(RequestCase):
         for args in (("hw",), ("tcl",), ("clean",), ("place",)):
             with self.subTest(args=args):
                 proc = self.make(*args, "DRYRUN=yes")
-                # place needs opt.dcp, which the sentinel provides.
+                # place needs a current opt result, which owned_build records.
                 self.assert_unchanged(before, proc, ok=True, needle="dry run")
         proc = self.make("clean", "DRYRUN=1")
         self.assertIn(f"remove:  {os.path.join(self.build('alpha'), 'opt')}", proc.stdout)
@@ -323,11 +327,15 @@ class DryRunTests(RequestCase):
 
     def test_single_session_preview_names_the_session_script(self):
         proc = self.make("hw", "DRYRUN=1")
-        session = os.path.join(self.build("alpha"), "scripts", "hw.tcl")
+        session = os.path.join(self.build("alpha"), "scripts", "<run-id>", "hw.tcl")
         self.assertIn(f"session: {session}", proc.stdout)
         proc = self.make("hw", env={"FAKE_TOUCH_ALL": "1"})
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual(self.vivado_calls(), [session])
+        self.assertEqual(self.drivers("alpha"), ["hw.tcl"])
+        scripts = os.path.join(self.build("alpha"), "scripts")
+        self.assertEqual(driver_sources(self.vivado_calls()[0]),
+                         [os.path.join(scripts, f"{st}.tcl") for st in
+                          ("project", "synth", "opt", "place", "route", "bitstream")])
 
 
 class GuardedWriterTests(TempConsumer):
@@ -350,8 +358,9 @@ class GuardedWriterTests(TempConsumer):
     def test_input_removed_after_planning_refuses_without_running(self):
         opt = os.path.join(self.root, "build", "alpha", "opt", "opt.dcp")
         self.assertEqual(cli.main(["tcl", "--root", self.root], out=io.StringIO()), 0)
-        os.makedirs(os.path.dirname(opt))
-        Path(opt).write_text("dcp")
+        record_chain(Layout(os.path.join(self.root, "build"),
+                            load_project(os.path.join(self.root, "prj", "a", "dutchman.toml"))),
+                     "opt")
         request = self.request("place")
         decisions = decide(request, self.environ)
         self.assertTrue(all(d.ok for d in decisions))

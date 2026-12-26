@@ -19,7 +19,7 @@ import subprocess
 import sys
 import unittest
 
-from helpers import MINIMAL, REPO
+from helpers import FAKE_MARKERS, MINIMAL, REPO
 
 # Records every dutchman.py invocation's argv (one tab-separated line per
 # call), then runs the real Python so behavior stays genuine.
@@ -33,15 +33,17 @@ RECORDING_PYTHON = """\
 exec "__PYTHON__" "$@"
 """
 
-# Fake Vivado: records the sourced script, optionally fails for scripts whose
-# path matches FAKE_FAIL_PATTERN, and with FAKE_TOUCH_ALL creates every output
-# hw.tcl declares for an RTL-only project with the default top.
+# Fake Vivado: records the sourced script (a run driver), optionally fails
+# for scripts whose path matches FAKE_FAIL_PATTERN, copies the driver's
+# markers into its -log, and with FAKE_TOUCH_ALL writes every output an
+# RTL-only project with the default top declares.
 FAKE_VIVADO = """\
 #!/bin/sh
-script=""
+script=""; log=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -source) script="$2"; shift ;;
+    -log) log="$2"; shift ;;
   esac
   shift
 done
@@ -59,19 +61,16 @@ if [ -n "$FAKE_TOUCH_ALL" ]; then
   root="${script%/scripts/*}"
   proj=$(basename "$root")
   mkdir -p "$root/project" "$root/synth" "$root/opt" "$root/place" "$root/route" "$root/bit"
-  : > "$root/project/$proj.xpr"
-  : > "$root/synth/synth.dcp"
-  : > "$root/opt/opt.dcp"
-  : > "$root/place/place.dcp"
-  : > "$root/route/route.dcp"
-  : > "$root/bit/top.bit"
-  for st in synth opt place route; do
-    : > "$root/$st/${st}_timing.rpt"
-    : > "$root/$st/${st}_utilization.rpt"
+  for f in "project/$proj.xpr" synth/synth.dcp opt/opt.dcp place/place.dcp route/route.dcp \\
+           bit/top.bit route/route_route_status.rpt route/route_drc.rpt; do
+    echo x > "$root/$f"
   done
-  : > "$root/route/route_route_status.rpt"
-  : > "$root/route/route_drc.rpt"
+  for st in synth opt place route; do
+    echo x > "$root/$st/${st}_timing.rpt"
+    echo x > "$root/$st/${st}_utilization.rpt"
+  done
 fi
+""" + FAKE_MARKERS + """\
 exit 0
 """
 
@@ -176,6 +175,16 @@ class ConsumerCmdBase(unittest.TestCase):
         with open(self.calls_file, encoding="utf-8") as f:
             return [line.rstrip("\n") for line in f if line.strip()]
 
+    def drivers(self, project):
+        """Run drivers launched for project, checked to live in their own run folders."""
+        calls = self.vivado_calls()
+        scripts = os.path.join(self.build(project), "scripts")
+        for c in calls:
+            if not c.startswith(scripts + os.sep):
+                continue
+            self.assertNotEqual(os.path.dirname(c), scripts, f"{c} is not run-specific")
+        return [os.path.basename(c) for c in calls if c.startswith(scripts + os.sep)]
+
     def assert_preflight_failure(self, proc, needle):
         """A failed selection must name the problem and launch no tool."""
         self.assertNotEqual(proc.returncode, 0, proc.stdout)
@@ -222,8 +231,9 @@ class PlainPathTests(ConsumerCmdBase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue(os.path.isfile(os.path.join(self.build("alpha"),
                                                     "scripts", "project.tcl")))
-        self.assertTrue(os.path.isfile(os.path.join(self.build("alpha"),
-                                                    "scripts", "hw.tcl")))
+        # Run drivers are written only when a run starts.
+        self.assertFalse(os.path.exists(os.path.join(self.build("alpha"),
+                                                     "scripts", "hw.tcl")))
         self.assertFalse(os.path.exists(self.build("beta")),
                          "only the default project may be built")
         argv = self.argv_lines()[-1]
@@ -260,8 +270,8 @@ class PlainPathTests(ConsumerCmdBase):
         proc = self.run_make("-C", self.root, "hw", "PROJECT=alpha",
                              env={"FAKE_TOUCH_ALL": "1"})
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual(self.vivado_calls(),
-                         [os.path.join(self.build("alpha"), "scripts", "hw.tcl")])
+        self.assertEqual(len(self.vivado_calls()), 1)
+        self.assertEqual(self.drivers("alpha"), ["hw.tcl"])
         self.assertTrue(os.path.isfile(os.path.join(self.build("alpha"), "bit", "top.bit")))
         self.assertFalse(os.path.exists(self.build("beta")))
 
@@ -285,8 +295,8 @@ class PlainPathTests(ConsumerCmdBase):
         self.assertNotEqual(proc.returncode, 0, proc.stdout)
         self.assertIn("alpha", proc.stdout + proc.stderr)
         self.assertIn("FAILED", proc.stdout + proc.stderr)
-        self.assertEqual(self.vivado_calls(),
-                         [os.path.join(self.build("alpha"), "scripts", "hw.tcl")])
+        self.assertEqual(len(self.vivado_calls()), 1)
+        self.assertEqual(self.drivers("alpha"), ["hw.tcl"])
         self.assertFalse(os.path.exists(self.build("zeta")))
 
 

@@ -6,9 +6,11 @@ A second set of results needs a second build root (DUTCHMAN_BUILD_DIR).
 build/<project>/
   .dutchman-workspace, .lock         ownership marker and writer lock (workspace.py)
   scripts/<stage>.tcl                standalone stage scripts
-  scripts/hw.tcl                     make hw in one session
   scripts/dcp/<stage>.tcl            a stage run from an explicit DCP= checkpoint
-  logs/<stage>.log, logs/hw.log
+  scripts/<run-id>/hw.tcl            run-specific driver for one single-session run
+  scripts/<run-id>/<stage>.tcl       run-specific driver for one stage process
+  logs/<run-id>/hw.log, <stage>.log  the log of each session in that run
+  evidence/<stage>/result/           result records and per-run logs and reports
   project/<project>.xpr              the Vivado project
   xsa/early.xsa                      metadata-only XSA
   synth/synth.dcp                    linked design
@@ -20,6 +22,8 @@ build/<project>/
 """
 
 import os
+import secrets
+import time
 
 from .workspace import LOCK, MARKER, canonical_root
 
@@ -27,8 +31,14 @@ STAGES = ("project", "synth", "opt", "place", "phys_opt", "route", "bitstream")
 # Folder of each stage's result. The bitstream stage is `make bit`.
 STAGE_DIRS = {"project": "project", "synth": "synth", "opt": "opt", "place": "place",
               "phys_opt": "phys_opt", "route": "route", "bitstream": "bit"}
-# The chained script for `make hw`.
+# The name of the single-session driver and its log.
 HW = "hw"
+
+
+def new_run_id():
+    """A readable, sortable, random identifier for one invocation's sessions."""
+    return time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
+
 
 
 class Layout:
@@ -76,8 +86,20 @@ class Layout:
             return self.path("scripts", "dcp", f"{stage}.tcl")
         return self.path("scripts", f"{stage}.tcl")
 
-    def log(self, stage):
-        return self.path("logs", f"{stage}.log")
+    def run_scripts(self, run_id):
+        """Folder of one run's drivers; never shared with another run."""
+        return self.path("scripts", run_id)
+
+    def run_logs(self, run_id):
+        """Folder of one run's session logs; never shared with another run."""
+        return self.path("logs", run_id)
+
+    def driver(self, run_id, name):
+        """A run-specific driver: name is "hw" (one session) or a stage."""
+        return os.path.join(self.run_scripts(run_id), f"{name}.tcl")
+
+    def session_log(self, run_id, name):
+        return os.path.join(self.run_logs(run_id), f"{name}.log")
 
     @property
     def bitstream(self):

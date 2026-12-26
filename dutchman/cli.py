@@ -31,11 +31,11 @@ from .decisions import NOTHING, decide, decide_project, render
 from .checkpoint import check_input
 from .discovery import discover_projects
 from .errors import DutchmanError
-from .generate import generate, generate_all, generate_hw, write_scripts
+from .generate import generate, generate_all, write_scripts
 from .layout import Layout
 from .local import load_local
 from .request import HARDWARE_OPERATIONS, resolve
-from .runner import run_stage
+from .runner import begin_run, run_session
 from .workspace import inspect_workspace, remove_owned, workspace_writer
 
 DUTCHMAN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -227,7 +227,8 @@ def _write(request, project, mine, out, environ):
 
 
 def _same(a, b):
-    key = lambda d: (d.result, d.action, d.inputs, d.outputs, d.session, d.tool, d.provenance)
+    key = lambda d: (d.result, d.action, d.inputs, d.outputs, d.session, d.tool, d.provenance,
+                     d.upstream)
     return [key(d) for d in a] == [key(d) for d in b]
 
 
@@ -255,24 +256,33 @@ def _build(request, project, mine, out, environ):
         _approved_checkpoint(request, project, mine[0], adapter, "before the lock")
     with workspace_writer(request.build_root, project, undo_on_refusal=explicit) as ws:
         _recheck(request, project, mine, environ, "run")
-        all_scripts = generate_all(layout)
-        write_scripts(all_scripts)
-        if mine[0].session:
-            scripts = [generate_hw(layout)]
-        elif explicit:
+        stage_scripts = generate_all(layout)
+        write_scripts(stage_scripts)
+        by_stage = {sc.stage: sc for sc in stage_scripts}
+        provenance = None
+        if explicit:
             checkpoint = _approved_checkpoint(request, project, mine[0], adapter,
                                               "after the locked check")
-            scripts = [generate(layout, mine[0].result, checkpoint)]
-            write_scripts(scripts)
+            sessions = [[generate(layout, mine[0].result, checkpoint)]]
+            write_scripts(sessions[0])
+            provenance = mine[0].provenance
+        elif mine[0].session:
+            sessions = [[by_stage[d.result] for d in mine]]
         else:
-            scripts = [generate(layout, d.result) for d in mine]
-        for script in scripts:
-            if explicit:
-                # Last check, immediately before the tool starts.
-                _approved_checkpoint(request, project, mine[0], adapter,
-                                     "before the stage started")
-            result = run_stage(script, layout, mine[0].tool, adapter, out=out,
-                               environ=environ, workspace=ws)
+            sessions = [[by_stage[d.result]] for d in mine]
+        chain = bool(mine[0].session)
+        mode = ("single" if chain else "per_stage") if request.command == "hw" else "explicit"
+        if explicit:
+            # Last check, immediately before the run's folders and records start.
+            _approved_checkpoint(request, project, mine[0], adapter, "before the stage started")
+        run_id = begin_run(layout, ws)
+        upstream = dict(mine[0].upstream)
+        for scripts in sessions:
+            result = run_session(layout, ws, run_id, scripts, chain=chain, vivado=mine[0].tool,
+                                 adapter=adapter, mode=mode, upstream=upstream,
+                                 provenance=provenance, out=out, environ=environ)
             if not result.ok:
                 return False
+            last = scripts[-1].stage
+            upstream = {last: result.run_id(last)}
     return True
