@@ -21,7 +21,7 @@ from .checkpoint import check_input
 from .config import Project
 from .errors import DutchmanError
 from .evidence import MISSING, record_problem, stage_status
-from .generate import generate, generate_all, stages_for
+from .generate import generate, generate_all, required_products, stages_for
 from .layout import Layout
 from .request import DCP_STAGES, STAGE_OF, Request
 from .workspace import ABSENT, EMPTY, clean_workspace, inspect_workspace
@@ -64,180 +64,240 @@ def resolve_ops(request: Request, environ: Mapping[str, str] | None = None) -> l
 def resolve_project_ops(
     request: Request, project: Project, environ: Mapping[str, str] | None = None
 ) -> list[Op]:
+    """Ordered ops for one project: clean, script or hardware work. Read-only.
+
+    A refused workspace blocks every op and is never read through.
+    """
     layout = Layout(request.build_root, project)
     try:
-        ws = inspect_workspace(request.build_root, project)
+        workspace = inspect_workspace(request.build_root, project)
         refused = ()
     except DutchmanError as exc:
-        ws, refused = None, (str(exc),)
-    scope = layout.root
-    cmd = request.command
+        workspace, refused = None, (str(exc),)
+    if request.command == "clean":
+        return _clean_ops(request, project, layout, workspace, refused)
+    new_workspace = workspace is not None and workspace.state in (ABSENT, EMPTY)
+    if request.command == "tcl":
+        return _script_ops(project, layout, refused, new_workspace)
+    return _hardware_ops(request, project, layout, refused, new_workspace, environ)
 
-    if cmd == "clean":
-        if refused:
-            return [Op(project.name, scope, "output", REMOVE, "clean refused", blocked=refused)]
-        if ws.state in (ABSENT, EMPTY):
-            return [
-                Op(
-                    project.name,
-                    scope,
-                    "output",
-                    NOTHING,
-                    f"workspace is {ws.state}; nothing to clean",
-                )
-            ]
-        doomed = tuple(clean_workspace(request.build_root, project, dry_run=True))
-        if not doomed:
-            return [Op(project.name, scope, "output", NOTHING, "workspace holds no output")]
+
+def _clean_ops(request, project, layout, workspace, refused):
+    scope = layout.root
+    if refused:
+        return [Op(project.name, scope, "output", REMOVE, "clean refused", blocked=refused)]
+    if workspace.state in (ABSENT, EMPTY):
         return [
             Op(
                 project.name,
                 scope,
                 "output",
-                REMOVE,
-                "remove Dutchman-owned output; keep the marker and lock",
-                outputs=doomed,
+                NOTHING,
+                f"workspace is {workspace.state}; nothing to clean",
             )
         ]
-
-    new_ws = ws is not None and ws.state in (ABSENT, EMPTY)
-    if cmd == "tcl":
-        scripts = generate_all(layout)
-        # A refused workspace is not read through.
-        changed = () if refused else tuple(sc.path for sc in scripts if _differs(sc))
-        reason = f"{len(changed)} of {len(scripts)} scripts would change" + (
-            "; creates and marks the workspace" if new_ws else ""
+    doomed = tuple(clean_workspace(request.build_root, project, dry_run=True))
+    if not doomed:
+        return [Op(project.name, scope, "output", NOTHING, "workspace holds no output")]
+    return [
+        Op(
+            project.name,
+            scope,
+            "output",
+            REMOVE,
+            "remove Dutchman-owned output; keep the marker and lock",
+            outputs=doomed,
         )
-        return [
-            Op(
-                project.name,
-                scope,
-                "scripts",
-                WRITE if changed else NOTHING,
-                reason,
-                outputs=changed,
-                blocked=refused,
-            )
-        ]
+    ]
 
-    # Hardware stages.
-    tool = None
-    tool_blocked = ()
-    try:
-        tool = adapters.resolve_executable("vivado", project.vivado_version, environ)
-    except DutchmanError as exc:
-        tool_blocked = (str(exc),)
-    stages = stages_for(project) if cmd == "hw" else [STAGE_OF[cmd]]
+
+def _script_ops(project, layout, refused, new_workspace):
+    stage_scripts = generate_all(layout)
+    # A refused workspace is not read through.
+    changed = (
+        ()
+        if refused
+        else tuple(stage_script.path for stage_script in stage_scripts if _differs(stage_script))
+    )
+    reason = f"{len(changed)} of {len(stage_scripts)} scripts would change" + (
+        "; creates and marks the workspace" if new_workspace else ""
+    )
+    return [
+        Op(
+            project.name,
+            layout.root,
+            "scripts",
+            WRITE if changed else NOTHING,
+            reason,
+            outputs=changed,
+            blocked=refused,
+        )
+    ]
+
+
+def _hardware_ops(request, project, layout, refused, new_workspace, environ):
+    """One RUN op per stage: every enabled stage for hw, else the one named stage.
+
+    Blockers for each op, in order: workspace refusal, tool, the stage's own
+    records, then either the supplied checkpoint or the local predecessor.
+    """
+    command = request.command
+    tool, tool_blocked = _resolve_tool(project, environ)
+    stages = stages_for(project) if command == "hw" else [STAGE_OF[command]]
     session = None
-    if cmd == "hw" and project.hw_session == "single":
+    if command == "hw" and project.hw_session == "single":
         # The run id is chosen when the run starts; a preview names the pattern.
         session = os.path.join(layout.path("scripts"), "<run-id>", "hw.tcl")
-    checkpoint = checkpoint_blocked = None
-    if request.checkpoint is not None and cmd in DCP_STAGES:
-        # Validated again here, so execution rechecks the file (and its hash)
-        # under the lock rather than trusting the resolve-time result.
-        try:
-            checkpoint = check_input(
-                request.checkpoint.path,
-                project,
-                request.build_root,
-                STAGE_OF[cmd],
-                adapters.adapter_for(project.vivado_version),
-            )
-        except DutchmanError as exc:
-            checkpoint_blocked = str(exc)
-    scripts = [generate(layout, st, checkpoint) for st in stages]
-    producer = {
-        o: sc.stage
-        for sc in (generate(layout, st) for st in stages_for(project))
-        for o in sc.outputs
+    supplied = request.checkpoint is not None and command in DCP_STAGES
+    checkpoint, checkpoint_problem = None, None
+    if supplied:
+        checkpoint, checkpoint_problem = _check_supplied_checkpoint(request, project)
+    # Each requested stage is generated once; the producer map needs only the
+    # declared products, not the Tcl text.
+    stage_scripts = [generate(layout, stage, checkpoint) for stage in stages]
+    producers = {
+        path: stage for stage in stages_for(project) for _, path in required_products(layout, stage)
     }
     produced = set()
     ops = []
-    for i, sc in enumerate(scripts):
+    for index, stage_script in enumerate(stage_scripts):
+        stage = stage_script.stage
         blocked = list(refused) + list(tool_blocked)
-        unchecked = ()
-        prov = None
-        upstream = ()
-        inputs = sc.inputs
         if not refused:
             # The stage's own records must accept a new run; a corrupt or
             # unknown-schema history is refused before anything is written.
-            problem = record_problem(layout, sc.stage)
+            problem = record_problem(layout, stage)
             if problem:
                 blocked.append(f"{project.name}: {problem}")
-        if request.dcp and cmd in DCP_STAGES:
+        unchecked = ()
+        provenance = None
+        upstream = ()
+        if supplied:
             inputs = (request.dcp,)
-            if checkpoint_blocked:
-                blocked.append(checkpoint_blocked)
+            if checkpoint_problem:
+                blocked.append(checkpoint_problem)
             else:
                 unchecked = checkpoint.unchecked
-                prov = checkpoint.provenance
+                provenance = checkpoint.provenance
         else:
-            missing = False
-            pred = layout.predecessor(sc.stage)
-            for need in inputs:
-                if need in produced or os.path.isfile(need):
-                    continue
-                missing = True
-                prev = producer.get(need)
-                note = ""
-                if prev is not None and prev == pred and not refused:
-                    # Still explain what the predecessor's own record says.
-                    status = stage_status(layout, prev)
-                    if status.status != MISSING:
-                        note = f" Its record says {status.reason}."
-                fix = (
-                    f" Run {request.repair('bit' if prev == 'bitstream' else prev, project.name)} first."
-                    if prev
-                    else ""
-                )
-                blocked.append(
-                    f"{project.name}: {sc.stage} needs {need}, which does not exist.{note}{fix}"
-                )
-            # A refused workspace is not read through.
-            if cmd != "hw" and pred is not None and not refused and not missing:
-                status = stage_status(layout, pred)
-                if status.current:
-                    upstream = ((pred, status.run_id),)
-                else:
-                    blocked.append(
-                        f"{project.name}: {sc.stage} needs a current {pred} result, "
-                        f"but {status.reason}. Run {request.repair(pred, project.name)} "
-                        "first."
-                    )
-        if cmd == "hw":
-            reason = "hw runs every enabled stage; result reuse arrives in Phase 3" + (
-                " (one session)" if session else " (one process per stage)"
+            inputs = stage_script.inputs
+            missing = _missing_inputs(
+                request, project, layout, stage_script, produced, producers, refused
             )
-        elif prov is not None:
-            reason = (
-                "explicit stage from a supplied checkpoint, in a fresh process; it does "
-                "not certify local upstream stages"
-            )
-        else:
-            reason = "explicit stage: runs even when its result is current, in a fresh process"
-        if i == 0 and new_ws:
-            reason += "; creates and marks the workspace"
+            blocked.extend(missing)
+            # hw runs the predecessor itself; a refused workspace is not read through.
+            if command != "hw" and not refused and not missing:
+                upstream, problem = _current_predecessor(request, project, layout, stage)
+                if problem:
+                    blocked.append(problem)
         ops.append(
             Op(
                 project.name,
-                scope,
-                sc.stage,
+                layout.root,
+                stage,
                 RUN,
-                reason,
+                _hardware_reason(command, session, provenance, index == 0 and new_workspace),
                 inputs=tuple(inputs),
-                outputs=sc.outputs,
+                outputs=stage_script.outputs,
                 blocked=tuple(blocked),
                 session=session,
                 tool=tool,
                 unchecked=unchecked,
-                provenance=prov,
+                provenance=provenance,
                 upstream=upstream,
             )
         )
-        produced.update(sc.outputs)
+        produced.update(stage_script.outputs)
     return ops
+
+
+def _resolve_tool(project, environ):
+    """(executable, ()) or (None, (why it cannot be found,)). Not probed."""
+    try:
+        return adapters.resolve_executable("vivado", project.vivado_version, environ), ()
+    except DutchmanError as exc:
+        return None, (str(exc),)
+
+
+def _check_supplied_checkpoint(request, project):
+    """(CheckpointInput, None) or (None, why DCP= is refused).
+
+    decode_request() already validated DCP=; it is validated again here so
+    the recheck under the lock reads the file (and its hash) afresh rather
+    than trusting the decode-time result.
+    """
+    stage = STAGE_OF[request.command]
+    try:
+        checkpoint = check_input(
+            request.checkpoint.path,
+            project,
+            request.build_root,
+            stage,
+            adapters.adapter_for(project.vivado_version),
+        )
+    except DutchmanError as exc:
+        return None, str(exc)
+    return checkpoint, None
+
+
+def _missing_inputs(request, project, layout, stage_script, produced, producers, refused):
+    """Why each local input the stage reads is unavailable; empty if all are.
+
+    An input an earlier op in this pass produces counts as available.
+    """
+    problems = []
+    predecessor = layout.predecessor(stage_script.stage)
+    for need in stage_script.inputs:
+        if need in produced or os.path.isfile(need):
+            continue
+        producer = producers.get(need)
+        note = ""
+        if producer is not None and producer == predecessor and not refused:
+            # Still explain what the predecessor's own record says.
+            status = stage_status(layout, producer)
+            if status.status != MISSING:
+                note = f" Its record says {status.reason}."
+        fix = ""
+        if producer:
+            target = "bit" if producer == "bitstream" else producer
+            fix = f" Run {request.repair(target, project.name)} first."
+        problems.append(
+            f"{project.name}: {stage_script.stage} needs {need}, which does not exist.{note}{fix}"
+        )
+    return problems
+
+
+def _current_predecessor(request, project, layout, stage):
+    """(((predecessor, run id),), None) when the predecessor's result is current,
+    else ((), why not). A stage without a predecessor needs nothing."""
+    predecessor = layout.predecessor(stage)
+    if predecessor is None:
+        return (), None
+    status = stage_status(layout, predecessor)
+    if status.current:
+        return ((predecessor, status.run_id),), None
+    return (), (
+        f"{project.name}: {stage} needs a current {predecessor} result, "
+        f"but {status.reason}. Run {request.repair(predecessor, project.name)} "
+        "first."
+    )
+
+
+def _hardware_reason(command, session, provenance, creates_workspace):
+    if command == "hw":
+        reason = "hw runs every enabled stage; result reuse arrives in Phase 3" + (
+            " (one session)" if session else " (one process per stage)"
+        )
+    elif provenance is not None:
+        reason = (
+            "explicit stage from a supplied checkpoint, in a fresh process; it does "
+            "not certify local upstream stages"
+        )
+    else:
+        reason = "explicit stage: runs even when its result is current, in a fresh process"
+    if creates_workspace:
+        reason += "; creates and marks the workspace"
+    return reason
 
 
 def _differs(script):

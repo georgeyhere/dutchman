@@ -203,11 +203,11 @@ def dispatch(
 
 def _recheck(request, project, project_ops, environ, what):
     """Under the writer lock, the ops must still be exactly the same."""
-    now = resolve_project_ops(request, project, environ)
-    refusals = [r for op in now for r in op.blocked]
+    rechecked = resolve_project_ops(request, project, environ)
+    refusals = [reason for op in rechecked for reason in op.blocked]
     if refusals:
         raise DutchmanError(f"Refused under the lock; nothing was {what}.\n" + "\n".join(refusals))
-    if not _same(project_ops, now):
+    if not _same_work(project_ops, rechecked):
         raise DutchmanError(
             f"{project.name}: the workspace changed between the op and the "
             f"lock; nothing was {what}. Run the command again (append DRYRUN=1 "
@@ -245,7 +245,9 @@ def _write(request, project, project_ops, out, environ):
         return
     with workspace_writer(request.build_root, project):
         _recheck(request, project, project_ops, environ, "written")
-        written = write_scripts([sc for sc in scripts if sc.path in changed_paths])
+        written = write_scripts(
+            [stage_script for stage_script in scripts if stage_script.path in changed_paths]
+        )
     print(
         f"{project.name}: {len(scripts)} scripts in {os.path.dirname(scripts[0].path)}"
         f" ({len(written)} changed)",
@@ -253,20 +255,43 @@ def _write(request, project, project_ops, out, environ):
     )
 
 
-def _same(a, b):
-    def key(op):
-        return (
-            op.result,
-            op.action,
-            op.inputs,
-            op.outputs,
-            op.session,
-            op.tool,
-            op.provenance,
-            op.upstream,
-        )
+def _work_identity(op):
+    """What an op would do, for comparing a decision with its recheck.
 
-    return [key(op) for op in a] == [key(op) for op in b]
+    Reason text, blockers and unchecked notes describe the work rather than
+    change it; blockers are refused separately before this comparison. The
+    canonical workspace scope is not compared directly: dispatch re-resolves
+    the same project under the lock, and every runnable or mutating op
+    carries absolute workspace output paths, so a changed scope changes the
+    compared outputs.
+    """
+    return (
+        op.result,
+        op.action,
+        op.inputs,
+        op.outputs,
+        op.session,
+        op.tool,
+        op.provenance,  # a supplied checkpoint's content, size and file identity
+        op.upstream,
+    )
+
+
+def _same_work(decided, rechecked):
+    """True when the recheck would do exactly the decided work, in the same order."""
+    return [_work_identity(op) for op in decided] == [_work_identity(op) for op in rechecked]
+
+
+def _sessions(project_ops, stage_scripts):
+    """Group stage scripts into Vivado sessions, in op order.
+
+    A single-session hw op names its shared session script: every op's stage
+    then runs in one session. Otherwise each op's stage gets its own session.
+    """
+    by_stage = {stage_script.stage: stage_script for stage_script in stage_scripts}
+    if project_ops[0].session is not None:
+        return [[by_stage[op.result] for op in project_ops]]
+    return [[by_stage[op.result]] for op in project_ops]
 
 
 def _approved_checkpoint(request, project, op, adapter, when):
@@ -291,53 +316,51 @@ def _approved_checkpoint(request, project, op, adapter, when):
 def _build(request, project, project_ops, out, environ):
     layout = Layout(request.build_root, project)
     adapter = adapters.adapter_for(project.vivado_version)
-    explicit = project_ops[0].provenance is not None
-    if explicit:
+    first_op = project_ops[0]
+    supplied = first_op.provenance is not None  # DCP= feeds the one explicit stage
+    if supplied:
         # Offline validation before any folder, lock or marker is created.
-        _approved_checkpoint(request, project, project_ops[0], adapter, "before the lock")
-    with workspace_writer(request.build_root, project, undo_on_refusal=explicit) as ws:
+        _approved_checkpoint(request, project, first_op, adapter, "before the lock")
+    with workspace_writer(request.build_root, project, undo_on_refusal=supplied) as ws:
         _recheck(request, project, project_ops, environ, "run")
         stage_scripts = generate_all(layout)
         write_scripts(stage_scripts)
-        by_stage = {sc.stage: sc for sc in stage_scripts}
-        provenance = None
-        if explicit:
+        if supplied:
             checkpoint = _approved_checkpoint(
-                request, project, project_ops[0], adapter, "after the locked check"
+                request, project, first_op, adapter, "after the locked check"
             )
-            sessions = [[generate(layout, project_ops[0].result, checkpoint)]]
-            write_scripts(sessions[0])
-            provenance = project_ops[0].provenance
-        elif project_ops[0].session:
-            sessions = [[by_stage[op.result] for op in project_ops]]
+            checkpoint_script = generate(layout, first_op.result, checkpoint)
+            write_scripts([checkpoint_script])
+            sessions = [[checkpoint_script]]
         else:
-            sessions = [[by_stage[op.result]] for op in project_ops]
-        chain = bool(project_ops[0].session)
-        mode = ("single" if chain else "per_stage") if request.command == "hw" else "explicit"
-        if explicit:
+            sessions = _sessions(project_ops, stage_scripts)
+        single_session = first_op.session is not None
+        if request.command != "hw":
+            mode = "explicit"
+        else:
+            mode = "single" if single_session else "per_stage"
+        if supplied:
             # Last check, immediately before the run's folders and records start.
-            _approved_checkpoint(
-                request, project, project_ops[0], adapter, "before the stage started"
-            )
+            _approved_checkpoint(request, project, first_op, adapter, "before the stage started")
         run_id = begin_run(layout, ws)
-        upstream = dict(project_ops[0].upstream)
-        for scripts in sessions:
+        upstream = dict(first_op.upstream)
+        for session_scripts in sessions:
             result = run_vivado_session(
                 layout,
                 ws,
                 run_id,
-                scripts,
-                chain=chain,
-                vivado=project_ops[0].tool,
+                session_scripts,
+                chain=single_session,
+                vivado=first_op.tool,
                 adapter=adapter,
                 mode=mode,
                 upstream=upstream,
-                provenance=provenance,
+                provenance=first_op.provenance,
                 out=out,
                 environ=environ,
             )
             if not result.ok:
                 return False
-            last = scripts[-1].stage
-            upstream = {last: result.run_id(last)}
+            last_stage = session_scripts[-1].stage
+            upstream = {last_stage: result.run_id(last_stage)}
     return True
