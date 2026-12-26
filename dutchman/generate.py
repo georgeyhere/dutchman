@@ -105,33 +105,44 @@ def _board_repos(script, project):
 
 def stage_project(layout):
     p = layout.project
+    adapter = adapter_for(p.vivado_version)
     s = _Script(layout, "project", "Create the Vivado project, add sources, build block designs, write the early XSA.")
     _board_repos(s, p)
     s.add(f"create_project -force {quote(p.name)} {quote(layout.project_dir)} -part {quote(p.part)}")
     if p.board_part:
         s.add(f"set_property board_part {quote(p.board_part)} [current_project]")
     if p.ip_repos:
-        s.add(f"set_property ip_repo_paths {tcl_list(p.ip_repos)} [current_project]",
-              "update_ip_catalog")
+        s.add("# Packaged IP repositories (immutable dependencies)",
+              f"set ip_repos {tcl_list(p.ip_repos)}",
+              "set_property ip_repo_paths $ip_repos [current_project]",
+              adapter.ip_catalog_refresh_command())
+    if p.ip:
+        s.add(*adapter.standalone_ip_cleanup_lines(layout.project_dir, p.name))
     s.blank()
     s.hooks("project.pre", p.project_hooks.pre)
     s.blank()
     if p.rtl:
         s.add("# HDL sources", f"add_files -norecurse -fileset sources_1 {tcl_list(p.rtl)}")
     if p.ip:
-        s.add("# IP customisations", f"add_files -norecurse -fileset sources_1 {tcl_list(p.ip)}")
+        s.add(*adapter.standalone_ip_import_lines(p.ip, p.ip_repos))
     if p.constraints:
         s.add("# Constraints, in the order declared",
               f"add_files -norecurse -fileset constrs_1 {tcl_list(p.constraints)}")
     for bd in p.block_designs:
         s.blank()
         s.add(f"# Block design script ({bd.format})",
-              "set bds_before [get_files -quiet -all *.bd]",
-              f"set bd_result [source {quote(bd.script)}]")
+              "set bds_before [get_files -quiet -all *.bd]")
+        if p.ip_repos:
+            s.add(f"if {{[catch {{source {quote(bd.script)}}} bd_result]}} {{",
+                  '    error "Block design script failed (searched IP repositories: [join $ip_repos {, }]): $bd_result"',
+                  "}")
+        else:
+            s.add(f"set bd_result [source {quote(bd.script)}]")
         if bd.format == "exported":
+            repo_note = " (searched IP repositories: [join $ip_repos {, }])" if p.ip_repos else ""
             s.add("# Exported BD scripts signal failure by returning a nonzero integer.",
                   "if {[string is integer -strict $bd_result] && $bd_result != 0} {",
-                  f"    error \"Block design script returned $bd_result: {_tcl_msg(bd.script)}\"",
+                  f"    error \"Block design script returned $bd_result{repo_note}: {_tcl_msg(bd.script)}\"",
                   "}")
         s.add("set new_bds {}",
               "foreach f [get_files -quiet -all *.bd] {",
@@ -149,7 +160,7 @@ def stage_project(layout):
               "}")
     if p.ip:
         s.blank()
-        s.add(f"generate_target all [get_files {tcl_list(p.ip)}]")
+        s.add(*adapter.standalone_ip_generate_lines())
     s.blank()
     s.add(f"set_property top {quote(p.top)} [current_fileset]",
           "update_compile_order -fileset sources_1")

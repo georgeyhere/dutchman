@@ -100,3 +100,10 @@ class Adapter2026_2(ToolAdapter):
                 "}",
             ]
         return lines
+    def project_ip_dirs(self, project_dir, project_name):
+        # Vivado 2020.2+ splits imported IP sources (.srcs) from generated output
+        # products (.gen); clear both so changed consumer IPs re-import cleanly.
+        return (
+            os.path.join(project_dir, f"{project_name}.srcs", "sources_1", "ip"),
+            os.path.join(project_dir, f"{project_name}.gen", "sources_1", "ip"),
+        )
