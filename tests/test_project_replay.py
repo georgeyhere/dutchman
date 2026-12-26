@@ -40,18 +40,20 @@ HARNESS = os.path.join(REPO, "tests", "fake_vivado.tcl")
 
 
 def snapshot_tree(root):
-    """Map every relative path under root to None (dir) or raw bytes (file)."""
-    tree = {}
+    """Map root and every relative path under it to (None for a folder or the
+    file's raw bytes, mtime in ns). A folder's mtime changes whenever an entry
+    is created or removed inside it, so a transient lock file shows up too."""
+    tree = {".": (None, os.stat(root).st_mtime_ns)}
     for top, dirs, files in os.walk(root):
         dirs.sort()
         files.sort()
         for name in dirs:
             path = os.path.join(top, name)
-            tree[os.path.relpath(path, root)] = None
+            tree[os.path.relpath(path, root)] = (None, os.stat(path).st_mtime_ns)
         for name in files:
             path = os.path.join(top, name)
             with open(path, "rb") as f:
-                tree[os.path.relpath(path, root)] = f.read()
+                tree[os.path.relpath(path, root)] = (f.read(), os.stat(path).st_mtime_ns)
     return tree
 
 
@@ -238,7 +240,8 @@ class ProjectReplayTests(_ReplayBase):
         self.assertEqual(cmds[idx_catalog][2:], ["-rebuild"])
         self.assertEqual(self._parse(cmds[idx_ip_repos][3]), [repo_a, repo_b])
 
-        self.assertEqual(len(idx_del_ip), 2)
+        # .srcs and .gen IP folders plus the staging folder.
+        self.assertEqual(len(idx_del_ip), 3)
         self.assertEqual(len(idx_import), 2)
         self.assertLess(idx_catalog, idx_del_ip[0])
         self.assertLess(idx_del_ip[-1], idx_import[0])
@@ -349,6 +352,105 @@ class ProjectReplayTests(_ReplayBase):
             self.assertIn(b"DEPTH=128", data)
             self.assertNotIn(b"DEPTH=64", data)
             self.assertIn(b"GENERATED_TARGET=all", data)
+
+    def _xpr_import_paths(self, layout):
+        with open(layout.xpr, encoding="utf-8") as f:
+            return [ln.split("=", 1)[1] for ln in f.read().splitlines()
+                    if ln.startswith("ImportPath=")]
+
+    def test_standalone_ip_imports_a_staged_workspace_copy_for_both_formats(self):
+        self.write("prj/demo/rtl/top.sv", "module top(); endmodule\n")
+        self.write("prj/demo/c/a.xdc", "# timing\n")
+        self.write("prj/demo/ip/clk_wiz_0.xci", "VLNV=xilinx.com:ip:clk_wiz:6.0\nFREQ=100\n")
+        self.write_bytes("prj/demo/ip/fifo_0.xcix", b"XCIX\x00VLNV=xilinx.com:ip:fifo_generator:13.2\nDEPTH=32\n")
+        self.write("prj/demo/ip/keep.txt", "untouched\n")
+        ip_dir = os.path.join(self.root, "prj", "demo", "ip")
+
+        for label, rel in (("xci", "ip/clk_wiz_0.xci"), ("xcix", "ip/fifo_0.xcix")):
+            with self.subTest(label=label):
+                cfg = self.write("prj/demo/dutchman.toml", self._config(ip=(rel,), top="top"))
+                before = snapshot_tree(self.root)
+                members = sorted(os.listdir(ip_dir))
+                p, layout, sc, rc, calls = self.run_project(
+                    cfg, build_root=os.path.join(self.build_root, label))
+                self.assertEqual(rc, 0, calls)
+
+                # Contents, mtimes and membership of the consumer are unchanged:
+                # no .Xil lock folder beside the consumer file.
+                self.assertEqual(snapshot_tree(self.root), before)
+                self.assertEqual(sorted(os.listdir(ip_dir)), members)
+                self.assertFalse(os.path.lexists(os.path.join(ip_dir, ".Xil")))
+
+                # The consumer file is copied into the workspace, and only the copy is imported.
+                src = p.ip[0]
+                staging = adapter_for("2026.2").standalone_ip_staging_dir(layout.project_dir, "demo")
+                self.assertTrue(staging.startswith(layout.root + os.sep), staging)
+                staged = os.path.join(staging, "1", os.path.basename(rel))
+                cmds = [c for c in calls if c[0] == "CALL"]
+                copies = [i for i, c in enumerate(cmds) if c[1:3] == ["file", "copy"]]
+                imports = [i for i, c in enumerate(cmds) if c[1] == "import_ip"]
+                self.assertEqual([cmds[i][3:] for i in copies], [["-force", src, staged]])
+                self.assertEqual([self._parse(cmds[i][-1]) for i in imports], [[staged]])
+                self.assertLess(copies[0], imports[0])
+                with open(src, "rb") as a, open(staged, "rb") as b:
+                    self.assertEqual(a.read(), b.read())
+
+                # Vivado's lock folder lands beside the staged copy, inside the workspace.
+                staged_xil = os.path.join(staging, "1", ".Xil")
+                self.assertEqual(os.path.isdir(staged_xil), label == "xcix")
+
+                # The project records a workspace-local import source.
+                self.assertEqual(self._xpr_import_paths(layout), [staged])
+
+    def test_staging_refreshes_from_consumer_each_build_and_never_writes_back(self):
+        self.write("prj/demo/rtl/top.sv", "module top(); endmodule\n")
+        self.write("prj/demo/c/a.xdc", "# timing\n")
+        xci_src = self.write("prj/demo/ip/clk_wiz_0.xci", "VLNV=xilinx.com:ip:clk_wiz:6.0\nFREQ=100\n")
+        xcix_src = self.write_bytes("prj/demo/ip/fifo_0.xcix",
+                                    b"XCIX\x00VLNV=xilinx.com:ip:fifo_generator:13.2\nDEPTH=64\n")
+        cfg = self.write("prj/demo/dutchman.toml",
+                         self._config(ip=("ip/clk_wiz_0.xci", "ip/fifo_0.xcix"), top="top"))
+
+        _, layout, _, rc1, calls1 = self.run_project(cfg)
+        self.assertEqual(rc1, 0, calls1)
+        staging = adapter_for("2026.2").standalone_ip_staging_dir(layout.project_dir, "demo")
+        staged_xci = os.path.join(staging, "1", "clk_wiz_0.xci")
+        staged_xcix = os.path.join(staging, "2", "fifo_0.xcix")
+        ws_xcix = os.path.join(layout.project_dir, "demo.srcs", "sources_1", "ip", "fifo_0.xcix")
+        self.assertEqual(self._xpr_import_paths(layout), [staged_xci, staged_xcix])
+
+        # Workspace-side edits (staged copies, a stray file, the imported copy) and a
+        # consumer change before the next build.
+        for path in (staged_xci, staged_xcix, ws_xcix):
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("TAMPERED IN WORKSPACE\n")
+        stray = os.path.join(staging, "stale.txt")
+        with open(stray, "w", encoding="utf-8") as f:
+            f.write("left over\n")
+        with open(xcix_src, "wb") as f:
+            f.write(b"XCIX\x00VLNV=xilinx.com:ip:fifo_generator:13.2\nDEPTH=128\n")
+        before = snapshot_tree(self.root)
+
+        _, _, _, rc2, calls2 = self.run_project(cfg)
+        self.assertEqual(rc2, 0, calls2)
+        # No write-back: the consumer is exactly as the engineer left it.
+        self.assertEqual(snapshot_tree(self.root), before)
+        self.assertFalse(os.path.lexists(os.path.join(self.root, "prj", "demo", "ip", ".Xil")))
+        # Staging was cleared and refreshed from the consumer, then re-imported.
+        self.assertFalse(os.path.exists(stray))
+        for src, staged in ((xci_src, staged_xci), (xcix_src, staged_xcix)):
+            with open(src, "rb") as a, open(staged, "rb") as b:
+                self.assertEqual(a.read(), b.read())
+        with open(ws_xcix, "rb") as f:
+            data = f.read()
+        self.assertIn(b"DEPTH=128", data)
+        self.assertNotIn(b"TAMPERED", data)
+        self.assertTrue(os.path.isdir(os.path.join(staging, "2", ".Xil")))
+        self.assertEqual(self._xpr_import_paths(layout), [staged_xci, staged_xcix])
+        # The staging folder is cleared before project.pre, with the workspace IP folders.
+        cmds = [c for c in calls2 if c[0] == "CALL"]
+        dels = [c[-1] for c in cmds if c[1:3] == ["file", "delete"]]
+        self.assertIn(staging, dels)
 
     def test_gui_edits_never_write_back_and_explicit_copy_back_replays_in_fresh_root(self):
         self.write("prj/demo/rtl/top.sv", "module top(); endmodule\n")
@@ -668,7 +770,8 @@ class ProjectReplayTests(_ReplayBase):
         del_idxs = [i for i, ln in enumerate(lines) if ln.startswith("file delete -force ")]
         hook_idx = next(i for i, ln in enumerate(lines) if ln.startswith("source ") and "pre_ip.tcl" in ln)
         import_idx = next(i for i, ln in enumerate(lines) if "import_ip -srcset sources_1" in ln)
-        self.assertEqual(len(del_idxs), 2)
+        self.assertEqual(len(del_idxs), 3)
+        self.assertIn("ip_staging", lines[del_idxs[-1]])
         self.assertLess(del_idxs[-1], hook_idx, sc.text)
         self.assertLess(hook_idx, import_idx, sc.text)
 
@@ -677,7 +780,7 @@ class ProjectReplayTests(_ReplayBase):
         call_dels = [i for i, c in enumerate(cmds) if c[1:3] == ["file", "delete"]]
         call_hook = next(i for i, c in enumerate(cmds) if c[1] == "source" and c[-1] == hook_script)
         call_imports = [i for i, c in enumerate(cmds) if c[1] == "import_ip"]
-        self.assertEqual(len(call_dels), 2)
+        self.assertEqual(len(call_dels), 3)
         self.assertLess(call_dels[-1], call_hook)
         self.assertEqual(len(call_imports), 2)
         self.assertLess(call_hook, call_imports[0])

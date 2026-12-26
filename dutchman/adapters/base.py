@@ -75,36 +75,62 @@ class ToolAdapter:
         """Workspace folders holding imported standalone IP copies and products."""
         return (os.path.join(project_dir, f"{project_name}.srcs", "sources_1", "ip"),)
 
+    def standalone_ip_staging_dir(self, project_dir, project_name):
+        """Workspace folder holding staged copies of declared standalone IP files.
+
+        import_ip reads the staged copy, never the consumer file: Vivado 2026.2
+        takes a lock in a .Xil folder beside the file it imports (and leaves
+        the folder behind), so importing in place would change the consumer's
+        directory. The staged copy, its lock folder and the path the project
+        records as the import source all stay inside the workspace.
+        """
+        return os.path.join(project_dir, "ip_staging")
+
     def standalone_ip_cleanup_lines(self, project_dir, project_name):
         """Tcl lines that clear stale workspace IP folders before project.pre.
 
         Runs before hooks so changed consumer files re-import cleanly and prior
         workspace GUI edits are discarded without deleting IP added by a
-        project.pre hook.
+        project.pre hook. The staging folder goes too, so every build stages
+        fresh copies from the consumer sources.
         """
         lines = [
-            "# Clear prior workspace IP copies before hooks or standalone IP import",
-            "# so changed consumer files re-import cleanly.",
+            "# Clear prior workspace IP copies and staged sources before hooks or",
+            "# standalone IP import so changed consumer files re-import cleanly.",
         ]
         for folder in self.project_ip_dirs(project_dir, project_name):
             lines.append(f"file delete -force {quote(folder)}")
+        lines.append(f"file delete -force {quote(self.standalone_ip_staging_dir(project_dir, project_name))}")
         return lines
 
-    def standalone_ip_import_lines(self, ip_files, ip_repos=()):
+    def standalone_ip_import_lines(self, ip_files, ip_repos=(), staging_dir=None):
         """Tcl lines that isolate standalone .xci/.xcix files in the build workspace.
 
-        Imports declared standalone IP files after project.pre and before
-        generating output products so consumer sources remain untouched.
-        Leaves imported workspace paths in `imported_ips`.
+        Copies each declared file into its own numbered folder under
+        staging_dir (consumer to workspace, never the reverse), then imports
+        the staged copy, after project.pre and before generating output
+        products, so neither Vivado's import lock nor any output can land
+        beside the consumer file. Leaves imported workspace paths in
+        `imported_ips`.
         """
+        if staging_dir is None:
+            raise ValueError("standalone IP import needs a workspace staging folder")
         repo_note = ("searched IP repositories: [join $ip_repos {, }]"
                      if ip_repos else "no IP repositories configured")
         return [
-            "# Standalone IP customisations: import into the build workspace before",
-            "# generating output products so consumer sources remain untouched.",
+            "# Standalone IP customisations: stage a copy of each consumer file inside",
+            "# the build workspace and import that copy, so Vivado's import lock (.Xil)",
+            "# and output products never touch the consumer's folders.",
+            f"set ip_staging {quote(staging_dir)}",
             "set imported_ips {}",
+            "set ip_index 0",
             f"foreach ip_src {tcl_list(ip_files)} {{",
-            "    if {[catch {import_ip -srcset sources_1 [list $ip_src]} ip_imported]} {",
+            "    incr ip_index",
+            "    set ip_stage [file join $ip_staging $ip_index]",
+            "    file mkdir $ip_stage",
+            "    set ip_copy [file join $ip_stage [file tail $ip_src]]",
+            "    file copy -force $ip_src $ip_copy",
+            "    if {[catch {import_ip -srcset sources_1 [list $ip_copy]} ip_imported]} {",
             f'        error "Failed to import standalone IP $ip_src ({repo_note}): $ip_imported"',
             "    }",
             "    if {[llength $ip_imported] == 0} {",

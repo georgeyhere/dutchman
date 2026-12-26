@@ -170,7 +170,8 @@ def stage_project(layout):
     if p.rtl:
         s.add("# HDL sources", f"add_files -norecurse -fileset sources_1 {tcl_list(p.rtl)}")
     if p.ip:
-        s.add(*adapter.standalone_ip_import_lines(p.ip, p.ip_repos))
+        s.add(*adapter.standalone_ip_import_lines(
+            p.ip, p.ip_repos, adapter.standalone_ip_staging_dir(layout.project_dir, p.name)))
     if p.constraints:
         s.add("# Constraints, in the order declared",
               f"add_files -norecurse -fileset constrs_1 {tcl_list(p.constraints)}")

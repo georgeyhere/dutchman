@@ -11,7 +11,9 @@
 # When FAKE_VIVADO_REPLAY=1 is set in the environment, project-stage commands
 # operate on the temporary build workspace on disk: scanning ip_repo_paths for
 # component.xml VLNVs (read-only), copying standalone .xci/.xcix files on
-# import_ip (enforcing Vivado's no-force rule), sourcing real BD scripts,
+# import_ip (enforcing Vivado's no-force rule; a .xcix import leaves a .Xil
+# lock folder beside the imported file, and the .xpr records an ImportPath),
+# sourcing real BD scripts,
 # checking catalog lookup and validation, writing output products, wrapper,
 # project .xpr and early XSA.
 lassign $argv script ::bd_result ::follow
@@ -242,9 +244,24 @@ proc import_ip {args} {
         if {[_real_file exists $dst]} {
             error "ERROR: \[filemgmt 20-354\] Local copy of IP already exists: $dst"
         }
+        if {$ext eq ".xcix"} {
+            # Vivado 2026.2 (2J native evidence): importing a core container takes
+            # a lock in a .Xil folder beside the file being imported, removes the
+            # lock and leaves the empty folder behind. A plain .xci shows neither.
+            set xil [_real_file join [_real_file dirname $src] .Xil]
+            set lock [_real_file join $xil ".$tail.lock"]
+            if {[catch {_real_file mkdir $xil; _write_text $lock "locked\n"} why]} {
+                error "ERROR: \[IP_Flow 19-3378\] Failed to lock core container $src: $why"
+            }
+            _real_file delete $lock
+        }
         _real_file mkdir [_real_file dirname $dst]
         _real_file copy $src $dst
         _real_file attributes $dst -permissions 0644
+        # The project records where each IP was imported from, as the real .xpr does.
+        set fh [open [_real_file join $::proj_dir "$::proj_name.xpr"] a]
+        puts $fh "ImportPath=[_real_file normalize $src]"
+        close $fh
         lappend ::project_files $dst
         lappend imported $dst
     }
@@ -467,8 +484,8 @@ proc file {sub args} {
         }
         return
     }
-    if {$sub eq "delete"} {
-        record file delete {*}$args
+    if {$sub in {delete copy}} {
+        record file $sub {*}$args
     }
     uplevel 1 [list ::_real_file $sub {*}$args]
 }
