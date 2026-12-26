@@ -4,12 +4,17 @@
 This roadmap records engineering constraints, phase exits and qualification
 evidence. Orca owns assignments, dependencies, worker reports and task status.
 
-**Phase 2 is underway.** 2A–2I, 2G1 and 2N are integrated and reviewed
+**Phase 2 is complete.** 2A–2J, 2G1 and 2N are integrated and reviewed
 (the guarded CLI honours previews, stages use flat paths with checkpoint
 inputs, required products are declared per stage, evidence is persisted
-atomically and verified per stage in both session modes, and timing is
-reported with no Dutchman gate); 2J qualification is next. The Phase 1
-baseline at `ce261df`
+atomically and verified per stage in both session modes, timing is reported
+with no Dutchman gate, and Vivado 2026.2 qualification passed both demos in
+both modes, external `DCP=` entry, crash recovery, custom IP/BD forms and
+standalone-IP isolation for both container formats). Explicitly pending for
+later phases: native standalone `.xci` refresh and GUI copy-back, native Make
+runs from space-containing paths, candidate Dutchman provenance promotion,
+and staging relative sibling files (such as `.coe`) beside a container. The
+Phase 1 baseline at `ce261df`
 passed 82 tool-free tests. Use disposable consumers for safety tests.
 
 ## Phase 2 — safe commands and verified hardware results
