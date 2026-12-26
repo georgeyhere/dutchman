@@ -1,7 +1,7 @@
 import os
 import unittest
 
-from dutchman.config import load_project
+from dutchman.config import load_project, read_manifest, validate_manifest_schema
 from dutchman.errors import ConfigError
 
 from helpers import EXAMPLES, MINIMAL, TempConsumer
@@ -109,6 +109,36 @@ class ConfigTests(TempConsumer):
         p = load_project(self.project(config=cfg, files=("rtl/top.v", "c/a.xdc", "c/z.xdc")))
         self.assertEqual([os.path.basename(c) for c in p.constraints], ["z.xdc", "a.xdc"])
 
+    def test_source_globs_sort_matches_and_keep_first_occurrence(self):
+        cfg = MINIMAL.replace('["rtl/top.v"]', '["rtl/z.v", "rtl/*.v", "rtl/a.v"]')
+        project = load_project(
+            self.project(config=cfg, files=("rtl/z.v", "rtl/b.v", "rtl/a.v", "c/a.xdc"))
+        )
+        self.assertEqual([os.path.basename(path) for path in project.rtl], ["z.v", "a.v", "b.v"])
+
+    def test_sections_aggregate_problems_in_read_order(self):
+        cfg = (
+            MINIMAL.replace('"c/a.xdc"', '"missing.xdc"')
+            + """
+[place.hooks]
+pre = ["missing.tcl"]
+[platform.bsp]
+option = []
+[apps.console]
+sources = ["missing.c"]
+"""
+        )
+        self.assertEqual(
+            self.problems(cfg),
+            [
+                "[sources] constraints: file not found: missing.xdc",
+                "[place.hooks] pre: file not found: missing.tcl",
+                "[platform] cpu: is required",
+                "[platform.bsp] option: must be a string, integer or true/false, got a list",
+                "[apps.console] sources: file not found: missing.c",
+            ],
+        )
+
     def test_obsolete_quality_table_fails_with_migration_guidance(self):
         for body in ("[quality]\nrequire_timing_met = true\n",
                      "[quality]\nrequire_timing_met = false\n",
@@ -132,6 +162,30 @@ class ExampleConfigTests(unittest.TestCase):
 
 
 class OperationConfigTests(TempConsumer):
+    def test_discovery_skips_path_checks_across_sections(self):
+        cfg = (
+            MINIMAL
+            + """
+[phys_opt.hooks]
+pre = ["hooks/*.tcl"]
+[platform]
+xsa = "missing.xsa"
+[apps.console]
+sources = ["src/*.c"]
+include = ["missing-include"]
+"""
+        )
+        path = self.project(config=cfg, files=())
+        validate_manifest_schema(path, read_manifest(path))
+        with self.assertRaises(ConfigError) as cm:
+            load_project(path, operation="phys_opt")
+        self.assertEqual(
+            cm.exception.problems,
+            [
+                "[phys_opt] enabled: stage 'phys_opt' is disabled in the config",
+            ],
+        )
+
     def test_missing_app_source_does_not_block_hardware(self):
         cfg = MINIMAL.replace('[device]', 'vitis = "2026.2"\n[device]') + """
 [platform]

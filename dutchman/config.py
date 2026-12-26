@@ -308,6 +308,140 @@ def validate_manifest_schema(path, data):
     _parse_project(path, data, "discovery")
 
 
+def _read_sources(src, root, *, validate_inputs):
+    top_name = src.string("top", required=validate_inputs)
+    rtl = _resolve_files(
+        src, "rtl", root, src.strings("rtl"), set(HDL_EXTENSIONS), validate=validate_inputs
+    )
+    constraints = _resolve_files(
+        src,
+        "constraints",
+        root,
+        src.strings("constraints"),
+        {".xdc", ".tcl"},
+        validate=validate_inputs,
+    )
+    ip = _resolve_files(
+        src, "ip", root, src.strings("ip"), {".xci", ".xcix"}, validate=validate_inputs
+    )
+    bds = []
+    for i, entry in enumerate(src.get("block_designs", list, [])):
+        if isinstance(entry, str):
+            entry = {"script": entry}
+        if not isinstance(entry, dict):
+            src.problem("block_designs", f"item {i + 1} must be a path or a table")
+            continue
+        bd = _Table(entry, f"sources.block_designs.{i + 1}", src.problems)
+        script = bd.string("script", required=True)
+        fmt = bd.string("format", "exported")
+        if fmt not in ("exported", "authored"):
+            bd.problem("format", "must be 'exported' or 'authored'")
+        bd.finish()
+        if script:
+            found = _resolve_files(bd, "script", root, [script], {".tcl"}, validate=validate_inputs)
+            if len(found) == 1:
+                bds.append(BlockDesign(found[0], fmt))
+            elif len(found) > 1:
+                bd.problem("script", "must name exactly one file, not a pattern")
+    if validate_inputs and not (rtl or bds or ip) and src.has("top"):
+        src.problem(None, "declares no rtl, ip or block_designs")
+    src.finish()
+    return top_name, rtl, constraints, ip, bds
+
+
+def _read_steps(top, root, *, operation, full, aggregate_hw, project_inputs):
+    project_table = top.table("project")
+    project_hooks = _hooks(project_table, root, project_inputs)
+    project_table.finish(["hooks"])
+
+    steps = {}
+    synth = top.table("synth")
+    args = []
+    for key in list(synth.data):
+        if key in SYNTH_ARGS:
+            synth.used.add(key)
+            value = synth.data[key]
+            if not _scalar_ok(value):
+                synth.problem(
+                    key, f"must be a string, integer or true/false, got {_describe(value)}"
+                )
+            else:
+                args.append((SYNTH_ARGS[key], value))
+    synth_hooks = _hooks(synth, root, full or aggregate_hw or operation == "synth")
+    synth.finish(list(SYNTH_ARGS) + ["hooks"])
+    directive = dict(args).get("DIRECTIVE")
+    steps["synth"] = Step(directive=directive, hooks=synth_hooks, args=tuple(sorted(args)))
+
+    for step_name in CHECKPOINT_STEPS:
+        t = top.table(step_name)
+        directive = t.string("directive")
+        enabled = t.get("enabled", bool, step_name != "phys_opt")
+        if step_name != "phys_opt" and t.has("enabled"):
+            t.problem("enabled", f"is only allowed for phys_opt; {step_name} always runs")
+            enabled = True
+        hooks = _hooks(t, root, full or (enabled and (aggregate_hw or operation == step_name)))
+        t.finish(["directive", "hooks"] + (["enabled"] if step_name == "phys_opt" else []))
+        if operation == step_name and not enabled:
+            t.problem("enabled", f"stage '{step_name}' is disabled in the config")
+        steps[step_name] = Step(directive=directive, hooks=hooks, enabled=enabled)
+
+    bit = top.table("bitstream")
+    bitstream_hooks = _hooks(bit, root, full or aggregate_hw or operation in {"bit", "bitstream"})
+    bit.finish(["hooks"])
+    return project_hooks, steps, bitstream_hooks
+
+
+def _read_platform(top, root, *, require_cpu, validate_xsa):
+    if not top.has("platform"):
+        return None
+    pt = top.table("platform")
+    cpu = pt.string("cpu", required=require_cpu)
+    os_name = pt.string("os", "standalone")
+    xsa = pt.string("xsa")
+    if xsa:
+        found = _resolve_files(pt, "xsa", root, [xsa], {".xsa"}, validate=validate_xsa)
+        xsa = found[0] if found else None
+    bsp_t = pt.table("bsp")
+    bsp = []
+    for key, value in bsp_t.data.items():
+        bsp_t.used.add(key)
+        if not _scalar_ok(value):
+            bsp_t.problem(key, f"must be a string, integer or true/false, got {_describe(value)}")
+        else:
+            bsp.append((key, value))
+    pt.finish(["cpu", "os", "xsa", "bsp"])
+    return Platform(cpu=cpu, os=os_name, xsa=xsa, bsp=tuple(sorted(bsp)))
+
+
+def _read_apps(apps_t, root, *, validate_inputs, require_nonempty_sources):
+    apps = []
+    for app_name in sorted(apps_t.data):
+        apps_t.used.add(app_name)
+        at = apps_t.table(app_name)
+        if not NAME_RE.match(app_name):
+            apps_t.problem(app_name, "app names use only letters, digits, '_' and '-'")
+        sources = _resolve_files(
+            at,
+            "sources",
+            root,
+            at.strings("sources"),
+            {".c", ".h", ".cpp", ".cc", ".hpp", ".s"},
+            validate=validate_inputs,
+        )
+        if validate_inputs and not at.has("sources"):
+            at.problem("sources", "is required")
+        elif require_nonempty_sources and at.data.get("sources") == []:
+            at.problem("sources", "requires at least one source file")
+        include = _resolve_dirs(
+            at, "include", root, at.strings("include"), validate=validate_inputs
+        )
+        cflags = at.strings("cflags")
+        at.finish(["sources", "include", "cflags"])
+        apps.append(App(app_name, tuple(sources), tuple(include), tuple(cflags)))
+    apps_t.finish()
+    return apps
+
+
 def _parse_project(path, data, operation):
     root = os.path.dirname(path)
     full = operation is None
@@ -336,35 +470,10 @@ def _parse_project(path, data, operation):
     ip_repos = _resolve_dirs(repos, "ip", root, repos.strings("ip"), validate=project_inputs)
     repos.finish()
 
-    src = top.table("sources")
-    top_name = src.string("top", required=project_inputs)
-    rtl = _resolve_files(src, "rtl", root, src.strings("rtl"), set(HDL_EXTENSIONS),
-                         validate=project_inputs)
-    constraints = _resolve_files(src, "constraints", root, src.strings("constraints"),
-                                 {".xdc", ".tcl"}, validate=project_inputs)
-    ip = _resolve_files(src, "ip", root, src.strings("ip"), {".xci", ".xcix"}, validate=project_inputs)
-    bds = []
-    for i, entry in enumerate(src.get("block_designs", list, [])):
-        if isinstance(entry, str):
-            entry = {"script": entry}
-        if not isinstance(entry, dict):
-            src.problem("block_designs", f"item {i + 1} must be a path or a table")
-            continue
-        bd = _Table(entry, f"sources.block_designs.{i + 1}", problems)
-        script = bd.string("script", required=True)
-        fmt = bd.string("format", "exported")
-        if fmt not in ("exported", "authored"):
-            bd.problem("format", "must be 'exported' or 'authored'")
-        bd.finish()
-        if script:
-            found = _resolve_files(bd, "script", root, [script], {".tcl"}, validate=project_inputs)
-            if len(found) == 1:
-                bds.append(BlockDesign(found[0], fmt))
-            elif len(found) > 1:
-                bd.problem("script", "must name exactly one file, not a pattern")
-    if project_inputs and not (rtl or bds or ip) and src.has("top"):
-        src.problem(None, "declares no rtl, ip or block_designs")
-    src.finish()
+    top_name, rtl, constraints, ip, bds = _read_sources(
+        top.table("sources"), root, validate_inputs=project_inputs
+    )
+
     uses_boards = bool(board_part or bds)
     check_boards = full or (uses_boards and (project_inputs or operation == "synth"))
     board_repos = _resolve_dirs(repos, "boards", root, board_paths, validate=check_boards)
@@ -386,85 +495,27 @@ def _parse_project(path, data, operation):
         hw_session = "single"
     build.finish()
 
-    project_table = top.table("project")
-    project_hooks = _hooks(project_table, root, project_inputs)
-    project_table.finish(["hooks"])
+    project_hooks, steps, bitstream_hooks = _read_steps(
+        top,
+        root,
+        operation=operation,
+        full=full,
+        aggregate_hw=aggregate_hw,
+        project_inputs=project_inputs,
+    )
 
-    steps = {}
-    synth = top.table("synth")
-    args = []
-    for key in list(synth.data):
-        if key in SYNTH_ARGS:
-            synth.used.add(key)
-            value = synth.data[key]
-            if not _scalar_ok(value):
-                synth.problem(key, f"must be a string, integer or true/false, got {_describe(value)}")
-            else:
-                args.append((SYNTH_ARGS[key], value))
-    synth_hooks = _hooks(synth, root, full or aggregate_hw or operation == "synth")
-    synth.finish(list(SYNTH_ARGS) + ["hooks"])
-    directive = dict(args).get("DIRECTIVE")
-    steps["synth"] = Step(directive=directive, hooks=synth_hooks, args=tuple(sorted(args)))
+    platform = _read_platform(top, root, require_cpu=software, validate_xsa=full)
 
-    for step_name in CHECKPOINT_STEPS:
-        t = top.table(step_name)
-        directive = t.string("directive")
-        enabled = t.get("enabled", bool, step_name != "phys_opt")
-        if step_name != "phys_opt" and t.has("enabled"):
-            t.problem("enabled", f"is only allowed for phys_opt; {step_name} always runs")
-            enabled = True
-        hooks = _hooks(t, root, full or (enabled and (aggregate_hw or operation == step_name)))
-        t.finish(["directive", "hooks"] + (["enabled"] if step_name == "phys_opt" else []))
-        if operation == step_name and not enabled:
-            t.problem("enabled", f"stage '{step_name}' is disabled in the config")
-        steps[step_name] = Step(directive=directive, hooks=hooks, enabled=enabled)
-
-    bit = top.table("bitstream")
-    bitstream_hooks = _hooks(bit, root, full or aggregate_hw or operation in {"bit", "bitstream"})
-    bit.finish(["hooks"])
-
-    platform = None
-    if top.has("platform"):
-        pt = top.table("platform")
-        cpu = pt.string("cpu", required=software)
-        os_name = pt.string("os", "standalone")
-        xsa = pt.string("xsa")
-        if xsa:
-            found = _resolve_files(pt, "xsa", root, [xsa], {".xsa"}, validate=full)
-            xsa = found[0] if found else None
-        bsp_t = pt.table("bsp")
-        bsp = []
-        for key, value in bsp_t.data.items():
-            bsp_t.used.add(key)
-            if not _scalar_ok(value):
-                bsp_t.problem(key, f"must be a string, integer or true/false, got {_describe(value)}")
-            else:
-                bsp.append((key, value))
-        pt.finish(["cpu", "os", "xsa", "bsp"])
-        platform = Platform(cpu=cpu, os=os_name, xsa=xsa, bsp=tuple(sorted(bsp)))
-
-    apps = []
-    apps_t = top.table("apps")
-    for app_name in sorted(apps_t.data):
-        apps_t.used.add(app_name)
-        at = apps_t.table(app_name)
-        if not NAME_RE.match(app_name):
-            apps_t.problem(app_name, "app names use only letters, digits, '_' and '-'")
-        sources = _resolve_files(at, "sources", root, at.strings("sources"),
-                                 {".c", ".h", ".cpp", ".cc", ".hpp", ".s"}, validate=software)
-        if software and not at.has("sources"):
-            at.problem("sources", "is required")
-        elif software and at.data.get("sources") == [] and not full:
-            at.problem("sources", "requires at least one source file")
-        include = _resolve_dirs(at, "include", root, at.strings("include"), validate=software)
-        cflags = at.strings("cflags")
-        at.finish(["sources", "include", "cflags"])
-        apps.append(App(app_name, tuple(sources), tuple(include), tuple(cflags)))
+    apps = _read_apps(
+        top.table("apps"),
+        root,
+        validate_inputs=software,
+        require_nonempty_sources=software and not full,
+    )
     if operation == "sw" and not apps:
         top.problem("apps", "software requires at least one configured application")
     if software and apps and platform is None:
         top.problem("apps", "need a [platform] table")
-    apps_t.finish()
 
     for key, guidance in OBSOLETE_KEYS.items():
         if top.has(key):
