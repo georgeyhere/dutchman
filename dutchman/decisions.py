@@ -1,0 +1,187 @@
+"""Turn a Request into ordered decisions, read-only.
+
+decide() inspects workspaces, existing outputs and tool locations without
+writing anything, taking a lock or starting a process. A dry run prints the
+decisions; execution (dutchman.cli) consumes the same list, refuses to start
+if any is blocked, and rechecks each project's decisions under its lock
+before writing.
+
+Phase 2 has no reuse engine: every requested stage runs. Reasons say why.
+"""
+
+import os
+from dataclasses import dataclass
+from typing import Optional, Tuple
+
+from . import adapters
+from .errors import DutchmanError
+from .generate import generate, generate_all, stages_for
+from .layout import Layout
+from .local import load_local
+from .request import DCP_STAGES, STAGE_OF
+from .workspace import ABSENT, EMPTY, clean_workspace, inspect_workspace
+
+RUN = "run"            # start the stage's tool
+WRITE = "write"        # write stage scripts
+REMOVE = "remove"      # remove owned output
+NOTHING = "nothing"    # nothing to do
+
+
+@dataclass(frozen=True)
+class Decision:
+    project: str
+    scope: str                         # canonical workspace, build/<project>
+    result: str                        # stage name, "scripts" or "output"
+    action: str                        # RUN, WRITE, REMOVE or NOTHING
+    reason: str
+    inputs: Tuple[str, ...] = ()       # predecessor results this action reads
+    outputs: Tuple[str, ...] = ()      # files it produces, writes or removes
+    blocked: Tuple[str, ...] = ()      # why it cannot proceed; empty if it can
+    session: Optional[str] = None      # shared script when stages run in one session
+    tool: Optional[str] = None         # resolved executable (not probed)
+    unchecked: Tuple[str, ...] = ()    # live facts only the tool can confirm
+
+    @property
+    def ok(self):
+        return not self.blocked
+
+
+def decide(request, environ=None):
+    """Ordered decisions for every selected project, in name order."""
+    decisions = []
+    for project in request.projects:
+        decisions.extend(decide_project(request, project, environ))
+    return decisions
+
+
+def decide_project(request, project, environ=None):
+    layout = Layout(request.build_root, project)
+    try:
+        ws = inspect_workspace(request.build_root, project)
+        refused = ()
+    except DutchmanError as exc:
+        ws, refused = None, (str(exc),)
+    scope = layout.root
+    cmd = request.command
+
+    if cmd == "clean":
+        if refused:
+            return [Decision(project.name, scope, "output", REMOVE, "clean refused", blocked=refused)]
+        if ws.state in (ABSENT, EMPTY):
+            return [Decision(project.name, scope, "output", NOTHING,
+                             f"workspace is {ws.state}; nothing to clean")]
+        doomed = tuple(clean_workspace(request.build_root, project, dry_run=True))
+        if not doomed:
+            return [Decision(project.name, scope, "output", NOTHING, "workspace holds no output")]
+        return [Decision(project.name, scope, "output", REMOVE,
+                         "remove Dutchman-owned output; keep the marker and lock",
+                         outputs=doomed)]
+
+    new_ws = ws is not None and ws.state in (ABSENT, EMPTY)
+    if cmd == "tcl":
+        scripts = generate_all(layout)
+        # A refused workspace is not read through.
+        changed = () if refused else tuple(sc.path for sc in scripts if _differs(sc))
+        reason = (f"{len(changed)} of {len(scripts)} scripts would change"
+                  + ("; creates and marks the workspace" if new_ws else ""))
+        return [Decision(project.name, scope, "scripts", WRITE if changed else NOTHING,
+                         reason, outputs=changed, blocked=refused)]
+
+    # Hardware stages.
+    tool = None
+    tool_blocked = ()
+    try:
+        tool = adapters.resolve_executable("vivado", project.vivado_version,
+                                           load_local(request.root), environ)
+    except DutchmanError as exc:
+        tool_blocked = (str(exc),)
+    stages = stages_for(project) if cmd == "hw" else [STAGE_OF[cmd]]
+    session = None
+    if cmd == "hw" and project.hw_session == "single":
+        session = layout.script("hw")
+    scripts = [generate(layout, st) for st in stages]
+    producer = {o: sc.stage for sc in (generate(layout, st) for st in stages_for(project))
+                for o in sc.outputs}
+    produced = set()
+    decisions = []
+    for i, sc in enumerate(scripts):
+        blocked = list(refused) + list(tool_blocked)
+        unchecked = ()
+        inputs = sc.inputs
+        if request.dcp and cmd in DCP_STAGES:
+            inputs = (request.dcp,)
+            unchecked = ("checkpoint part and physical state", "checkpoint provenance")
+            blocked.append(
+                f"DCP={request.dcp} resolved and path-checked, but running a stage from an "
+                "explicit checkpoint needs the compatibility checks of Phase 2F. Nothing was run.")
+        else:
+            for need in inputs:
+                if need in produced or os.path.isfile(need):
+                    continue
+                prev = producer.get(need)
+                fix = (f" Run {request.repair('bit' if prev == 'bitstream' else prev, project.name)} first."
+                       if prev else "")
+                blocked.append(f"{project.name}: {sc.stage} needs {need}, which does not exist.{fix}")
+        if cmd == "hw":
+            reason = ("hw runs every enabled stage; result reuse arrives in Phase 3"
+                      + (" (one session)" if session else " (one process per stage)"))
+        else:
+            reason = "explicit stage: runs even when its result is current, in a fresh process"
+        if i == 0 and new_ws:
+            reason += "; creates and marks the workspace"
+        decisions.append(Decision(project.name, scope, sc.stage, RUN, reason,
+                                  inputs=tuple(inputs), outputs=sc.outputs,
+                                  blocked=tuple(blocked), session=session, tool=tool,
+                                  unchecked=unchecked))
+        produced.update(sc.outputs)
+    return decisions
+
+
+def _differs(script):
+    try:
+        with open(script.path, encoding="utf-8") as f:
+            return f.read() != script.text
+    except OSError:
+        return True
+
+
+def render(request, decisions, out):
+    """Print decisions the way a dry run shows them."""
+    mode = "dry run: nothing is written, locked or launched" if request.dry_run else "decisions"
+    print(f"dutchman: {request.typed} ({mode})", file=out)
+    print(f"  build root: {request.build_root}", file=out)
+    if request.dcp:
+        print(f"  DCP:        {request.dcp} (external, read-only)", file=out)
+    current = None
+    for d in decisions:
+        if d.project != current:
+            current, shown = d.project, set()
+            print(f"{d.project:<12} {d.scope}", file=out)
+        verb = "BLOCKED" if d.blocked else d.action.upper()
+        print(f"  {verb:<8} {d.result:<10} {d.reason}", file=out)
+        if d.session and d.result == decisions_first_stage(decisions, d):
+            print(f"           session: {d.session}", file=out)
+        if d.tool and d.action == RUN and not d.blocked:
+            print(f"           tool:    {d.tool} (version not probed)", file=out)
+        for i in d.inputs:
+            print(f"           input:   {i}", file=out)
+        for o in d.outputs:
+            label = "remove: " if d.action == REMOVE else "output: "
+            print(f"           {label} {o}", file=out)
+        for u in d.unchecked:
+            print(f"           unchecked: {u}", file=out)
+        for b in d.blocked:
+            if b in shown:
+                print("           blocked: (as above)", file=out)
+                continue
+            shown.add(b)
+            for line in b.splitlines():
+                print(f"           blocked: {line}", file=out)
+    out.flush()
+
+
+def decisions_first_stage(decisions, d):
+    for x in decisions:
+        if x.project == d.project:
+            return x.result
+    return None

@@ -12,10 +12,14 @@ status, firmware and the later modules come in Phases 2 to 4.
 ## Use it from a project
 
 ```make
-# Makefile in the consumer repo, with Dutchman as a submodule at ./dutchman
-HERE := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
+# Makefile in the consumer repo, with Dutchman as a submodule at ./dutchman.
+# These lines work through make -C and make -f, also from paths with spaces.
+dutchman_sp := $(subst ,, )
+dutchman_mf := $(patsubst |%,%,$(subst $(dutchman_sp),|,$(MAKEFILE_LIST)))
+DUTCHMAN_ROOT := $(subst |,$(dutchman_sp),$(patsubst %/,%,$(dir $(abspath \
+    $(if $(filter /%,$(dutchman_mf)),,$(subst $(dutchman_sp),|,$(CURDIR))/)$(dutchman_mf)))))
 DUTCHMAN_PROJECTS := prj/*
-include $(HERE)dutchman/dutchman.mk
+include $(subst $(dutchman_sp),\ ,$(DUTCHMAN_ROOT))/dutchman/dutchman.mk
 ```
 
 Tell Dutchman where the tools are, in an untracked `.dutchman.local.toml`
@@ -28,15 +32,26 @@ install_root = "/tools/Xilinx"
 
 | Target | Does |
 | --- | --- |
-| `make list` | Lists the projects found under `DUTCHMAN_PROJECTS` |
-| `make generate` | Writes the stage scripts without running any tool |
+| `make list` | Lists the projects found under `DUTCHMAN_PROJECTS`, and any malformed manifests |
+| `make check` | Validates `GOAL` (default `all`; also `hw`, `sw` or a stage), tool locations and the workspace; starts nothing |
+| `make tcl` | Writes the stage scripts without running any tool (`make generate` is an alias) |
 | `make project`, `synth`, `opt`, `place`, `phys_opt`, `route`, `bit` | Runs that one stage from the previous stage's output |
 | `make hw` | Runs every stage in order, in one Vivado session (see below) |
-| `make clean` | Empties the project's build folder |
+| `make clean` | Removes the Dutchman-owned output of the selected projects |
 
 `PROJECT=<name>` or `PROJECT=all` picks projects (one project needs no name;
-`DUTCHMAN_DEFAULT_PROJECT` sets a default). `ATTEMPT=<name>` keeps place,
-phys_opt, route and bitstream outputs for that attempt beside the others.
+`DUTCHMAN_DEFAULT_PROJECT` sets a default). `DUTCHMAN_BUILD_DIR=<dir>` picks
+the build root. Relative `DUTCHMAN_BUILD_DIR`, `DCP=` and `XSA=` paths
+resolve from make's working folder: the folder you ran make in, or the `-C`
+folder with `make -C` (the rule make itself uses for `-f`). Dutchman never
+uses an inherited `PWD`, which can be stale; set `DUTCHMAN_CALLER_DIR=<dir>`
+to choose another folder, or give absolute paths. Append `DRYRUN=1` to any writer to see its decisions
+without writing, locking or launching anything; a blocked preview exits
+nonzero. Dutchman writes only into build folders it owns and refuses
+unmarked output, symlink escapes, overlap with sources and a second writer
+of the same project. `ATTEMPT=` is obsolete and refused: use a separate
+build root instead. `DCP=` and `XSA=` are parsed and path-checked; running
+from an explicit checkpoint arrives with the checkpoint compatibility checks.
 
 `make hw` runs a generated `scripts/<attempt>/hw.tcl`, which sources each
 stage script in turn in one batch Vivado. Each stage still writes its
@@ -52,7 +67,7 @@ hw_session = "per_stage"   # default "single"
 
 and `make hw` runs each stage in its own fresh Vivado instead, logging each
 stage separately. Single-stage targets such as `make place` or
-`make route ATTEMPT=x` always use a fresh process and open their input
+`make route` always use a fresh process and open their input
 checkpoint.
 
 When a stage fails, Dutchman prints its log and the exact command to rerun the

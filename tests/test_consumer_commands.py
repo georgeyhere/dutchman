@@ -70,6 +70,20 @@ exit 0
 """
 
 
+# The documented space-safe consumer idiom (see the dutchman.mk header). Make's
+# path functions split on spaces, so the Makefile's own path is protected
+# before it is used, and the include escapes the spaces Make would split on.
+CONSUMER_MAKEFILE = """\
+dutchman_sp := $(subst ,, )
+dutchman_mf := $(patsubst |%,%,$(subst $(dutchman_sp),|,$(MAKEFILE_LIST)))
+DUTCHMAN_ROOT := $(subst |,$(dutchman_sp),$(patsubst %/,%,$(dir $(abspath \\
+    $(if $(filter /%,$(dutchman_mf)),,$(subst $(dutchman_sp),|,$(CURDIR))/)$(dutchman_mf)))))
+DUTCHMAN_PROJECTS := prj/*
+DUTCHMAN_DEFAULT_PROJECT := __DEFAULT__
+include $(subst $(dutchman_sp),\\ ,$(DUTCHMAN_ROOT))/dutchman/dutchman.mk
+"""
+
+
 class ConsumerCmdBase(unittest.TestCase):
     """A consumer with a Makefile that includes dutchman.mk the documented way."""
 
@@ -86,15 +100,12 @@ class ConsumerCmdBase(unittest.TestCase):
         # Dutchman as the consumer's submodule: dutchman.mk and dutchman.py
         # resolve through this link, as in examples/zybo_demo.
         os.symlink(REPO, os.path.join(self.root, "dutchman"))
-        self.write("Makefile", f"""
-HERE := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))
-DUTCHMAN_PROJECTS := prj/*
-DUTCHMAN_DEFAULT_PROJECT := {self.default_project}
-include $(HERE)dutchman/dutchman.mk
-""")
+        self.write("Makefile", CONSUMER_MAKEFILE.replace("__DEFAULT__", self.default_project))
         # Tools live outside the consumer root so discovery never sees them.
         self.bin = os.path.join(self._tmp, "bin")
         os.makedirs(self.bin)
+        self.stale_pwd = os.path.join(self._tmp, "stale pwd")
+        os.makedirs(self.stale_pwd)
         self.argv_log = os.path.join(self._tmp, "argv.log")
         self.calls_file = os.path.join(self._tmp, "vivado-calls")
         self.fake_vivado = self._write_exe("fake-vivado", FAKE_VIVADO)
@@ -135,6 +146,9 @@ include $(HERE)dutchman/dutchman.mk
             "FAKE_CALLS": self.calls_file,
             "DUTCHMAN_ARGV_LOG": self.argv_log,
         })
+        # A deliberately stale PWD, as left by a launcher that changes folder
+        # without updating it. Dutchman must never resolve paths from it.
+        environ["PWD"] = self.stale_pwd
         environ.update(env or {})
         return subprocess.run(["make", "--no-print-directory", *args],
                               cwd=cwd or self._tmp, capture_output=True,

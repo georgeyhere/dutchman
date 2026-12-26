@@ -191,7 +191,9 @@ class CliTests(TempConsumer):
         self.main("generate", "--project", "alpha")
         rc, _, _ = self.main("clean", "--project", "alpha")
         self.assertEqual(rc, 0)
-        self.assertEqual(os.listdir(os.path.join(self.root, "build/alpha")), [".lock"])
+        # The ownership marker and the lock stay, so the folder remains owned.
+        self.assertEqual(sorted(os.listdir(os.path.join(self.root, "build/alpha"))),
+                         [".dutchman-workspace", ".lock"])
 
 
 class MakeTests(unittest.TestCase):

@@ -1,32 +1,42 @@
 """The one Python entry point behind dutchman.mk.
 
     dutchman.py <command> --root <consumer> [--search <path>]... [--project NAME|all]
-                [--attempt NAME] [--default-project NAME] [--build-dir DIR]
+                [--default-project NAME] [--build-dir DIR] [--caller-dir DIR]
+                [--selector NAME=VALUE]... [--dry-run]
 
-Commands: list, generate, project, synth, opt, place, phys_opt, route, bit, hw,
-clean. hw runs every stage in one Vivado session through hw.tcl, unless the
-project sets [build] hw_session = "per_stage"; single-stage commands always
-run in their own fresh Vivado. sw, all and status arrive in later phases and say so.
+Commands: list, check, tcl (alias generate), project, synth, opt, place,
+phys_opt, route, bit, hw, clean. sw, all, status, sim and test arrive in later
+phases and say so.
+
+Selectors: DCP=<file> (one stage of one project), XSA=<file> (sw of one
+project), GOAL=<goal> (check only; default all), and the simulation selectors
+SIM, TEST, REGRESSION, SEED, SIMULATOR and WAVES. Relative DCP, XSA and
+--build-dir resolve from --caller-dir (default: the current folder).
+ATTEMPT is obsolete and refused with migration guidance.
+
+Every command first resolves one Request (dutchman.request), then writers
+derive ordered decisions (dutchman.decisions). --dry-run prints them and
+stops; execution consumes the same decisions, refuses to start if any is
+blocked, and rechecks each project's decisions under its workspace lock.
+Exit status: 0 success, 1 a tool failed, 2 refused (invalid request, blocked
+decision, failed check, held lock or unsafe workspace).
 """
 
 import argparse
 import os
-import shutil
 import sys
 
 from . import adapters
-from .discovery import load_projects, select
+from .decisions import NOTHING, decide, decide_project, render
+from .discovery import discover_projects
 from .errors import DutchmanError
-from .generate import generate, generate_all, generate_hw, stages_for, write_scripts
-from .layout import DEFAULT_ATTEMPT, STAGES, Layout
+from .generate import generate, generate_all, generate_hw, write_scripts
+from .layout import Layout
 from .local import load_local
-from .runner import ProjectLock, run_stage
+from .request import HARDWARE_OPERATIONS, resolve
+from .runner import run_stage
+from .workspace import inspect_workspace, remove_owned, workspace_writer
 
-STAGE_TARGETS = {"project": "project", "synth": "synth", "opt": "opt", "place": "place",
-                 "phys_opt": "phys_opt", "route": "route", "bit": "bitstream",
-                 "bitstream": "bitstream"}
-LATER = {"sw": "Phase 4 (firmware)", "all": "Phase 4 (firmware)",
-         "status": "Phase 3 (re-entry and status)"}
 DUTCHMAN_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
@@ -38,8 +48,11 @@ def _parser():
     ap.add_argument("--search", action="append", default=[], help="project search path (repeatable)")
     ap.add_argument("--project", default="", help="project name, or 'all'")
     ap.add_argument("--default-project", default="")
-    ap.add_argument("--attempt", default="")
     ap.add_argument("--build-dir", default="", help="default: <root>/build")
+    ap.add_argument("--caller-dir", default="", help="folder relative paths resolve from")
+    ap.add_argument("--selector", action="append", default=[], metavar="NAME=VALUE")
+    ap.add_argument("--attempt", default=None, help=argparse.SUPPRESS)  # obsolete; refused
+    ap.add_argument("--dry-run", action="store_true", help="show decisions; change nothing")
     return ap
 
 
@@ -61,86 +74,170 @@ def main(argv=None, out=None, environ=None):
 
 
 def _run(args, out, environ):
-    cmd = args.command
-    if cmd in LATER:
-        raise DutchmanError(f"'{cmd}' is not available yet; it arrives in {LATER[cmd]}.")
-    known = {"list", "generate", "hw", "clean"} | set(STAGE_TARGETS)
-    if cmd not in known:
-        raise DutchmanError(f"Unknown command '{cmd}'. Known: {', '.join(sorted(known | set(LATER)))}.")
-    root = os.path.abspath(args.root)
-    build_root = os.path.abspath(args.build_dir) if args.build_dir else os.path.join(root, "build")
-    projects = load_projects(root, _split(args.search) or ["."], exclude=[DUTCHMAN_DIR, build_root])
+    env = os.environ if environ is None else environ
+    attempt = args.attempt
+    if attempt is None and "ATTEMPT" in env:
+        attempt = env["ATTEMPT"]  # Phase 1 read ATTEMPT from the environment too
+    request = resolve(args.command, root=args.root, caller_dir=args.caller_dir or None,
+                      search=_split(args.search), project=args.project,
+                      default_project=args.default_project, build_dir=args.build_dir,
+                      attempt=attempt, selectors=args.selector, dry_run=args.dry_run,
+                      dutchman_dir=DUTCHMAN_DIR)
+    if request.command == "list":
+        return _list(request, args.default_project, out)
+    if request.command == "check":
+        return _check(request, out, environ)
 
-    if cmd == "list":
-        for p in projects:
-            print(f"{p.name:<20} {os.path.relpath(p.config_path, root)}", file=out)
+    decisions = decide(request, environ)
+    blocked = [d for d in decisions if d.blocked]
+    if request.dry_run:
+        render(request, decisions, out)
+        if blocked:
+            print(f"dutchman: error: {len(blocked)} blocked decision(s); "
+                  "the command would be refused.", file=sys.stderr)
+            return 2
         return 0
+    if blocked:
+        reasons = []
+        for d in blocked:
+            reasons.extend(r for r in d.blocked if r not in reasons)
+        raise DutchmanError("Nothing was changed.\n" + "\n".join(reasons))
+    return _execute(request, decisions, out, environ)
 
-    chosen = select(projects, args.project, args.default_project or None)
-    attempt = args.attempt or DEFAULT_ATTEMPT
-    for p in chosen:
-        adapters.adapter_for(p.vivado_version)  # unqualified versions fail before anything runs
 
-    if cmd == "clean":
-        for p in chosen:
-            _clean(Layout(build_root, p, attempt), out)
-        return 0
-
-    if cmd == "generate":
-        for p in chosen:
-            layout = Layout(build_root, p, attempt)
-            scripts = generate_all(layout)
-            written = write_scripts(scripts)
-            print(f"{p.name}: {len(scripts)} scripts in {os.path.dirname(scripts[0].path)}"
-                  f" ({len(written)} changed)", file=out)
-        return 0
-
-    local = load_local(root)
-    for p in chosen:
-        layout = Layout(build_root, p, attempt)
-        vivado = adapters.resolve_executable("vivado", p.vivado_version, local, environ)
-        adapter = adapters.adapter_for(p.vivado_version)
-        stages = stages_for(p) if cmd == "hw" else [STAGE_TARGETS[cmd]]
-        if cmd != "hw" and stages[0] not in stages_for(p):
-            raise DutchmanError(f"{p.name}: stage '{stages[0]}' is disabled in the config.")
-        with ProjectLock(layout.lock, p.name):
-            write_scripts(generate_all(layout))
-            if cmd == "hw" and p.hw_session == "single":
-                # One Vivado session runs every stage through hw.tcl.
-                scripts = [generate_hw(layout)]
-            else:
-                scripts = [generate(layout, stage) for stage in stages]
-            for script in scripts:
-                if cmd != "hw":
-                    _require_inputs(p, script)
-                result = run_stage(script, layout, vivado, adapter, out=out, environ=environ)
-                if not result.ok:
-                    return 1
+def _list(request, default, out):
+    discovery = discover_projects(request.root, list(request.search),
+                                  exclude=[DUTCHMAN_DIR, request.build_root])
+    single = len(discovery.manifests) == 1 and not default
+    for m in discovery.manifests:
+        mark = "  (default)" if m.name == default or single else ""
+        print(f"{m.name:<20} {os.path.relpath(m.config_path, request.root)}{mark}", file=out)
+    if discovery.diagnostics:
+        print("problems:", file=out)
+        for d in discovery.diagnostics:
+            for line in str(d).splitlines():
+                print(f"  {line}", file=out)
+    if not discovery.manifests and not discovery.diagnostics:
+        print("No dutchman.toml found under the project search path.", file=out)
     return 0
 
 
-def _require_inputs(project, script):
-    missing = [i for i in script.inputs if not os.path.exists(i)]
-    if missing:
-        prev = STAGES[max(0, STAGES.index(script.stage) - 1)]
-        raise DutchmanError(f"{project.name}: {script.stage} needs {missing[0]}, which does not exist. "
-                            f"Run the earlier stages first (for example 'make {prev}').")
+def _check(request, out, environ):
+    """Validate the goal's inputs, tools and workspace. Starts no process."""
+    goal = request.goal
+    local = load_local(request.root)
+    failed = False
+    for p in request.projects:
+        notes, problems = [], []
+        tools = []
+        if goal in HARDWARE_OPERATIONS or goal == "all":
+            tools.append(("vivado", p.vivado_version))
+        if goal == "sw" or (goal == "all" and p.apps):
+            tools.append(("vitis", p.vitis_version))
+        for tool, version in tools:
+            try:
+                notes.append(f"{tool} {version}: "
+                             f"{adapters.resolve_executable(tool, version, local, environ)}")
+            except DutchmanError as exc:
+                problems.append(str(exc))
+        try:
+            ws = inspect_workspace(request.build_root, p)
+            notes.append(f"workspace {ws.root} ({ws.state})")
+        except DutchmanError as exc:
+            problems.append(str(exc))
+        if request.dcp:
+            notes.append(f"DCP {request.dcp}: exists; part and physical state unchecked (Phase 2F)")
+        if request.xsa:
+            notes.append(f"XSA {request.xsa}: exists, read-only")
+        status = "FAILED" if problems else "ok"
+        print(f"{p.name}: {status} (goal {goal}; configuration valid)", file=out)
+        for n in notes:
+            print(f"  {n}", file=out)
+        for prob in problems:
+            for line in prob.splitlines():
+                print(f"  problem: {line}", file=out)
+        failed = failed or bool(problems)
+    if failed:
+        print("dutchman: error: check failed.", file=sys.stderr)
+        return 2
+    return 0
 
 
-def _clean(layout, out):
-    target = layout.root
-    if not os.path.isdir(target):
-        print(f"{layout.project.name}: nothing to clean", file=out)
+def _execute(request, decisions, out, environ):
+    """Carry out unblocked decisions, project by project, stopping on failure."""
+    for project in request.projects:
+        mine = [d for d in decisions if d.project == project.name]
+        if request.command == "clean":
+            _clean(request, project, mine, out, environ)
+        elif request.command == "tcl":
+            _write(request, project, mine, out, environ)
+        elif not _build(request, project, mine, out, environ):
+            return 1
+    return 0
+
+
+def _recheck(request, project, mine, environ, what):
+    """Under the writer lock, the decisions must still be exactly the same."""
+    now = decide_project(request, project, environ)
+    refusals = [r for d in now for r in d.blocked]
+    if refusals:
+        raise DutchmanError(f"Refused under the lock; nothing was {what}.\n" + "\n".join(refusals))
+    if not _same(mine, now):
+        raise DutchmanError(f"{project.name}: the workspace changed between the decision and the "
+                            f"lock; nothing was {what}. Run the command again (append DRYRUN=1 "
+                            "to preview it).")
+
+
+def _clean(request, project, mine, out, environ):
+    if all(d.action == NOTHING for d in mine):
+        print(f"{project.name}: nothing to clean ({mine[0].reason})", file=out)
         return
-    if os.path.basename(target) != layout.project.name:
-        raise DutchmanError(f"Refusing to remove unexpected folder {target}")
-    with ProjectLock(layout.lock, layout.project.name):
-        for entry in os.listdir(target):
-            if entry == ".lock":
-                continue
-            path = os.path.join(target, entry)
-            if os.path.isdir(path) and not os.path.islink(path):
-                shutil.rmtree(path)
-            else:
-                os.remove(path)
-    print(f"{layout.project.name}: removed {target}", file=out)
+    with workspace_writer(request.build_root, project, create=False) as ws:
+        if ws is None:
+            raise DutchmanError(f"{project.name}: the workspace is no longer owned; nothing "
+                                "was removed.")
+        _recheck(request, project, mine, environ, "removed")
+        # Remove exactly the decided paths, nothing recomputed.
+        for d in mine:
+            for path in d.outputs:
+                remove_owned(ws, path)
+                print(f"{project.name}: removed {path}", file=out)
+
+
+def _write(request, project, mine, out, environ):
+    layout = Layout(request.build_root, project)
+    scripts = generate_all(layout)
+    decided = {p for d in mine for p in d.outputs}
+    if not decided:
+        print(f"{project.name}: {len(scripts)} scripts in {os.path.dirname(scripts[0].path)}"
+              " (0 changed)", file=out)
+        return
+    with workspace_writer(request.build_root, project):
+        _recheck(request, project, mine, environ, "written")
+        written = write_scripts([sc for sc in scripts if sc.path in decided])
+    print(f"{project.name}: {len(scripts)} scripts in {os.path.dirname(scripts[0].path)}"
+          f" ({len(written)} changed)", file=out)
+
+
+def _same(a, b):
+    key = lambda d: (d.result, d.action, d.inputs, d.outputs, d.session, d.tool)
+    return [key(d) for d in a] == [key(d) for d in b]
+
+
+def _build(request, project, mine, out, environ):
+    layout = Layout(request.build_root, project)
+    with workspace_writer(request.build_root, project) as ws:
+        _recheck(request, project, mine, environ, "run")
+        adapter = adapters.adapter_for(project.vivado_version)
+        all_scripts = generate_all(layout)
+        write_scripts(all_scripts)
+        if mine[0].session:
+            scripts = [generate_hw(layout)]
+        else:
+            scripts = [generate(layout, d.result) for d in mine]
+        for script in scripts:
+            result = run_stage(script, layout, mine[0].tool, adapter, out=out,
+                               environ=environ, workspace=ws)
+            if not result.ok:
+                return False
+    return True

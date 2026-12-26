@@ -730,7 +730,10 @@ physically optimized checkpoint when enabled. The phys_opt example
 requires that step enabled. Select one project. Reject `DCP=` on aggregate
 commands, project creation and synthesis. Resolve relative CLI paths
 (`DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR`) from the caller's working
-directory, or accept absolute paths. Reject missing inputs and aliases of
+directory, or accept absolute paths. For Make this is make's own working
+folder: where make was started, or the `-C` folder under `make -C`, as make
+resolves `-f`. An inherited `PWD` is never used because a launcher can leave
+it stale; `DUTCHMAN_CALLER_DIR=<dir>` overrides the folder. Reject missing inputs and aliases of
 outputs before replacement.
 
 Verify part match (`[device] part`) and minimum physical state with Vivado
