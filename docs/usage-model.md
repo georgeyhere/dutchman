@@ -265,7 +265,7 @@ decisions that are proposed: today it lists every enabled stage as a run.
 
 | Command | Writes scripts? | Launches Vivado? | What you get |
 | --- | --- | --- | --- |
-| `make hw DRYRUN=1` | No | No | The ops and any blockers. Reuse decisions are proposed |
+| `make hw DRYRUN=1` | No | No | The ops and any blockers, including a missing or invalid sourced Vivado installation. Reuse decisions are proposed |
 | `make tcl` | Yes | No | Readable scripts under `build/controller/scripts/`, including `project.tcl` |
 | `make project` | Yes | Yes | Recreated Vivado project, BD products and early XSA for the controller |
 

@@ -284,11 +284,16 @@ class DcpInputTests(RequestCase):
                       text)
         self.assertIn("get_property PART [current_design]", text)
         self.assertNotIn("dutchman_chain", text)
-        # The standalone script keeps the local predecessor.
-        standalone = Path(explore, "alpha", "scripts", "place.tcl").read_text()
-        self.assertIn(os.path.join(explore, "alpha", "opt", "opt.dcp"), standalone)
+        # The DCP= run writes only scripts/dcp/place.tcl, leaving standalone scripts untouched.
+        self.assertFalse(Path(explore, "alpha", "scripts", "place.tcl").exists())
         self.assertEqual({str(p): p.read_bytes() for p in Path(baseline).rglob("*")
                           if p.is_file()}, snapshot)
+        # Generating standalone scripts keeps the local predecessor, not DCP=.
+        proc = self.make("tcl", f"DUTCHMAN_BUILD_DIR={explore}")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        standalone = Path(explore, "alpha", "scripts", "place.tcl").read_text()
+        self.assertIn(os.path.join(explore, "alpha", "opt", "opt.dcp"), standalone)
+        self.assertNotIn(opt, standalone)
         # A later explicit stage in the same root uses the result locally.
         proc = self.make("route", f"DUTCHMAN_BUILD_DIR={explore}", env={"FAKE_TOUCH_ALL": "1"})
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
@@ -363,29 +368,58 @@ class DcpInputTests(RequestCase):
         return placed
 
     def test_dcp_swapped_after_the_locked_check_is_refused_before_launch(self):
-        real_generate_all, real_generate = cli.generate_all, cli.generate
+        real_recheck, real_generate = cli._recheck, cli.generate
         placed = self.owned_with_sentinels()
-        for name in ("generate_all", "generate"):
+        for name in ("_recheck", "generate"):
             with self.subTest(swapped_during=name):
                 path = self.dcp(f"swap {name}.dcp", stage="opt")
                 request, ops = self.decided(path)
 
                 def swap_then(real):
                     def wrapper(*a, **kw):
+                        res = real(*a, **kw)
                         fake_dcp(path, stage="route")  # new content, same name
-                        return real(*a, **kw)
+                        return res
                     return wrapper
-                target = swap_then(real_generate_all if name == "generate_all" else real_generate)
+                target = swap_then(real_recheck if name == "_recheck" else real_generate)
                 with mock.patch.object(cli, name, target):
                     with self.assertRaises(DutchmanError) as exc:
                         cli.dispatch(request, ops, io.StringIO(), self.environ())
-                when = ("after the locked check" if name == "generate_all"
+                when = ("after the locked check" if name == "_recheck"
                         else "before the stage started")
                 self.assertIn(f"changed {when}", str(exc.exception))
                 self.assertIn("nothing was run", str(exc.exception))
                 self.assertEqual(self.vivado_calls(), [])
                 self.assertEqual(placed.read_bytes(), b"old placement\n")
                 self.assertFalse(os.path.exists(os.path.join(self.build("alpha"), "logs")))
+
+    def test_dcp_swap_during_generate_on_new_workspace_rolls_back_and_leaves_no_scripts(self):
+        path = self.dcp("swap new.dcp", stage="opt")
+        request, ops = self.decided(path)
+        self.assertFalse(os.path.exists(self.build("alpha")))
+        real_generate = cli.generate
+
+        def swap_during_generate(*a, **kw):
+            sc = real_generate(*a, **kw)
+            fake_dcp(path, stage="route")
+            return sc
+
+        with mock.patch.object(cli, "generate", swap_during_generate):
+            with self.assertRaises(DutchmanError) as exc:
+                cli.dispatch(request, ops, io.StringIO(), self.environ())
+        self.assertIn("changed before the stage started", str(exc.exception))
+        self.assertFalse(os.path.exists(self.build("alpha")))
+
+    def test_dcp_run_leaves_standalone_scripts_untouched(self):
+        self.owned_build()
+        project_tcl = Path(self.build("alpha"), "scripts", "project.tcl")
+        project_tcl.parent.mkdir(parents=True, exist_ok=True)
+        project_tcl.write_text("# standalone sentinel\n", encoding="utf-8")
+        path = self.dcp("external.dcp", stage="opt")
+        request, ops = self.decided(path)
+        cli.dispatch(request, ops, io.StringIO(), self.environ())
+        self.assertEqual(project_tcl.read_text(encoding="utf-8"), "# standalone sentinel\n")
+        self.assertTrue(Path(self.build("alpha"), "scripts", "dcp", "place.tcl").is_file())
 
     def test_first_use_refusal_under_the_lock_leaves_no_workspace(self):
         path = self.dcp(stage="opt")

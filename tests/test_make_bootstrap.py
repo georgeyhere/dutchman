@@ -155,6 +155,14 @@ class ArgvCase(unittest.TestCase):
 class BootstrapPathTests(ArgvCase):
     """The bootstrap from every folder name, through every way of calling make."""
 
+    def test_short_include_from_consumer_root_and_make_C(self):
+        for name in FOLDERS:
+            with self.subTest(folder=name):
+                root = self.consumer(name, makefile="include dutchman/dutchman.mk\n" + SETTINGS)
+                expected = self.expected("list", root, root)
+                self.assertEqual(self.make("list", cwd=root), expected)
+                self.assertEqual(self.make("-C", root, "list"), expected)
+
     def test_C_f_relative_f_and_plain_make_give_the_same_root(self):
         for name in FOLDERS:
             root = self.consumer(name)

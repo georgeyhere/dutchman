@@ -16,6 +16,11 @@ set_param general.maxThreads 8
 set_param board.repoPaths [list <repo>/examples/zybo_demo/deps/vivado-boards/new/board_files]
 create_project -force ps_gpio <repo>/examples/zybo_demo/build/ps_gpio/project -part xc7z020clg400-1
 set_property board_part digilentinc.com:zybo-z7-20:part0:1.2 [current_project]
+# Clear prior workspace IP copies and staged sources before hooks or
+# standalone IP import so changed consumer files re-import cleanly.
+file delete -force <repo>/examples/zybo_demo/build/ps_gpio/project/ps_gpio.srcs/sources_1/ip
+file delete -force <repo>/examples/zybo_demo/build/ps_gpio/project/ps_gpio.gen/sources_1/ip
+file delete -force <repo>/examples/zybo_demo/build/ps_gpio/project/ip_staging
 
 ################################################################################
 # Hook point project.pre: no hooks declared

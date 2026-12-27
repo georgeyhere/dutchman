@@ -6,8 +6,10 @@
 - Python 3.11 or newer, or Python 3.10 with the `tomli` package. Dutchman has
   no other Python dependencies.
 - GNU Make, since `dutchman.mk` is the interface you call.
-- Vivado 2026.2 to actually build. Generating scripts, listing projects and
-  running the tests need no Xilinx tools.
+- A sourced Vivado 2026.2 installation for hardware builds and previews.
+  A hardware preview validates the installation without launching Vivado.
+  Generating scripts, listing projects and running the tests need no Xilinx
+  tools.
 
 ## Add Dutchman to a repository
 
@@ -16,7 +18,17 @@ submodule at `./dutchman`. Your repository keeps the design: RTL, constraints,
 block design scripts and one `dutchman.toml` per project. Dutchman keeps the
 generic build logic.
 
-A minimal consumer `Makefile`. The include reads the Makefile's own path
+For builds from the consumer root or via `make -C <consumer>`, use this
+`Makefile`.
+
+```make
+include dutchman/dutchman.mk
+DUTCHMAN_PROJECTS := prj/*
+```
+
+If you also invoke `make -f <consumer>/Makefile` from another directory,
+use the following form instead. Make resolves a plain relative include
+from the caller's directory. This include reads the Makefile's own path
 from `MAKEFILE_LIST` with spaces protected, so it works through
 `make -C <dir>` or `make -f <path>` from any folder, including a path that
 contains spaces or apostrophes. Make it the first line of your top-level
@@ -33,8 +45,8 @@ DUTCHMAN_PROJECTS := prj/*
 searched for `dutchman.toml` files. It defaults to `.`. `DUTCHMAN_ROOT`, the
 consumer root, defaults to the folder of that Makefile. A Makefile that is
 itself included by another one sets `DUTCHMAN_ROOT` and includes
-`dutchman.mk` by a path its includer can resolve. The shipped example uses the
-same line.
+`dutchman.mk` by a path its includer can resolve. The shipped example uses
+the second form.
 
 `MAKEFILE_LIST` joins entries with spaces, so `dutchman.mk` finds its own
 entry and the top-level Makefile by testing which text names an existing file.
@@ -46,12 +58,14 @@ on Vivado (see {doc}`plan`).
 
 ## Tell Dutchman where the tools are
 
-Copy the template into your consumer root once. Edit the quoted path to
-point at the vendor settings script for the release in `dutchman.toml`.
+Create `setup.env` in your consumer root once, with the vendor settings
+script for the release in `dutchman.toml`:
 
 ```sh
-cp dutchman/setup.env.example setup.env
-# Edit setup.env, then source it in each new shell.
+cat > setup.env <<'EOF'
+source "/path/to/Xilinx/2026.2/Vivado/settings64.sh"
+EOF
+# Source it in each new shell.
 source ./setup.env
 make check GOAL=hw
 ```
@@ -59,7 +73,7 @@ make check GOAL=hw
 Keep `setup.env` out of Git. Dutchman reads `XILINX_VIVADO` and
 `XILINX_VITIS` from the shell. It never executes your setup file.
 
-For the Dutchman checkout itself, copy `setup.env.example` from its root.
+For the Dutchman checkout itself, create `setup.env` at its root the same way.
 The shipped example can then be checked from that directory with
 `make -C examples/zybo_demo check GOAL=hw PROJECT=blinky`.
 

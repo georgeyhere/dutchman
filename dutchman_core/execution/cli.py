@@ -243,7 +243,7 @@ def _write(request, project, project_ops, out, environ):
             file=out,
         )
         return
-    with workspace_writer(request.build_root, project):
+    with workspace_writer(request.build_root, project, undo_on_refusal=True):
         _recheck(request, project, project_ops, environ, "written")
         written = write_scripts(
             [stage_script for stage_script in scripts if stage_script.path in changed_paths]
@@ -321,27 +321,25 @@ def _build(request, project, project_ops, out, environ):
     if supplied:
         # Offline validation before any folder, lock or marker is created.
         _approved_checkpoint(request, project, first_op, adapter, "before the lock")
-    with workspace_writer(request.build_root, project, undo_on_refusal=supplied) as ws:
+    with workspace_writer(request.build_root, project, undo_on_refusal=True) as ws:
         _recheck(request, project, project_ops, environ, "run")
-        stage_scripts = generate_all(layout)
-        write_scripts(stage_scripts)
         if supplied:
             checkpoint = _approved_checkpoint(
                 request, project, first_op, adapter, "after the locked check"
             )
-            checkpoint_script = generate(layout, first_op.result, checkpoint)
-            write_scripts([checkpoint_script])
-            sessions = [[checkpoint_script]]
+            stage_scripts = [generate(layout, first_op.result, checkpoint)]
         else:
-            sessions = _sessions(project_ops, stage_scripts)
+            stage_scripts = [generate(layout, op.result) for op in project_ops]
         single_session = first_op.session is not None
         if request.command != "hw":
             mode = "explicit"
         else:
             mode = "single" if single_session else "per_stage"
         if supplied:
-            # Last check, immediately before the run's folders and records start.
+            # Last check, immediately before writing the script and starting the run.
             _approved_checkpoint(request, project, first_op, adapter, "before the stage started")
+        write_scripts(stage_scripts)
+        sessions = _sessions(project_ops, stage_scripts)
         run_id = begin_run(layout, ws)
         upstream = dict(first_op.upstream)
         for session_scripts in sessions:

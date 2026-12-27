@@ -229,6 +229,28 @@ sources = ["src/missing.c"]
         with self.assertRaisesRegex(ConfigError, "sorce: unknown key"):
             load_project(path, operation="hw")
 
+    def test_globs_work_when_project_folder_contains_glob_metacharacters(self):
+        shared = self.write("shared/sub/extra.sv", "module extra; endmodule\n")
+        cfg = MINIMAL.replace('"rtl/top.v"', '"rtl/*.v", "../../shared/**/*.sv"')
+        path = self.project("prj/demo [x]", config=cfg, files=("rtl/top.v", "c/a.xdc"))
+        for operation in (None, "clean"):
+            with self.subTest(operation=operation):
+                project = load_project(path, operation=operation)
+                self.assertEqual(
+                    project.rtl,
+                    (os.path.join(os.path.dirname(path), "rtl", "top.v"), os.path.normpath(shared)),
+                )
+
+    def test_bit_requires_top_while_route_does_not(self):
+        cfg = MINIMAL.replace('top = "top"\n', "")
+        path = self.project(config=cfg)
+        self.assertEqual(load_project(path, operation="route").name, "demo")
+        for operation in ("bit", "bitstream"):
+            with self.subTest(operation=operation), self.assertRaisesRegex(
+                ConfigError, r"\[sources\] top: is required"
+            ):
+                load_project(path, operation=operation)
+
     def test_software_only_does_not_require_hardware_inputs(self):
         path = self.project(config="""
 name = "demo"

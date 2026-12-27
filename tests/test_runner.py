@@ -286,6 +286,22 @@ class ExplicitStageTests(SessionCase):
         self.assertEqual(self.status("place").run_id, ids["place"])
         self.assertEqual(self.status("place").status, CURRENT)
 
+    def test_vivado_launch_error_reports_remedy_and_fails_prepared_stages(self):
+        Path(self.exe).write_text("invalid executable\n")
+
+        rc, out, err = self.main("hw")
+
+        self.assertEqual(rc, 2, out + err)
+        self.assertIn(self.exe, err)
+        self.assertIn("Exec format error", err)
+        self.assertIn("settings64.sh", err)
+        self.assertNotIn("Traceback", err)
+        self.assertEqual(self.vivado_calls(), [])
+        for stage in ("project", "synth", "opt", "place", "route", "bitstream"):
+            with self.subTest(stage=stage):
+                self.assertEqual(self.latest(stage)["state"], FAILED)
+                self.assertEqual(self.latest(stage)["outputs"], {})
+
     def test_hard_kill_leaves_running_record_that_is_never_current(self):
         record_chain(self.layout, "route")
         # A writer killed outright never finishes its record.
@@ -813,6 +829,32 @@ class CliTests(TempConsumer):
         self.assertEqual(rc, 2)
         self.assertIn("not qualified", err)
 
+    def test_single_stage_run_preserves_expanded_project_tcl(self):
+        # Single-stage operations load scoped configs with unvalidated project
+        # sources; they must not overwrite scripts/project.tcl with unexpanded globs.
+        cfg = MINIMAL.replace('"demo"', '"globber"').replace('"rtl/top.v"', '"rtl/*.v"')
+        self.project("prj/globber", cfg, files=("rtl/top.v", "c/a.xdc"))
+        rc, _, err = self.main("tcl", "--project", "globber")
+        self.assertEqual(rc, 0, err)
+        project_tcl = os.path.join(self.root, "build", "globber", "scripts", "project.tcl")
+        with open(project_tcl, encoding="utf-8") as f:
+            before = f.read()
+        self.assertIn("rtl/top.v", before)
+        self.assertNotIn("rtl/*.v", before)
+        # Seed a verified project result so `synth` passes preflight and runs.
+        self.install_fake()
+        touch_list = self.write("touch.txt", os.path.join(
+            self.root, "build", "globber", "project", "globber.xpr") + "\n")
+        env = {**os.environ, "XILINX_VIVADO": self.vendor, "FAKE_TOUCH": touch_list}
+        rc = cli.main(["project", "--project", "globber", "--root", self.root],
+                      out=io.StringIO(), environ=env)
+        self.assertEqual(rc, 0)
+        rc, _, _ = self.main("synth", "--project", "globber")
+        self.assertEqual(rc, 1)  # fake writes no synth outputs
+        with open(project_tcl, encoding="utf-8") as f:
+            after = f.read()
+        self.assertEqual(after, before)
+
     def test_clean_removes_build_folder_contents(self):
         self.main("generate", "--project", "alpha")
         rc, _, _ = self.main("clean", "--project", "alpha")
@@ -836,6 +878,25 @@ class MakeTests(unittest.TestCase):
         proc = subprocess.run(["make", "-C", EXAMPLES, "status"], capture_output=True, text=True)
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("not available yet", proc.stderr)
+
+    def test_make_does_not_override_consumer_sim_and_test_targets(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "Makefile").write_text(
+                f"include {REPO}/dutchman.mk\n"
+                "sim:\n\t@echo consumer-sim-ran\n"
+                "test:\n\t@echo consumer-test-ran\n",
+                encoding="utf-8",
+            )
+            for target in ("sim", "test"):
+                with self.subTest(target=target):
+                    proc = subprocess.run(
+                        ["make", "--no-print-directory", "-C", tmp, target],
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+                    self.assertEqual(proc.stdout.strip(), f"consumer-{target}-ran")
+                    self.assertNotIn("overriding recipe", proc.stderr)
 
 
 if __name__ == "__main__":

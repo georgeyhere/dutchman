@@ -10,6 +10,7 @@ part and physical-state check before any change to the design.
 """
 
 import os
+import shlex
 from dataclasses import dataclass
 from typing import Tuple
 
@@ -80,7 +81,7 @@ class _Script:
             "#",
             "# Generated from the project config; edit dutchman.toml, not this file.",
             "# Rerun by hand from any folder:",
-            f"#   vivado -mode batch -notrace -source {quote(script_path)}",
+            f"#   vivado -mode batch -notrace -source {shlex.quote(script_path)}",
             "",
         ]
         self.section("Setup", f"{__name__}._Script.__init__")
@@ -170,8 +171,7 @@ def stage_project(layout):
               f"set ip_repos {tcl_list(p.ip_repos)}",
               "set_property ip_repo_paths $ip_repos [current_project]",
               adapter.ip_catalog_refresh_command())
-    if p.ip:
-        s.add(*adapter.standalone_ip_cleanup_lines(layout.project_dir, p.name))
+    s.add(*adapter.standalone_ip_cleanup_lines(layout.project_dir, p.name))
     s.blank()
     s.hooks("project.pre", p.project_hooks.pre)
     s.blank()

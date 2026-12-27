@@ -31,13 +31,14 @@ Zybo Z7-20 (`xc7z020clg400-1`) with two demos:
   without Xilinx tools.
 - `make check`, `make hw`, and single-stage builds require Vivado `2026.2`
   (pinned in `[tools]` of both manifests; `ps_gpio` also pins `vitis = "2026.2"`
-  for future firmware phases). Copy `setup.env.example` from the repo root to
-  `setup.env` (git-ignored), point it at your Vivado 2026.2 `settings64.sh`,
-  and source it in each shell:
+  for future firmware phases). Create `setup.env` at the repo root
+  (git-ignored) pointing at your Vivado 2026.2 `settings64.sh`, and source
+  it in each shell:
 
 ```sh
-cp setup.env.example setup.env
-# Edit setup.env, then:
+cat > setup.env <<'EOF'
+source "/path/to/Xilinx/2026.2/Vivado/settings64.sh"
+EOF
 source ./setup.env
 ```
 

@@ -807,6 +807,30 @@ class ProjectReplayTests(_ReplayBase):
         self.assertTrue(os.path.isfile(ws_declared_ip))
         self.assertEqual(snapshot_tree(self.root), before)
 
+    def test_removing_all_standalone_ip_still_clears_stale_workspace_ip_dirs(self):
+        self.write("prj/demo/rtl/top.sv", "module top(); endmodule\n")
+        self.write("prj/demo/c/a.xdc", "# timing\n")
+        self.write("prj/demo/ip/clk_wiz_0.xci", "VLNV=xilinx.com:ip:clk_wiz:6.0\nFREQ=100\n")
+        cfg_with_ip = self.write("prj/demo/dutchman.toml", self._config(
+            ip=("ip/clk_wiz_0.xci",),
+            top="top",
+        ))
+        _, layout, _, rc, calls = self.run_project(cfg_with_ip)
+        self.assertEqual(rc, 0, calls)
+        stale_dirs = (
+            os.path.join(layout.project_dir, "demo.srcs", "sources_1", "ip"),
+            os.path.join(layout.project_dir, "demo.gen", "sources_1", "ip"),
+            adapter_for("2026.2").standalone_ip_staging_dir(layout.project_dir, "demo"),
+        )
+        for folder in stale_dirs:
+            self.assertTrue(os.path.isdir(folder), folder)
+
+        cfg_no_ip = self.write("prj/demo/dutchman.toml", self._config(ip=(), top="top"))
+        _, _, _, rc2, calls2 = self.run_project(cfg_no_ip)
+        self.assertEqual(rc2, 0, calls2)
+        for folder in stale_dirs:
+            self.assertFalse(os.path.exists(folder), folder)
+
 
 class AdapterIpIsolationTests(TempConsumer):
     folder_name = "space [x] $y"

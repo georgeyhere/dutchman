@@ -36,8 +36,8 @@ RUN_ID = "20261226-000000-abcdef"
 
 
 class GenerateTests(TempConsumer):
-    # Spaces, brackets and a dollar sign in every path the scripts mention.
-    folder_name = "my consumer [x] $y"
+    # Exercise shell and Tcl metacharacters in the generated paths.
+    folder_name = "my consumer's [x] $y"
 
     def setUp(self):
         super().setUp()
@@ -113,7 +113,12 @@ class GenerateTests(TempConsumer):
             lines = text.splitlines()
             self.assertTrue(text.startswith(f"# Dutchman stage: {stage}"))
             self.assertIn("# Rerun by hand from any folder:", text)
-            self.assertIn(f"#   vivado -mode batch -notrace -source {quote(self.layout.script(stage))}", text)
+            command = next(line[4:] for line in text.splitlines()
+                           if line.startswith("#   vivado "))
+            shell = 'vivado() { printf "%s\\n" "$@"; }; ' + command
+            result = subprocess.run(["sh", "-c", shell], capture_output=True, text=True, check=True)
+            self.assertEqual(result.stdout.splitlines(),
+                             ["-mode", "batch", "-notrace", "-source", self.layout.script(stage)])
             self.assertIn(rule, lines, stage)
             # Every banner has full-width rules above and below its label and generator source.
             rule_indices = [i for i, line in enumerate(lines) if line == rule]

@@ -118,6 +118,28 @@ class WorkspaceSafetyTests(TempConsumer):
             before = self.snapshot()
             self.assert_preserved(before, self.cli("generate", self.build), refused=True)
 
+    def test_clean_refuses_glob_matched_consumer_input_inside_workspace(self):
+        # Bracket characters in the project directory must not break glob expansion
+        # during clean's overlap check.
+        shared_rtl = self.write("shared/demo/counter.sv", "module counter; endmodule\n")
+        cfg = (
+            'name = "demo"\n'
+            '[tools]\nvivado = "2026.2"\n'
+            '[device]\npart = "xc7z020clg400-1"\n'
+            '[sources]\ntop = "counter"\nrtl = ["../../shared/**/*.sv"]\n'
+            'constraints = ["c/a.xdc"]\n'
+        )
+        manifest = self.project("prj/glob[x]demo", config=cfg, files=("c/a.xdc",))
+        before = self.snapshot()
+        result = subprocess.run(
+            [sys.executable, str(Path(REPO) / "dutchman.py"), "clean",
+             "--root", self.root, "--search", manifest, "--project", "demo",
+             "--build-dir", str(self.consumer / "shared")],
+            cwd=self.root, env=self.env, capture_output=True, text=True, timeout=10,
+        )
+        self.assert_preserved(before, result, refused=True)
+        self.assertIn(os.path.realpath(shared_rtl), result.stderr)
+
     def test_make_dry_clean_preserves_owned_workspace(self):
         self.generate_workspace()
         self.write("Makefile", f"include {REPO}/dutchman.mk\n")

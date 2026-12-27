@@ -13,6 +13,11 @@
 ################################################################################
 set_param general.maxThreads 4
 create_project -force blinky <repo>/examples/zybo_demo/build/blinky/project -part xc7z020clg400-1
+# Clear prior workspace IP copies and staged sources before hooks or
+# standalone IP import so changed consumer files re-import cleanly.
+file delete -force <repo>/examples/zybo_demo/build/blinky/project/blinky.srcs/sources_1/ip
+file delete -force <repo>/examples/zybo_demo/build/blinky/project/blinky.gen/sources_1/ip
+file delete -force <repo>/examples/zybo_demo/build/blinky/project/ip_staging
 
 ################################################################################
 # Hook point project.pre: no hooks declared

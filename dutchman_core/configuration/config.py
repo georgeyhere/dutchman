@@ -220,19 +220,47 @@ def _describe(value):
             dict: "a table"}.get(type(value), type(value).__name__)
 
 
-def _resolve_files(table, key, root, patterns, kinds=None, *, validate=True):
-    """Normalize paths, expanding and checking globs for active inputs."""
+def _glob_matches(root, pattern):
+    """Expand pattern relative to root without treating glob characters in root as magic."""
+    return sorted(
+        path
+        for match in glob.glob(pattern, root_dir=root, recursive=True)
+        if os.path.isfile(path := os.path.normpath(os.path.join(root, match)))
+    )
+
+
+def _resolve_files(table, key, root, patterns, kinds=None, *, validate=True, expand=True):
+    """Normalize paths, expanding and checking globs for active inputs.
+
+    When validate is False and expand is True, existing glob matches are still
+    expanded best-effort without failing on missing files or extensions so
+    workspace overlap checks see the real consumer files on disk.
+    """
     if not validate:
-        return [os.path.normpath(os.path.join(root, pattern)) for pattern in patterns]
+        if not expand:
+            return [os.path.normpath(os.path.join(root, pattern)) for pattern in patterns]
+        out = []
+        for pattern in patterns:
+            full = os.path.normpath(os.path.join(root, pattern))
+            if os.path.isfile(full):
+                candidates = [full]
+            elif glob.has_magic(pattern):
+                candidates = _glob_matches(root, pattern) or [full]
+            else:
+                candidates = [full]
+            for m in candidates:
+                if m not in out:
+                    out.append(m)
+        return out
     out = []
     for pattern in patterns:
         full = os.path.normpath(os.path.join(root, pattern))
-        if glob.has_magic(pattern):
-            matches = sorted(p for p in glob.glob(full, recursive=True) if os.path.isfile(p))
+        if os.path.isfile(full):
+            matches = [full]
+        elif glob.has_magic(pattern):
+            matches = _glob_matches(root, pattern)
             if not matches:
                 table.problem(key, f"'{pattern}' matches no files")
-        elif os.path.isfile(full):
-            matches = [full]
         else:
             table.problem(key, f"file not found: {pattern}")
             matches = []
@@ -256,10 +284,14 @@ def _resolve_dirs(table, key, root, paths, *, validate=True):
     return out
 
 
-def _hooks(step_table, root, validate):
+def _hooks(step_table, root, validate, *, expand=True):
     hooks = step_table.table("hooks")
-    pre = _resolve_files(hooks, "pre", root, hooks.strings("pre"), {".tcl"}, validate=validate)
-    post = _resolve_files(hooks, "post", root, hooks.strings("post"), {".tcl"}, validate=validate)
+    pre = _resolve_files(
+        hooks, "pre", root, hooks.strings("pre"), {".tcl"}, validate=validate, expand=expand
+    )
+    post = _resolve_files(
+        hooks, "post", root, hooks.strings("post"), {".tcl"}, validate=validate, expand=expand
+    )
     hooks.finish(["pre", "post"])
     return Hooks(tuple(pre), tuple(post))
 
@@ -308,10 +340,18 @@ def validate_manifest_schema(path, data):
     _parse_project(path, data, "discovery")
 
 
-def _read_sources(src, root, *, validate_inputs):
-    top_name = src.string("top", required=validate_inputs)
+def _read_sources(src, root, *, validate_inputs, require_top=None, expand=True):
+    if require_top is None:
+        require_top = validate_inputs
+    top_name = src.string("top", required=require_top)
     rtl = _resolve_files(
-        src, "rtl", root, src.strings("rtl"), set(HDL_EXTENSIONS), validate=validate_inputs
+        src,
+        "rtl",
+        root,
+        src.strings("rtl"),
+        set(HDL_EXTENSIONS),
+        validate=validate_inputs,
+        expand=expand,
     )
     constraints = _resolve_files(
         src,
@@ -320,9 +360,16 @@ def _read_sources(src, root, *, validate_inputs):
         src.strings("constraints"),
         {".xdc", ".tcl"},
         validate=validate_inputs,
+        expand=expand,
     )
     ip = _resolve_files(
-        src, "ip", root, src.strings("ip"), {".xci", ".xcix"}, validate=validate_inputs
+        src,
+        "ip",
+        root,
+        src.strings("ip"),
+        {".xci", ".xcix"},
+        validate=validate_inputs,
+        expand=expand,
     )
     bds = []
     for i, entry in enumerate(src.get("block_designs", list, [])):
@@ -338,7 +385,9 @@ def _read_sources(src, root, *, validate_inputs):
             bd.problem("format", "must be 'exported' or 'authored'")
         bd.finish()
         if script:
-            found = _resolve_files(bd, "script", root, [script], {".tcl"}, validate=validate_inputs)
+            found = _resolve_files(
+                bd, "script", root, [script], {".tcl"}, validate=validate_inputs, expand=expand
+            )
             if len(found) == 1:
                 bds.append(BlockDesign(found[0], fmt))
             elif len(found) > 1:
@@ -349,9 +398,9 @@ def _read_sources(src, root, *, validate_inputs):
     return top_name, rtl, constraints, ip, bds
 
 
-def _read_steps(top, root, *, operation, full, aggregate_hw, project_inputs):
+def _read_steps(top, root, *, operation, full, aggregate_hw, project_inputs, expand=True):
     project_table = top.table("project")
-    project_hooks = _hooks(project_table, root, project_inputs)
+    project_hooks = _hooks(project_table, root, project_inputs, expand=expand)
     project_table.finish(["hooks"])
 
     steps = {}
@@ -367,7 +416,7 @@ def _read_steps(top, root, *, operation, full, aggregate_hw, project_inputs):
                 )
             else:
                 args.append((SYNTH_ARGS[key], value))
-    synth_hooks = _hooks(synth, root, full or aggregate_hw or operation == "synth")
+    synth_hooks = _hooks(synth, root, full or aggregate_hw or operation == "synth", expand=expand)
     synth.finish(list(SYNTH_ARGS) + ["hooks"])
     directive = dict(args).get("DIRECTIVE")
     steps["synth"] = Step(directive=directive, hooks=synth_hooks, args=tuple(sorted(args)))
@@ -379,19 +428,23 @@ def _read_steps(top, root, *, operation, full, aggregate_hw, project_inputs):
         if step_name != "phys_opt" and t.has("enabled"):
             t.problem("enabled", f"is only allowed for phys_opt; {step_name} always runs")
             enabled = True
-        hooks = _hooks(t, root, full or (enabled and (aggregate_hw or operation == step_name)))
+        hooks = _hooks(
+            t, root, full or (enabled and (aggregate_hw or operation == step_name)), expand=expand
+        )
         t.finish(["directive", "hooks"] + (["enabled"] if step_name == "phys_opt" else []))
         if operation == step_name and not enabled:
             t.problem("enabled", f"stage '{step_name}' is disabled in the config")
         steps[step_name] = Step(directive=directive, hooks=hooks, enabled=enabled)
 
     bit = top.table("bitstream")
-    bitstream_hooks = _hooks(bit, root, full or aggregate_hw or operation in {"bit", "bitstream"})
+    bitstream_hooks = _hooks(
+        bit, root, full or aggregate_hw or operation in {"bit", "bitstream"}, expand=expand
+    )
     bit.finish(["hooks"])
     return project_hooks, steps, bitstream_hooks
 
 
-def _read_platform(top, root, *, require_cpu, validate_xsa):
+def _read_platform(top, root, *, require_cpu, validate_xsa, expand=True):
     if not top.has("platform"):
         return None
     pt = top.table("platform")
@@ -399,7 +452,9 @@ def _read_platform(top, root, *, require_cpu, validate_xsa):
     os_name = pt.string("os", "standalone")
     xsa = pt.string("xsa")
     if xsa:
-        found = _resolve_files(pt, "xsa", root, [xsa], {".xsa"}, validate=validate_xsa)
+        found = _resolve_files(
+            pt, "xsa", root, [xsa], {".xsa"}, validate=validate_xsa, expand=expand
+        )
         xsa = found[0] if found else None
     bsp_t = pt.table("bsp")
     bsp = []
@@ -413,7 +468,7 @@ def _read_platform(top, root, *, require_cpu, validate_xsa):
     return Platform(cpu=cpu, os=os_name, xsa=xsa, bsp=tuple(sorted(bsp)))
 
 
-def _read_apps(apps_t, root, *, validate_inputs, require_nonempty_sources):
+def _read_apps(apps_t, root, *, validate_inputs, require_nonempty_sources, expand=True):
     apps = []
     for app_name in sorted(apps_t.data):
         apps_t.used.add(app_name)
@@ -427,6 +482,7 @@ def _read_apps(apps_t, root, *, validate_inputs, require_nonempty_sources):
             at.strings("sources"),
             {".c", ".h", ".cpp", ".cc", ".hpp", ".s"},
             validate=validate_inputs,
+            expand=expand,
         )
         if validate_inputs and not at.has("sources"):
             at.problem("sources", "is required")
@@ -470,8 +526,13 @@ def _parse_project(path, data, operation):
     ip_repos = _resolve_dirs(repos, "ip", root, repos.strings("ip"), validate=project_inputs)
     repos.finish()
 
+    expand_existing = operation != "discovery"
     top_name, rtl, constraints, ip, bds = _read_sources(
-        top.table("sources"), root, validate_inputs=project_inputs
+        top.table("sources"),
+        root,
+        validate_inputs=project_inputs,
+        require_top=project_inputs or operation in {"bit", "bitstream"},
+        expand=expand_existing,
     )
 
     uses_boards = bool(board_part or bds)
@@ -502,15 +563,19 @@ def _parse_project(path, data, operation):
         full=full,
         aggregate_hw=aggregate_hw,
         project_inputs=project_inputs,
+        expand=expand_existing,
     )
 
-    platform = _read_platform(top, root, require_cpu=software, validate_xsa=full)
+    platform = _read_platform(
+        top, root, require_cpu=software, validate_xsa=full, expand=expand_existing
+    )
 
     apps = _read_apps(
         top.table("apps"),
         root,
         validate_inputs=software,
         require_nonempty_sources=software and not full,
+        expand=expand_existing,
     )
     if operation == "sw" and not apps:
         top.problem("apps", "software requires at least one configured application")

@@ -24,8 +24,14 @@ def find_configs(consumer_root, search_paths, exclude=()):
     found = set()
     for entry in search_paths or ["."]:
         pattern = os.path.join(consumer_root, entry)
-        bases = sorted(glob.glob(pattern)) if glob.has_magic(entry) else [pattern]
-        if not glob.has_magic(entry) and not os.path.exists(pattern):
+        if os.path.exists(pattern):
+            bases = [pattern]
+        elif glob.has_magic(entry):
+            bases = sorted(
+                os.path.normpath(os.path.join(consumer_root, match))
+                for match in glob.glob(entry, root_dir=consumer_root)
+            )
+        else:
             raise DutchmanError(f"Project search path not found: {entry} (under {consumer_root})")
         for base in bases:
             if os.path.isfile(base) and os.path.basename(base) == CONFIG_NAME:

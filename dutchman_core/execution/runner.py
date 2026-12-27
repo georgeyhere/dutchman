@@ -34,9 +34,10 @@ from typing import Optional, Tuple
 
 from .. import __version__
 from ..errors import DutchmanError
+from ..adapters.base import ToolAdapter
 from ..artifacts.evidence import file_identity, record_problem, store
 from ..vivado.generate import StageScript, generate_driver, write_scripts
-from ..artifacts.layout import HW, new_run_id, required_products
+from ..artifacts.layout import HW, Layout, new_run_id, required_products
 from ..artifacts.results import FAILED, SUCCESS, ResultStore, Run
 from ..artifacts.workspace import owned_path, remove_owned
 
@@ -69,6 +70,23 @@ class SessionResult:
 
     def run_id(self, stage):
         return next(s.run_id for s in self.stages if s.stage == stage)
+
+
+@dataclass(frozen=True)
+class _SessionContext:
+    """Files and tool settings shared by all stages in one Vivado process."""
+
+    layout: Layout
+    run_id: str
+    adapter: ToolAdapter
+    driver: StageScript
+    log: str
+    cwd: str
+    argv: Tuple[str, ...]
+
+    @property
+    def console(self) -> str:
+        return os.path.join(self.cwd, self.driver.stage + ".stdout")
 
 
 @dataclass(frozen=True)
@@ -181,6 +199,7 @@ def run_vivado_session(layout, ws, run_id, scripts, *, chain, vivado, adapter, m
     git = git_context(os.path.dirname(project.config_path))
     argv = tuple(adapter.vivado_batch_command(vivado, driver.path, log))
 
+    session = _SessionContext(layout, run_id, adapter, driver, log, cwd, argv)
     prepared = []
     try:
         previous = dict(upstream or {})
@@ -193,17 +212,16 @@ def run_vivado_session(layout, ws, run_id, scripts, *, chain, vivado, adapter, m
             for path in stage_script.outputs:
                 remove_owned(ws, path)
             previous = {stage_script.stage: stage.run.run_id}
-        returncode = _invoke_vivado(layout, scripts, chain, driver, log, cwd, argv,
-                                    adapter, environ, out)
+        returncode = _invoke_vivado(session, scripts, chain, environ, out)
     except BaseException:
         # Finalize every prepared stage as failed, then propagate.
         for stage in prepared:
-            _finish(stage, FAILED, layout, driver, log, cwd, adapter)
+            _finish(session, stage, FAILED)
         raise
 
-    outcomes = _verify_stages(prepared, layout, ws, run_id, returncode, driver, log, cwd, adapter)
+    outcomes = _verify_stages(session, prepared, ws, returncode)
     result = SessionResult(driver.stage, returncode, log, driver.path, argv, outcomes)
-    _report(result, layout, scripts, vivado, adapter, cwd, out)
+    _report(session, result, scripts, out)
     return result
 
 
@@ -216,21 +234,29 @@ def _start_stage(layout, script, driver, mode, producer, previous, git, provenan
     return _PreparedStage(script, results, run)
 
 
-def _invoke_vivado(layout, scripts, chain, driver, log, cwd, argv, adapter, environ, out):
-    print(f"dutchman: {layout.project.name}: " + ", ".join(sc.stage for sc in scripts)
+def _invoke_vivado(session, scripts, chain, environ, out):
+    print(f"dutchman: {session.layout.project.name}: " + ", ".join(sc.stage for sc in scripts)
           + (" (one session)" if chain else ""), file=out)
-    print(f"  driver: {driver.path}", file=out)
-    print(f"  log:    {log}", file=out)
+    print(f"  driver: {session.driver.path}", file=out)
+    print(f"  log:    {session.log}", file=out)
     out.flush()
-    with open(os.path.join(cwd, driver.stage + ".stdout"), "w", encoding="utf-8") as console:
-        proc = subprocess.run(argv, cwd=cwd, env=adapter.child_environment(environ),
-                              stdout=console, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    child_env = session.adapter.child_environment(environ)
+    with open(session.console, "w", encoding="utf-8") as console:
+        try:
+            proc = subprocess.run(session.argv, cwd=session.cwd, env=child_env,
+                                  stdout=console, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        except OSError as exc:
+            raise DutchmanError(
+                f"Could not launch Vivado at {session.argv[0]}: {exc}. "
+                "Verify that Vivado can run from that installation, then source its "
+                "settings64.sh and retry."
+            ) from exc
     return proc.returncode
 
 
-def _verify_stages(prepared, layout, ws, run_id, returncode, driver, log, cwd, adapter):
+def _verify_stages(session, prepared, ws, returncode):
     names = [stage.script.stage for stage in prepared]
-    began, complete = session_progress(log, run_id, names)
+    began, complete = session_progress(session.log, session.run_id, names)
     last_started = began[-1] if began else None
     outcomes = []
     verified = True
@@ -249,10 +275,10 @@ def _verify_stages(prepared, layout, ws, run_id, returncode, driver, log, cwd, a
         elif returncode and sc.stage == last_started:
             reason = f"exit status {returncode} after the stage's own Tcl finished"
         else:
-            reason = _products_problem(ws, layout, sc)
+            reason = _products_problem(ws, session.layout, sc)
         ok = reason is None
         verified = verified and ok
-        metrics = _finish(stage, SUCCESS if ok else FAILED, layout, driver, log, cwd, adapter)
+        metrics = _finish(session, stage, SUCCESS if ok else FAILED)
         outcomes.append(StageOutcome(sc.stage, ok, stage.run.run_id, reason or "verified",
                                      tuple(sorted(metrics.items()))))
     return tuple(outcomes)
@@ -278,22 +304,22 @@ def _products_problem(ws, layout, sc):
     return None
 
 
-def _finish(stage, state, layout, driver, log, cwd, adapter):
+def _finish(session, stage, state):
     sc = stage.script
     run = stage.run
     evidence = {}
-    for name, src in (("log", log), ("console", os.path.join(cwd, driver.stage + ".stdout")),
-                      ("driver", driver.path), ("script", sc.path)):
+    for name, src in (("log", session.log), ("console", session.console),
+                      ("driver", session.driver.path), ("script", sc.path)):
         _keep(run, name, src, evidence)
     outputs = {}
     metrics = {}
-    for kind, path in required_products(layout, sc.stage):
+    for kind, path in required_products(session.layout, sc.stage):
         if kind.startswith("report:"):
             _keep(run, kind.replace(":", "_"), path, evidence)
         if state == SUCCESS:
             outputs[kind] = file_identity(path)
     if state == SUCCESS and sc.stage == "route":
-        metrics = adapter.parse_timing_summary(layout.report("route", "timing"))
+        metrics = session.adapter.parse_timing_summary(session.layout.report("route", "timing"))
     stage.results.finish(
         run, state=state, outputs=outputs, metrics=metrics, evidence_paths=evidence
     )
@@ -336,7 +362,8 @@ def _report_route_timing(result, layout, out):
           f"{layout.report('route', 'drc')}", file=out)
 
 
-def _report(result, layout, scripts, vivado, adapter, cwd, out):
+def _report(session, result, scripts, out):
+    layout = session.layout
     name = layout.project.name
     if result.ok:
         print(f"dutchman: {name}: verified " + ", ".join(s.stage for s in result.stages), file=out)
@@ -353,12 +380,12 @@ def _report(result, layout, scripts, vivado, adapter, cwd, out):
     if good:
         print(f"  verified before the failure: {', '.join(good)}", file=out)
     _report_route_timing(result, layout, out)
-    replay_log = os.path.join(cwd, f"replay-{bad.stage}.log")
+    replay_log = os.path.join(session.cwd, f"replay-{bad.stage}.log")
     print(f"  stage:  {bad.stage}", file=out)
     print(f"  log:    {result.log}", file=out)
     print(f"  script: {sc.path}", file=out)
     print(f"  driver: {result.driver}", file=out)
-    print(f"  replay: {replay_command(cwd, adapter.vivado_batch_command(vivado, sc.path, replay_log))}",
-          file=out)
+    replay = session.adapter.vivado_batch_command(session.argv[0], sc.path, replay_log)
+    print(f"  replay: {replay_command(session.cwd, replay)}", file=out)
     print("  (a replay is diagnostic; rerun the make target to record a result)", file=out)
     out.flush()

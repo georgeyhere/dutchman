@@ -1,9 +1,13 @@
 # Dutchman Make fragment: the consumer interface. Every target becomes one
 # dutchman.py call; Python resolves, validates and runs the request.
 #
-# Consumer bootstrap. Make the include the first line of the consumer's
-# top-level Makefile; it works through make -C and make -f from any folder,
-# including paths with spaces and apostrophes:
+# For make in the consumer root or make -C <root>, use:
+#
+#   include dutchman/dutchman.mk
+#   DUTCHMAN_PROJECTS := prj/*
+#
+# If callers also use make -f from other folders, use this instead at the
+# top of the consumer Makefile, including for paths with spaces and apostrophes:
 #
 #   include $(subst |,\ ,$(dir $(patsubst |%,%,$(subst $() ,|,$(MAKEFILE_LIST)))))dutchman/dutchman.mk
 #   DUTCHMAN_PROJECTS := prj/*          # where to look for dutchman.toml (default: .)

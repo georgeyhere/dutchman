@@ -12,8 +12,10 @@ bitstream, with each stage's result verified and recorded. Incremental reuse,
 ## Prerequisites
 
 - Linux, GNU Make, Python 3.11+ (or 3.10 with `tomli`).
-- Vivado 2026.2 to build. Listing projects, generating Tcl, `DRYRUN=1`
-  previews and the tests need no Xilinx tools.
+- A sourced Vivado 2026.2 installation for hardware builds and hardware
+  previews. A `DRYRUN=1` preview checks the installation without launching
+  Vivado. Listing projects, generating Tcl and running the tests need no
+  Xilinx tools.
 - For the `ps_gpio` demo, the
   [Digilent board files](https://github.com/Digilent/vivado-boards).
 
@@ -22,7 +24,9 @@ bitstream, with each stage's result verified and recorded. Incremental reuse,
 From a checkout of this repository, with Vivado 2026.2 installed:
 
 ```sh
-cp setup.env.example setup.env   # edit it to point at your Vivado settings64.sh
+cat > setup.env <<'EOF'
+source "/path/to/Xilinx/2026.2/Vivado/settings64.sh"
+EOF
 source ./setup.env               # keep setup.env out of Git
 make -C examples/zybo_demo list
 make -C examples/zybo_demo check GOAL=hw

@@ -23,6 +23,12 @@ class DiscoveryTests(TempConsumer):
         self.two_projects()
         self.assertEqual(len(find_configs(self.root, ["prj/*"])), 2)
 
+    def test_glob_search_path_with_bracketed_consumer_root(self):
+        bracketed = os.path.join(self.root, "consumer [x]")
+        os.makedirs(bracketed)
+        self.project("consumer [x]/prj/a", MINIMAL.replace('"demo"', '"alpha"'))
+        self.assertEqual(len(find_configs(bracketed, ["prj/*"])), 1)
+
     def test_skips_build_hidden_and_excluded_folders(self):
         self.two_projects()
         self.project("build/x", MINIMAL.replace('"demo"', '"inbuild"'))

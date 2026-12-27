@@ -112,10 +112,9 @@ when `tclsh` isn't installed.
 log, touches the files named in `FAKE_TOUCH` and exits with `FAKE_RC`, so the
 success, failure and missing-output paths can all be tested.
 
-Some tests use the example projects. ps_gpio's need the Digilent board files
-in `examples/zybo_demo/deps/vivado-boards`; without them,
-`test_make_list_from_another_folder` fails, because `make list` validates
-every config.
+Some tests use the example projects. `make list` discovers both demos without
+requiring board files; `test_checked_in_reference_tcl_is_current` skips unless
+the Digilent board files are present in `examples/zybo_demo/deps/vivado-boards`.
 
 ## Building these docs
 
