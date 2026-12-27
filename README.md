@@ -31,7 +31,6 @@ source "/path/to/Xilinx/2026.2/Vivado/settings64.sh"
 EOF
 source ./setup.env               # keep setup.env out of Git
 make -C examples/zybo_demo list
-make -C examples/zybo_demo check GOAL=hw
 make -C examples/zybo_demo hw DRYRUN=1   # preview, changes nothing
 make -C examples/zybo_demo hw            # builds the blinky demo
 ```

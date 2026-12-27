@@ -23,6 +23,7 @@ import tempfile
 import unittest
 
 import test_requests
+from dutchman.vivado.stages import DCP_STAGES
 from helpers import REPO
 from test_consumer_commands import BOOTSTRAP
 
@@ -152,6 +153,22 @@ class ArgvCase(unittest.TestCase):
         ]
 
 
+class HelpTests(ArgvCase):
+    def test_help_lists_every_target_with_the_flags_it_accepts(self):
+        proc = self.run_make("help", cwd=self.consumer("plain"))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(os.path.exists(self.log), "help must not call Python")
+        # One section per target: its name, a description, then its flags.
+        sections = re.findall(r"^(\w+)\n  .*\n  Flags: +(.*)$", proc.stdout, re.M)
+        listed = {target: flags.split() for target, flags in sections}
+        targets = re.search(r"^DUTCHMAN_TARGETS := (.*)$", read("dutchman.mk"), re.M)[1].split()
+        self.assertEqual(sorted(listed), sorted([*targets, "help"]))
+        self.assertEqual({t for t, flags in listed.items() if "DCP" in flags}, set(DCP_STAGES))
+
+    def test_help_is_not_the_default_target(self):
+        self.assertEqual(self.make(cwd=self.consumer("plain"))[1], "list")
+
+
 class BootstrapPathTests(ArgvCase):
     """The bootstrap from every folder name, through every way of calling make."""
 
@@ -186,8 +203,8 @@ class BootstrapPathTests(ArgvCase):
     def test_makefile_with_another_name(self):
         root = self.consumer("it's  odd", filename="build rules.mk")
         rel = os.path.relpath(os.path.join(root, "build rules.mk"), self.caller)
-        argv = self.make("-f", rel, "tcl", "DRYRUN=1")
-        self.assertEqual(argv, self.expected("tcl", root, self.caller, "--dry-run"))
+        argv = self.make("-f", rel, "generate", "DRYRUN=1")
+        self.assertEqual(argv, self.expected("generate", root, self.caller, "--dry-run"))
 
     def test_settings_may_sit_above_the_include(self):
         root = self.consumer("above it's", makefile=SETTINGS + BOOTSTRAP_LINE + "\n")
@@ -365,7 +382,6 @@ class SelectorArgvTests(ArgvCase):
             for name in (
                 "DCP",
                 "XSA",
-                "GOAL",
                 "SIM",
                 "TEST",
                 "REGRESSION",
@@ -374,25 +390,25 @@ class SelectorArgvTests(ArgvCase):
                 "WAVES",
             )
         }
-        self.assertEqual(self.argv("tcl", env=env), self.expected("tcl", self.root, self.caller))
+        self.assertEqual(self.argv("generate", env=env), self.expected("generate", self.root, self.caller))
         # make -e lets the environment override the Makefile; still ignored.
         self.assertEqual(
-            self.argv("-e", "tcl", env=env), self.expected("tcl", self.root, self.caller)
+            self.argv("-e", "generate", env=env), self.expected("generate", self.root, self.caller)
         )
 
     def test_command_line_selectors_in_fixed_order_and_override_environment(self):
         argv = self.argv(
-            "tcl",
+            "generate",
             "WAVES=1",
             "SEED=3",
             "TEST=it's",
             "DCP=a b.dcp",
-            env={"TEST": "env", "GOAL": "env"},
+            env={"TEST": "env", "XSA": "env"},
         )
         self.assertEqual(
             argv,
             self.expected(
-                "tcl",
+                "generate",
                 self.root,
                 self.caller,
                 "--selector",
@@ -415,10 +431,10 @@ class SelectorArgvTests(ArgvCase):
 
     def test_makefile_selector_counts(self):
         with open(self.mf, "a", encoding="utf-8") as f:
-            f.write("GOAL := hw\n")
+            f.write("DCP := saved.dcp\n")
         self.assertEqual(
-            self.argv("check"),
-            self.expected("check", self.root, self.caller, "--selector", "GOAL=hw"),
+            self.argv("place"),
+            self.expected("place", self.root, self.caller, "--selector", "DCP=saved.dcp"),
         )
 
     def test_attempt_is_passed_whenever_set(self):
@@ -451,15 +467,13 @@ class SelectorArgvTests(ArgvCase):
         self.assertEqual(argv, expected)
         for value in ("", "0"):
             with self.subTest(DRYRUN=value):
-                self.assertNotIn("--dry-run", self.argv("tcl", f"DRYRUN={value}"))
-        argv = self.argv("tcl", "DUTCHMAN_CALLER_DIR=/some where")
+                self.assertNotIn("--dry-run", self.argv("generate", f"DRYRUN={value}"))
+        argv = self.argv("generate", "DUTCHMAN_CALLER_DIR=/some where")
         self.assertEqual(argv[argv.index("--caller-dir") + 1], "/some where")
 
     def test_every_target_dispatches_once(self):
         for target in (
             "list",
-            "check",
-            "tcl",
             "generate",
             "project",
             "hw",
@@ -470,9 +484,6 @@ class SelectorArgvTests(ArgvCase):
             "route",
             "bit",
             "clean",
-            "sw",
-            "all",
-            "status",
         ):
             with self.subTest(target=target):
                 self.assertEqual(self.argv(target)[1], target)

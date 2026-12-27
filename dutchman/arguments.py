@@ -28,20 +28,18 @@ from .vivado.dcp import CheckpointInput, check_input
 from .vivado.paths import VivadoPaths, required_products
 from .vivado.stages import DCP_STAGES, STAGE_COMMANDS, STAGE_OF
 
-ALIASES = {"generate": "tcl", "bitstream": "bit"}
-WRITERS = ("tcl", "hw", "clean") + STAGE_COMMANDS
-COMMANDS = ("list", "check") + WRITERS
+ALIASES = {"bitstream": "bit"}
+WRITERS = ("generate", "hw", "clean") + STAGE_COMMANDS
+COMMANDS = ("list",) + WRITERS
 LATER = {
     "sw": "Phase 4 (firmware)",
     "all": "Phase 4 (firmware)",
     "status": "Phase 3 (re-entry and status)",
-    "sim": "the simulation phase",
     "test": "the simulation phase",
 }
-GOALS = ("all", "hw", "sw", "sim", "test") + STAGE_COMMANDS
 SIM_SELECTORS = ("SIM", "TEST", "REGRESSION", "SEED", "SIMULATOR", "WAVES")
-SELECTORS = ("DCP", "XSA", "GOAL") + SIM_SELECTORS
-HARDWARE_OPERATIONS = ("tcl", "hw") + STAGE_COMMANDS
+SELECTORS = ("DCP", "XSA") + SIM_SELECTORS
+HARDWARE_OPERATIONS = ("generate", "hw") + STAGE_COMMANDS
 
 OBSOLETE = {
     "ATTEMPT": (
@@ -58,7 +56,7 @@ OBSOLETE = {
 
 @dataclass(frozen=True)
 class BuildCommand:
-    target: str  # canonical command (generate -> tcl)
+    target: str  # canonical command (bitstream -> bit)
     typed: str  # the command as given
     root: str  # consumer root, absolute
     caller_dir: str  # where relative CLI paths resolve from
@@ -66,7 +64,6 @@ class BuildCommand:
     build_root_given: bool  # DUTCHMAN_BUILD_DIR was set
     projects: tuple[Project, ...] = ()  # validated Project objects, name order
     selection: str = ""  # PROJECT= as given
-    goal: Optional[str] = None  # check only
     dcp: Optional[str] = None  # absolute path of an explicit checkpoint
     checkpoint: Optional[CheckpointInput] = None  # its validated CheckpointInput
     xsa: Optional[str] = None  # absolute path of an explicit handoff
@@ -75,14 +72,9 @@ class BuildCommand:
     search: Tuple[str, ...] = field(default=(), compare=False)
 
     @property
-    def operation(self):
-        """The operation whose inputs are validated."""
-        return self.goal if self.target == "check" else self.target
-
-    @property
     def stage_target(self):
-        """The single hardware stage this command runs or checks, if any."""
-        return self.operation if self.operation in STAGE_COMMANDS else None
+        """The single hardware stage this command runs, if any."""
+        return self.target if self.target in STAGE_COMMANDS else None
 
     def format_make_command(self, target: str, project: str) -> str:
         """A shell-safe make command for target with this command's selection."""
@@ -127,41 +119,30 @@ def _later(command):
     return DutchmanError(f"'{command}' is not available yet; it arrives in {LATER[command]}.")
 
 
-def _check_applicability(command, goal, values, selection):
+def _check_applicability(command, values, selection):
     """Which selectors each command accepts. Pure: no filesystem access."""
-    target = goal if command == "check" else command
-    if "GOAL" in values and command != "check":
-        raise DutchmanError(
-            f"GOAL= belongs to 'make check', not 'make {command}'. "
-            f"Use 'make check GOAL={values['GOAL']}' to validate that goal."
-        )
-    if command == "check" and goal not in GOALS:
-        raise DutchmanError(f"GOAL={goal} is not a goal. Choose one of: {', '.join(GOALS)}.")
     if "DCP" in values:
-        if target not in DCP_STAGES:
-            where = f"GOAL={target}" if command == "check" else f"'make {command}'"
+        if command not in DCP_STAGES:
             raise DutchmanError(
-                f"DCP= replaces the input of one stage and is refused on {where}. "
+                f"DCP= replaces the input of one stage and is refused on 'make {command}'. "
                 f"Use it with a single stage: {', '.join('make ' + s for s in DCP_STAGES)}. "
                 "Aggregate builds, project creation and synthesis need local ancestry."
             )
         if selection == "all":
             raise DutchmanError("DCP= applies to one project; it is refused with PROJECT=all.")
     if "XSA" in values:
-        if target != "sw":
-            where = f"GOAL={target}" if command == "check" else f"'make {command}'"
+        if command != "sw":
             raise DutchmanError(
-                f"XSA= is a single project's software handoff and is refused on {where}. "
-                "Use it only with 'make sw' (or 'make check GOAL=sw'); 'make all' always "
-                "uses the local early XSA."
+                f"XSA= is a single project's software handoff and is refused on 'make {command}'. "
+                "Use it only with 'make sw'; 'make all' always uses the local early XSA."
             )
         if selection == "all":
             raise DutchmanError("XSA= applies to one project; it is refused with PROJECT=all.")
     sim = [n for n in SIM_SELECTORS if n in values]
-    if sim and target not in ("sim", "test"):
+    if sim and command != "test":
         raise DutchmanError(
             f"{', '.join(n + '=' for n in sim)} select simulations and are "
-            f"refused on {'GOAL=' + target if command == 'check' else 'make ' + command}."
+            f"refused on make {command}."
         )
 
 
@@ -207,14 +188,10 @@ def parse_command(
     if command not in COMMANDS and command not in LATER:
         known = sorted(set(COMMANDS) | set(LATER) | set(ALIASES))
         raise DutchmanError(f"Unknown command '{typed}'. Known: {', '.join(known)}.")
-    goal = values.get("GOAL", "all") if command == "check" else None
-    goal = ALIASES.get(goal, goal)
     selection = (project or "").strip()
-    _check_applicability(command, goal, values, selection)
+    _check_applicability(command, values, selection)
     if command in LATER:
         raise _later(command)
-    if command == "check" and goal in ("sim", "test"):
-        raise _later(goal)
 
     root = os.path.abspath(root)
     caller_dir = os.path.abspath(caller_dir) if caller_dir else os.getcwd()
@@ -240,7 +217,6 @@ def parse_command(
         build_root=build_root,
         build_root_given=bool(build_dir),
         selection=selection,
-        goal=goal,
         dcp=dcp,
         xsa=xsa,
         sim=sim,
@@ -253,19 +229,18 @@ def parse_command(
     exclude = [d for d in (dutchman_dir, build_root) if d]
     discovery = discover_projects(root, list(base["search"]), exclude=exclude)
     manifests = select_manifests(discovery, selection, default_project or None)
-    operation = goal if command == "check" else command
-    projects = validate_selection(manifests, operation)
+    projects = validate_selection(manifests, command)
     if (dcp or xsa) and len(projects) != 1:
         raise DutchmanError("DCP= and XSA= apply to exactly one project.")
     checkpoint = None
     if dcp:
         project_ = projects[0]
-        _check_not_output(dcp, project_, build_root, STAGE_OF[operation])
+        _check_not_output(dcp, project_, build_root, STAGE_OF[command])
         checkpoint = check_input(
             dcp,
             project_,
             build_root,
-            STAGE_OF[operation],
+            STAGE_OF[command],
         )
     return BuildCommand(projects=tuple(projects), checkpoint=checkpoint, **base)
 

@@ -9,8 +9,8 @@ file's place in the `dutchman/` package.
 ## `dutchman.mk` and `dutchman.py`: the front door
 
 `dutchman.mk` is the only interface a consumer touches. It defines the targets
-(`list check tcl generate project hw synth opt place phys_opt route bit clean`,
-plus the reserved `sw all status`) and turns each into one call:
+(`list generate project hw synth opt place phys_opt route bit clean`) and turns
+each into one call. `make help` prints its text without calling Python:
 
 ```make
 dutchman_run = PYTHONDONTWRITEBYTECODE=1 'python' 'dutchman.py' $(1) \
@@ -21,7 +21,7 @@ dutchman_run = PYTHONDONTWRITEBYTECODE=1 'python' 'dutchman.py' $(1) \
 	[--build-dir …] [--attempt …] [--selector DCP=… ] [--dry-run]
 ```
 
-`--selector` carries `DCP`, `XSA`, `GOAL` and the simulation selectors, but only
+`--selector` carries `DCP`, `XSA` and the simulation selectors, but only
 when set on the command line or in a Makefile, so an unrelated environment
 variable cannot change a build. `--attempt` is passed whenever `ATTEMPT` is
 set, even from the environment, so it can be rejected with migration guidance.
@@ -52,7 +52,7 @@ Start at `cli._run()` to follow the command through these functions.
 
 1. `arguments.parse_command()` validates selectors, resolves paths and
    returns a `BuildCommand` with the selected projects. The CLI handles
-   listing and checking directly.
+   listing directly.
 2. `build.build()` checks all selected projects before any writes. A dry
    run shows the scripts, files or hardware stages and exits.
 3. Cleanup and Tcl generation check their file lists under the writer lock.

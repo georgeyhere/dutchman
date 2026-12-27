@@ -59,7 +59,7 @@ locks or tool processes.
   inputs, simulation selectors and dry-run mode once. Resolve relative CLI
   path overrides (`DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR`) consistently
   from the caller's working directory. Validate only the inputs needed for
-  that operation. `GOAL` belongs to `check`. No plan target.
+  that operation. No plan or check target; use `DRYRUN=1` for previews.
 * **Validation and execution.** Preview and execution use the same read-only
   checks. Validate all selected projects before any writes. Recheck inputs and
   file changes under lock. Only execution starts tools.

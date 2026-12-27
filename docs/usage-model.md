@@ -10,8 +10,8 @@ run just the operation needed for the next edit.
 | --- | --- |
 | [Add an IP library](#add-a-custom-ip-library) | Declare the repository, then instantiate a specific core in the design. |
 | [Create or change a block diagram](#create-and-check-in-a-block-design) | Maintain a Tcl script by hand or export it from Vivado IP Integrator. Verify it with `make project`. |
-| [Inspect what Dutchman will do](#preview-work-or-generate-tcl) | Append `DRYRUN=1` to preview a command. `make tcl` writes the scripts. |
-| [Test a design](#simulate-and-test-a-design) | Run one case with `make sim` or a regression with `make test`. |
+| [Inspect what Dutchman will do](#preview-work-or-generate-tcl) | Append `DRYRUN=1` to preview a command. `make generate` writes the scripts. |
+| [Test a design](#simulate-and-test-a-design) | Run one case, a regression or all tests with `make test`. |
 | [Edit application code](#work-on-firmware-while-hardware-is-still-in-development) | `make sw` uses the existing platform handoff and never launches Vivado. |
 | [Resume from a checkpoint](#2-how-do-i-resume-a-build) | Run one stage using its local predecessor or supply `DCP=`. |
 | [Compare timing](#compare-two-builds) | Use separate build directories or worktrees and inspect `make status`. |
@@ -24,7 +24,7 @@ table below says so. For what the code does today see {doc}`getting-started`,
 | Area | Status at Phase 2 (complete) | Still proposed |
 | --- | --- | --- |
 | Hardware commands | `make project synth opt place phys_opt route bit hw` run guarded, verified stages. `make hw` always runs every enabled stage | Reusing current results and skipping stages (Phase 3) |
-| Preview and scripts | `DRYRUN=1` shows the stages or file changes and writes, locks and launches nothing. `make check GOAL=…`, `make tcl` and its alias `make generate` | Reuse decisions and offline status in previews |
+| Preview and scripts | `DRYRUN=1` shows the stages or file changes and writes, locks and launches nothing. `make generate` writes standalone scripts | Reuse decisions and offline status in previews |
 | Results and paths | One active result per stage: `synth/`, `opt/`, `place/`, `phys_opt/`, `route/`, `bit/`. Run-specific `scripts/<run-id>/` and `logs/<run-id>/`. A second root via `DUTCHMAN_BUILD_DIR` | `platform/`, `apps/`, `sim/` folders |
 | Obsolete settings | `ATTEMPT=`, `[attempts]` and `[quality]` are refused with migration guidance | None |
 | Timing and DRC | WNS and WHS are reported after route. Timing, route status and DRC reports are kept. Negative slack does not block the bitstream. Vivado's fatal DRCs fail it | Status display of slack and handoff provenance |
@@ -32,11 +32,11 @@ table below says so. For what the code does today see {doc}`getting-started`,
 | Cleanup | `make clean` removes only the owned output of the selected build root, with a preview | Per-stage cleanup selectors |
 | Make include | The space-safe include in the README works through `make -C` and `make -f` | Native Make runs from space-containing paths are not yet qualified |
 | Custom IP and block designs | Hand-written and exported BD scripts and packaged IP repositories qualified on Vivado 2026.2 | GUI copy-back of edited BDs, standalone `.xci` refresh |
-| `make status`, `make sim`, `make test`, `make sw`, `make all`, `XSA=` | Reserved. They print which phase brings them and exit | Everything about them below |
+| `make status`, `make test`, `make sw`, `make all`, `XSA=` | Planned (not registered in `dutchman.mk` yet so they do not override consumer recipes) | Everything about them below |
 | Evidence-based reuse | Each stage's result is recorded and a stage reads its predecessor only if the record is current | Content, hook and BD-referenced RTL tracking, the change matrix below, forced reroute reasons |
 
-Sections below that show `make status`, `make all`, `make sim`, `make test`,
-`make sw`, reuse decisions or output such as "0 Vivado launches" describe the
+Sections below that show `make status`, `make all`, `make test`, `make sw`,
+reuse decisions or output such as "0 Vivado launches" describe the
 proposal. Their command output is illustrative, not captured.
 
 ## Set up a consumer
@@ -259,26 +259,24 @@ and selectors, then remove `DRYRUN=1` to execute it. Make’s built-in
 `-n` only prints the Python invocation. Dutchman needs to run its Python
 dependency checks to explain which results it can reuse.
 
-`DRYRUN=1` is implemented for the current commands, including `clean`, `tcl`
+`DRYRUN=1` is implemented for the current commands, including `clean`, `generate`
 and the hardware stages. The `make hw DRYRUN=1` row below shows reuse
 decisions that are proposed: today it lists every enabled stage as a run.
 
 | Command | Writes scripts? | Launches Vivado? | What you get |
 | --- | --- | --- | --- |
 | `make hw DRYRUN=1` | No | No | The selected stages and any blockers, including a missing or invalid sourced Vivado installation. Reuse decisions are proposed |
-| `make tcl` | Yes | No | Readable scripts under `build/controller/scripts/`, including `project.tcl` |
+| `make generate` | Yes | No | Readable scripts under `build/controller/scripts/`, including `project.tcl` |
 | `make project` | Yes | Yes | Recreated Vivado project, BD products and early XSA for the controller |
 
-`make generate` is an alias for `make tcl`, and both are implemented. Neither preview nor script generation is a
-prerequisite for a build. Running `make tcl` never exports GUI edits back
-to `bd/system.tcl`.
+Neither preview nor script generation is a prerequisite for a build. Running
+`make generate` never exports GUI edits back to `bd/system.tcl`.
 
 ## Start from a fresh checkout
 
 ```sh
 git submodule update --init --recursive
 make list
-make check
 make all DRYRUN=1
 make all
 make all
@@ -290,7 +288,7 @@ controller  prj/controller/dutchman.toml  (default)
 blinky      prj/blinky/dutchman.toml
 
 $ make all DRYRUN=1
-controller    goal all
+controller    target all
 RUN   project                       no previous build
 RUN   synth → opt                   needs the new project
 RUN   place → route → bit           needs the new opt checkpoint
@@ -356,9 +354,9 @@ enter this simulation. Keep testbenches out of synthesis. A plain RTL test
 needs no board repository, BD, generated project, XSA, synthesis or Vitis.
 
 ```sh
-make sim SIM=counter TEST=wrap DRYRUN=1
-make sim SIM=counter TEST=wrap SEED=42
-make sim SIM=counter TEST=wrap SEED=42 WAVES=1
+make test SIM=counter TEST=wrap DRYRUN=1
+make test SIM=counter TEST=wrap SEED=42
+make test SIM=counter TEST=wrap SEED=42 WAVES=1
 make test SIM=counter REGRESSION=rollover             # two cases
 make test SIM=counter REGRESSION=control              # eight cases
 make test SIM=counter                                # all ten
@@ -373,7 +371,7 @@ $ make test SIM=counter REGRESSION=rollover
 PASS  counter/reset   seed 1
 FAIL  counter/wrap    seed 1   expected 0 after 255, observed 255
       build/controller/sim/counter/wrap/iverilog/1/run-0042/run.log
-      Replay with make sim PROJECT=controller SIM=counter SIMULATOR=iverilog TEST=wrap SEED=1 WAVES=1
+      Replay with make test PROJECT=controller SIM=counter SIMULATOR=iverilog TEST=wrap SEED=1 WAVES=1
 1 passed, 1 failed
 ```
 
@@ -413,7 +411,7 @@ smoke = ["gpio_write"]
 
 ```sh
 make project                 # only if the project is missing or stale
-make sim SIM=system TEST=gpio_write
+make test SIM=system TEST=gpio_write
 make test SIM=system REGRESSION=smoke
 make test                    # every case in both sets
 ```
@@ -430,14 +428,12 @@ when that combination is unsupported.
 
 ### Test and CI behavior
 
-* `make sim` runs one case. Omit a selector only when the choice is
-  unambiguous. Otherwise list valid sets and tests. Reject misspellings
-  before launching the simulator.
-* `make test` runs all declared cases in the selected project, or only one
-  set with `SIM=<name>`. Add `REGRESSION=<name>` to run only that list.
-  Require a set for a named list. Reject unknown lists, empty lists and
-  unregistered members before launch. Lists may overlap. A full set runs
-  each registered test once, including tests in no list.
+* `make test` runs all declared cases in the selected project, one set with
+  `SIM=<name>`, one case with `TEST=<name>` (plus optional `SEED=` / `WAVES=1`),
+  or a named list with `REGRESSION=<name>`. Require a set for a named list or
+  ambiguous test name. Reject unknown lists, empty lists and unregistered
+  members before launch. Lists may overlap. A full set runs each registered
+  test once, including tests in no list.
 * Always rerun requested tests. Reuse compiled
   libraries only when their inputs, simulator and version match. Continue
   independent cases after a failure, then summarize passes, failures and
@@ -854,16 +850,10 @@ can replace the corresponding DCP. Disabled `phys_opt` fails clearly.
 | Target | Contract |
 | --- | --- |
 | `make list` | Show discovered names, config paths, selection errors and the default. No vendor tools. |
-| `make check` | Validate the requested goal's inputs, configuration and tool availability. It may query versions. Never start a build. |
 | `make status` | Show stages, handoff origin, WNS/WHS, test verdicts, reasons and log locations offline. |
-| `make tcl` | Write standalone per-stage hardware Tcl under `scripts/` (run-specific `hw.tcl` drivers are generated only during single-session execution). Keep `make generate` as an alias. Run no vendor tools and preserve prior build evidence. |
-| `make sim` | Execute one test case, with optional seed and waveform capture. |
-| `make test` | Run a named regression, one set or all registered tests and return a combined verdict. |
+| `make generate` | Write standalone per-stage hardware Tcl under `scripts/` (run-specific `hw.tcl` drivers are generated only during single-session execution). Run no vendor tools and preserve prior build evidence. |
+| `make test` | Run one test case (`TEST=`, with optional `SEED=`/`WAVES=1`), a named regression (`REGRESSION=`), one set (`SIM=`) or all registered tests and return a combined verdict. |
 | `make clean` | Remove only verified Dutchman-owned output for selected projects in the chosen build root. Requires no tools or intact source dependencies. |
-
-`make check` defaults to `GOAL=all` and also accepts `hw`, `sw`, `sim`,
-`test` or an individual stage. Pass the same selectors as the corresponding
-run, including `DCP=`, `XSA=` and simulation selectors.
 
 **Dry runs.** For builds, individual stages, script generation, simulations,
 regressions and cleanup, `DRYRUN=1` passes `--dry-run` to Python. Apply
@@ -880,10 +870,10 @@ or simulators.
 
 Offline commands identify anything they cannot verify. Compare the tool
 pin and resolved executable identity without a process on a no-op. Probe
-versions only before invocation or during `make check`.
+versions only before invocation.
 
 Successful inspection exits zero even when status reports a failed stage.
-A blocked dry run, invalid request, failed check, rejected lock, unsafe clean
+A blocked dry run, invalid request, rejected lock, unsafe clean
 or failed build exits nonzero. Every tool failure prints the project, stage,
 log, generated script when applicable and a shell-safe replay command.
 Replay is diagnostic. Use the Make target to record a trusted result.

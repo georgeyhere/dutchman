@@ -891,7 +891,7 @@ class CliTests(TempConsumer):
         # sources; they must not overwrite scripts/project.tcl with unexpanded globs.
         cfg = MINIMAL.replace('"demo"', '"globber"').replace('"rtl/top.v"', '"rtl/*.v"')
         self.project("prj/globber", cfg, files=("rtl/top.v", "c/a.xdc"))
-        rc, _, err = self.main("tcl", "--project", "globber")
+        rc, _, err = self.main("generate", "--project", "globber")
         self.assertEqual(rc, 0, err)
         project_tcl = os.path.join(self.root, "build", "globber", "scripts", "project.tcl")
         with open(project_tcl, encoding="utf-8") as f:
@@ -932,20 +932,26 @@ class MakeTests(unittest.TestCase):
             self.assertIn("blinky", proc.stdout)
 
     def test_make_reports_errors_with_nonzero_exit(self):
-        proc = subprocess.run(["make", "-C", EXAMPLES, "status"], capture_output=True, text=True)
+        proc = subprocess.run(
+            ["make", "-C", EXAMPLES, "generate", "PROJECT=no_such_project"],
+            capture_output=True, text=True,
+        )
         self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("not available yet", proc.stderr)
+        self.assertIn("No project named 'no_such_project'", proc.stderr)
 
-    def test_make_does_not_override_consumer_sim_and_test_targets(self):
+    def test_make_does_not_override_unimplemented_consumer_targets(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, "Makefile").write_text(
                 f"include {REPO}/dutchman.mk\n"
                 "sim:\n\t@echo consumer-sim-ran\n"
-                "test:\n\t@echo consumer-test-ran\n",
+                "test:\n\t@echo consumer-test-ran\n"
+                "sw:\n\t@echo consumer-sw-ran\n"
+                "all:\n\t@echo consumer-all-ran\n"
+                "status:\n\t@echo consumer-status-ran\n",
                 encoding="utf-8",
             )
-            for target in ("sim", "test"):
+            for target in ("sim", "test", "sw", "all", "status"):
                 with self.subTest(target=target):
                     proc = subprocess.run(
                         ["make", "--no-print-directory", "-C", tmp, target],

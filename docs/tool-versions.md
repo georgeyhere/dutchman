@@ -4,8 +4,8 @@ A project pins its Vivado version in `[tools]`. Dutchman checks the sourced
 installation against that pin before running the tool. Vivado 2026.2 is the
 qualified release. A different pinned version can run when the installation
 matches it. Dutchman prints one warning to standard error per unqualified
-tool and version in an invocation, including for `make tcl`, `make check`
-and dry runs. Listing and cleaning operate independently of qualification.
+tool and version in an invocation, including for `make generate` and dry runs.
+Listing and cleaning operate independently of qualification.
 
 (finding-the-executable)=
 ## Finding the executable

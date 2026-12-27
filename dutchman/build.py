@@ -43,7 +43,7 @@ def build(command: BuildCommand, out: TextIO, environ: Mapping[str, str] | None 
                     print("  REMOVE   output" if files else "  NOTHING  output", file=out)
                     for path in files:
                         print(f"           remove:  {path}", file=out)
-            elif command.target == "tcl":
+            elif command.target == "generate":
                 generated = generate_all(VivadoPaths(command.build_root, project))
                 changed = [s for s in generated if differs(s.path, s.text)]
                 changed_scripts[project.name] = (generated, changed)
@@ -71,7 +71,7 @@ def build(command: BuildCommand, out: TextIO, environ: Mapping[str, str] | None 
     for project in command.projects:
         if command.target == "clean":
             _clean(command, project, removals[project.name], out)
-        elif command.target == "tcl":
+        elif command.target == "generate":
             generated, changed = changed_scripts[project.name]
             _write_tcl(command, project, generated, changed, out)
         else:

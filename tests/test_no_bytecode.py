@@ -66,7 +66,7 @@ class ColdPreviewTests(unittest.TestCase):
     def test_make_preview_writes_no_bytecode(self):
         before = self.snapshot()
         self.assertEqual([p for p in before if "__pycache__" in p], [])
-        for target in ("hw", "tcl", "clean"):
+        for target in ("hw", "generate", "clean"):
             with self.subTest(target=target):
                 proc = subprocess.run(["make", "--no-print-directory", "-C", self.consumer,
                                        target, "DRYRUN=1"], env=self.env, capture_output=True,
@@ -75,7 +75,7 @@ class ColdPreviewTests(unittest.TestCase):
 
     def test_direct_preview_writes_no_bytecode(self):
         before = self.snapshot()
-        for target in ("hw", "tcl", "clean"):
+        for target in ("hw", "generate", "clean"):
             with self.subTest(target=target):
                 proc = subprocess.run(
                     [sys.executable, os.path.join(self.dutchman, "dutchman.py"), target,

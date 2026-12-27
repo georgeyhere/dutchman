@@ -113,7 +113,7 @@ class VivadoPaths:
 
     def script(self, stage, external=False):
         """A stage's script. external: the variant that opens a DCP= checkpoint,
-        kept apart so `make tcl` and the standalone scripts are not affected."""
+        kept apart so `make generate` and the standalone scripts are not affected."""
         if external:
             return self.path("scripts", "dcp", f"{stage}.tcl")
         return self.path("scripts", f"{stage}.tcl")

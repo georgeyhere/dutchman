@@ -304,10 +304,9 @@ records, whose freshness still depends on their predecessors. On the
 zybo_demo projects the single session
 was 29 to 49% faster (Phase 1 baseline).
 
-`make tcl` (alias `generate`) writes changed standalone scripts under the
+`make generate` writes changed standalone scripts under the
 same lock without launching Vivado. `make list` discovers projects and
-reports manifest diagnostics. `make check` validates inputs for its goal
-without writing files. `make clean` checks the list of owned files again under
+reports manifest diagnostics. `make clean` checks the list of owned files again under
 the lock and refuses if the list has changed.
 
 ## What is deliberately not here yet
@@ -320,8 +319,7 @@ These are designed but not built:
 - **Status.** `make status` is Phase 3.
 - **Firmware.** `[platform]` and `[apps.*]` are validated, but `make sw` and
   Vitis runs are Phase 4.
-- **Simulation.** `make sim` and `make test` are reserved, with no backend
-  qualified.
+- **Simulation.** `make test` is planned, with no backend qualified.
 - **Gating on warnings or timing.** Dutchman reports slack and keeps the DRC
   report but applies no threshold. The PS7 DDR DQS critical warnings in the
   example are not gated.
