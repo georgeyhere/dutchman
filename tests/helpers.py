@@ -87,10 +87,10 @@ def record_success(layout, stage, content=b"product\n", upstream=None):
     upstream defaults to the predecessor's latest run id, when it has one.
     Returns the new result run id.
     """
-    from dutchman_core.artifacts.evidence import file_identity, store
-    from dutchman_core.artifacts.layout import required_products
-    from dutchman_core.artifacts.results import SUCCESS
-    from dutchman_core.artifacts.workspace import workspace_writer
+    from dutchman_core.shared.results import file_identity, store
+    from dutchman_core.vivado.paths import required_products
+    from dutchman_core.shared.results import SUCCESS
+    from dutchman_core.shared.build_directory import workspace_writer
     with workspace_writer(os.path.dirname(layout.root), layout.project):
         return _record(layout, stage, content, upstream, file_identity, store,
                        required_products, SUCCESS)
@@ -98,7 +98,8 @@ def record_success(layout, stage, content=b"product\n", upstream=None):
 
 def _record(layout, stage, content, upstream, file_identity, store, required_products, SUCCESS):
     if upstream is None:
-        pred = layout.predecessor(stage)
+        from dutchman_core.vivado.stages import previous_stage
+        pred = previous_stage(layout.project, stage)
         upstream = {}
         if pred is not None:
             latest = store(layout, pred).read().latest
@@ -120,7 +121,7 @@ def _record(layout, stage, content, upstream, file_identity, store, required_pro
 
 def record_chain(layout, last):
     """Current results for every enabled stage up to and including last."""
-    from dutchman_core.vivado.generate import stages_for
+    from dutchman_core.vivado.stages import stages_for
     ids = {}
     for stage in stages_for(layout.project):
         ids[stage] = record_success(layout, stage)

@@ -14,14 +14,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from dutchman_core.execution import cli, runner
-from dutchman_core.configuration.config import load_project
-from dutchman_core.artifacts.evidence import (CURRENT, FAILED_STATUS, MISSING, RUNNING_STATUS,
-                                             STALE, stage_status, store)
-from dutchman_core.artifacts.layout import Layout, required_products
-from dutchman_core.artifacts.results import FAILED, SUCCESS
-from dutchman_core.artifacts.workspace import ProjectLock
-from dutchman_core.execution.runner import session_progress
+from dutchman_core import cli
+from dutchman_core.vivado import run as runner
+from dutchman_core.shared.config import load_project
+from dutchman_core.vivado.result_checks import (CURRENT, FAILED_STATUS, MISSING, RUNNING_STATUS,
+                                             STALE, stage_status)
+from dutchman_core.vivado.paths import VivadoPaths, required_products
+from dutchman_core.shared.results import FAILED, SUCCESS, store
+from dutchman_core.shared.build_directory import ProjectLock
+from dutchman_core.vivado.run import session_progress
 
 from helpers import vendor_root
 from helpers import (EXAMPLES, FAKE_MARKERS, MINIMAL, REPO, TempConsumer, driver_sources,
@@ -65,7 +66,7 @@ class SessionCase(TempConsumer):
     def setUp(self):
         super().setUp()
         self.p = load_project(self.project())
-        self.layout = Layout(os.path.join(self.root, "build"), self.p)
+        self.layout = VivadoPaths(os.path.join(self.root, "build"), self.p)
         self.exe = os.path.join(self._tmp, "bin", "vivado")
         os.makedirs(os.path.dirname(self.exe))
         Path(self.exe).write_text(FAKE)
@@ -154,7 +155,7 @@ class ExplicitStageTests(SessionCase):
     def test_route_with_phys_opt_enabled_uses_the_phys_opt_result(self):
         self.p = load_project(self.project(config=MINIMAL + "[phys_opt]\n"
                                                             "enabled = true\n"))
-        self.layout = Layout(os.path.join(self.root, "build"), self.p)
+        self.layout = VivadoPaths(os.path.join(self.root, "build"), self.p)
         ids = record_chain(self.layout, "phys_opt")
         rc, out, err = self.main("route", touch=self.products("route"))
         self.assertEqual(rc, 0, out + err)
@@ -195,7 +196,7 @@ class ExplicitStageTests(SessionCase):
                  "interrupted rerun": (interrupted_place, RUNNING_STATUS, "interrupted"),
                  "upstream rerun": (opt_rerun, STALE, "has since been rerun"),
                  "no evidence": (unrecorded_place, MISSING, "no recorded result"),
-                 "corrupt evidence": (corrupt_place, STALE, "evidence is corrupt")}
+                 "corrupt evidence": (corrupt_place, STALE, "result record is corrupt")}
         for name, (spoil, status, reason) in cases.items():
             with self.subTest(name):
                 record_chain(self.layout, "bitstream")
@@ -377,6 +378,7 @@ class ExplicitStageTests(SessionCase):
         self.assertEqual(set(record["outputs"]),
                          {k for k, _ in required_products(self.layout, "route")})
         self.assertEqual(record["producer"]["executable"], self.exe)
+        self.assertNotIn("adapter", record["producer"])
         self.assertEqual(record["upstream_run_ids"], {"place": ids["place"]})
         for name in ("log", "driver", "script", "report_timing", "report_drc"):
             path = record["evidence_paths"][name]
@@ -496,7 +498,7 @@ class SingleSessionTests(SessionCase):
 
     def test_per_stage_sessions_share_a_run_folder_with_one_log_each(self):
         self.p = load_project(self.project(config=MINIMAL + '[build]\nhw_session = "per_stage"\n'))
-        self.layout = Layout(os.path.join(self.root, "build"), self.p)
+        self.layout = VivadoPaths(os.path.join(self.root, "build"), self.p)
         stages = ("project", "synth", "opt", "place", "route", "bitstream")
         rc, out, err = self.main("hw", touch=self.products(*stages))
         self.assertEqual(rc, 0, out + err)
@@ -542,7 +544,7 @@ class TimingReportingTests(SessionCase):
                 os.makedirs(root_dir, exist_ok=True)
                 cfg = MINIMAL + f'[build]\nhw_session = "{mode}"\n'
                 self.p = load_project(self.project(config=cfg))
-                self.layout = Layout(os.path.join(self.root, f"build-{mode}"), self.p)
+                self.layout = VivadoPaths(os.path.join(self.root, f"build-{mode}"), self.p)
                 open(self.calls, "w").close()
                 rc, out, err = self.main("hw", "--build-dir", os.path.join(self.root, f"build-{mode}"),
                                          touch=self.products(*stages), timing_report=rpt)
@@ -570,7 +572,7 @@ class TimingReportingTests(SessionCase):
                 cfg = MINIMAL + f'[build]\nhw_session = "{mode}"\n'
                 self.p = load_project(self.project(config=cfg))
                 build_dir = os.path.join(self.root, f"drc-{mode}")
-                self.layout = Layout(build_dir, self.p)
+                self.layout = VivadoPaths(build_dir, self.p)
                 open(self.calls, "w").close()
                 kw = dict(rc=1, stop_at="bitstream") if mode == "single" else dict(fail_driver="bitstream.tcl")
                 rc, out, err = self.main("hw", "--build-dir", build_dir,
@@ -612,7 +614,7 @@ class TargetRecordTests(SessionCase):
                     for dry in (("--dry-run",), ()):
                         rc, out, err = self.main(*form, *dry, touch=self.products(*stages))
                         self.assertEqual(rc, 2, out + err)
-                        self.assertIn(f"route evidence {store(self.layout, 'route').path} "
+                        self.assertIn(f"route result record {store(self.layout, 'route').path} "
                                       f"{self.SPOIL[kind][2]}", out + err)
                         self.assertIn("fresh build root", out + err)
                         self.assertEqual(self.snapshot(), before)
@@ -620,9 +622,8 @@ class TargetRecordTests(SessionCase):
                     os.remove(store(self.layout, "route").path)
 
     def test_runner_refuses_spoiled_records_before_any_write(self):
-        from dutchman_core.adapters import adapter_for
         from dutchman_core.vivado.generate import generate_all
-        from dutchman_core.artifacts.workspace import workspace_writer
+        from dutchman_core.shared.build_directory import workspace_writer
         for kind in self.SPOIL:
             with self.subTest(kind):
                 record_chain(self.layout, "bitstream")
@@ -630,10 +631,16 @@ class TargetRecordTests(SessionCase):
                 before = self.snapshot()
                 with workspace_writer(os.path.dirname(self.layout.root), self.p) as ws:
                     with self.assertRaisesRegex(runner.DutchmanError, "Nothing was run"):
-                        runner.run_vivado_session(self.layout, ws, "20261226-000000-abcdef",
-                                           generate_all(self.layout), chain=True,
-                                           vivado=self.exe, adapter=adapter_for("2026.2"),
-                                           mode="single", out=io.StringIO())
+                        runner.run_vivado_session(
+                            self.layout,
+                            ws,
+                            "20261226-000000-abcdef",
+                            generate_all(self.layout),
+                            chain=True,
+                            vivado=self.exe,
+                            mode="single",
+                            out=io.StringIO(),
+                        )
                 self.assertEqual(self.snapshot(), before)
                 self.assertEqual(self.vivado_calls(), [])
                 os.remove(store(self.layout, "route").path)
@@ -667,7 +674,7 @@ class TargetRecordTests(SessionCase):
 class PerStageCrashTests(SessionCase):
     def test_crash_after_route_dcp_in_per_stage_hw(self):
         self.p = load_project(self.project(config=MINIMAL + '[build]\nhw_session = "per_stage"\n'))
-        self.layout = Layout(os.path.join(self.root, "build"), self.p)
+        self.layout = VivadoPaths(os.path.join(self.root, "build"), self.p)
         prior = record_chain(self.layout, "bitstream")
         early = ("project", "synth", "opt", "place")
         rc, out, _ = self.main("hw", touch=self.products(*early) + [self.layout.checkpoint("route")],
@@ -724,8 +731,8 @@ class LockTests(SessionCase):
     def test_second_lock_fails_clearly(self):
         with ProjectLock(self.layout.lock, self.p.name):
             code = ("import sys; sys.path.insert(0, %r)\n"
-                    "from dutchman_core.artifacts.workspace import ProjectLock\n"
-                    "from dutchman_core.errors import DutchmanError\n"
+                    "from dutchman_core.shared.build_directory import ProjectLock\n"
+                    "from dutchman_core.shared.errors import DutchmanError\n"
                     "try:\n    ProjectLock(%r, 'demo').__enter__()\nexcept DutchmanError as e:\n"
                     "    print(e); sys.exit(3)\n") % (REPO, self.layout.lock)
             proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
@@ -777,13 +784,13 @@ class CliTests(TempConsumer):
         self.assertEqual(rc, 2)
         self.assertIn("Cannot find vivado 2026.2", err)
 
-    def install_fake(self):
-        exe = os.path.join(self.root, "x", "2026.2", "Vivado", "bin", "vivado")
+    def install_fake(self, version="2026.2"):
+        exe = os.path.join(self.root, "x", version, "Vivado", "bin", "vivado")
         os.makedirs(os.path.dirname(exe), exist_ok=True)
         with open(exe, "w") as f:
             f.write(FAKE)
         os.chmod(exe, 0o755)
-        self.vendor = vendor_root(exe)
+        self.vendor = vendor_root(exe, version)
 
     def calls_for_hw(self, project):
         self.install_fake()
@@ -824,10 +831,32 @@ class CliTests(TempConsumer):
         self.assertIn("make opt", err)
 
     def test_unqualified_version(self):
-        self.project("prj/c", MINIMAL.replace('"demo"', '"gamma"').replace("2026.2", "2019.1"))
-        rc, _, err = self.main("generate", "--project", "gamma")
-        self.assertEqual(rc, 2)
-        self.assertIn("not qualified", err)
+        self.project("prj/c", MINIMAL.replace('"demo"', '"gamma"').replace("2026.2", "2025.1"))
+        self.install_fake()
+        rc, _, err = self.main("project", "--project", "gamma")
+        self.assertEqual(rc, 2, err)
+        self.assertIn("requires 2025.1", err)
+        self.assertIn("2026.2", err)
+        build = Path(self.root) / "build"
+        self.assertFalse(build.exists())
+
+        self.install_fake("2025.1")
+        product = build / "gamma" / "project" / "gamma.xpr"
+        touch_list = self.write("touch.txt", str(product) + "\n")
+        env = {**os.environ, "XILINX_VIVADO": self.vendor, "FAKE_TOUCH": touch_list}
+        out = io.StringIO()
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            rc = cli.main(
+                ["project", "--project", "gamma", "--root", self.root],
+                out=out,
+                environ=env,
+            )
+        messages = out.getvalue() + err.getvalue()
+        self.assertEqual(rc, 0, messages)
+        self.assertIn("2025.1", messages)
+        self.assertIn("not qualified", messages)
+        self.assertTrue(product.is_file())
 
     def test_single_stage_run_preserves_expanded_project_tcl(self):
         # Single-stage operations load scoped configs with unvalidated project

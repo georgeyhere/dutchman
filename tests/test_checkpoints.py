@@ -17,15 +17,15 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from dutchman_core.execution import cli
-from dutchman_core.adapters import adapter_for
-from dutchman_core.artifacts.checkpoint import check_input
-from dutchman_core.configuration.config import load_project
-from dutchman_core.execution.ops import resolve_ops
-from dutchman_core.errors import ConfigError, DutchmanError
+from dutchman_core import cli, build
+from dutchman_core.vivado import build as vivado_build
+from dutchman_core.vivado.dcp import check_input
+from dutchman_core.shared.config import load_project
+from dutchman_core.build import plan_build
+from dutchman_core.shared.errors import ConfigError, DutchmanError
 from dutchman_core.vivado.generate import generate
-from dutchman_core.artifacts.layout import Layout
-from dutchman_core.execution.request import decode_request
+from dutchman_core.vivado.paths import VivadoPaths
+from dutchman_core.arguments import parse_command
 from helpers import MINIMAL, REPO, TempConsumer, driver_sources, fake_dcp
 from test_requests import RequestCase
 
@@ -172,8 +172,7 @@ class DcpInputTests(RequestCase):
         self.assert_unchanged(before, proc, ok=False, needle="disabled")
         with self.assertRaises(DutchmanError) as exc:
             p = load_project(os.path.join(self.root, "prj", "alpha", "dutchman.toml"))
-            check_input(path, p, os.path.join(self.root, "build"), "phys_opt",
-                        adapter_for("2026.2"))
+            check_input(path, p, os.path.join(self.root, "build"), "phys_opt")
         self.assertIn("requires [phys_opt] enabled = true", str(exc.exception))
 
     def test_dcp_inside_the_selected_workspace_is_rejected(self):
@@ -209,7 +208,7 @@ class DcpInputTests(RequestCase):
     def test_provenance_fields(self):
         baseline, opt = self.baseline_opt()
         explore = os.path.join(self._tmp, "roots", "explore")
-        request = decode_request("place", root=self.root, search=["prj/*"], project="alpha",
+        request = parse_command("place", root=self.root, search=["prj/*"], project="alpha",
                           build_dir=explore, selectors=[f"DCP={opt}"])
         pv = request.checkpoint.provenance
         digest = hashlib.sha256(Path(opt).read_bytes()).hexdigest()
@@ -224,7 +223,7 @@ class DcpInputTests(RequestCase):
         self.assertEqual(request.checkpoint.min_state, "unplaced")
         self.assertEqual(request.checkpoint.offline_part, "xc7z020clg400-1")
         outside = self.dcp(stage="opt")
-        request = decode_request("place", root=self.root, search=["prj/*"], project="alpha",
+        request = parse_command("place", root=self.root, search=["prj/*"], project="alpha",
                           build_dir=explore, selectors=[f"DCP={outside}"])
         pv = request.checkpoint.provenance
         self.assertEqual((pv.origin, pv.candidate_origin, pv.candidate_build_root,
@@ -234,7 +233,7 @@ class DcpInputTests(RequestCase):
         # A copy of a Dutchman checkpoint outside any workspace is external.
         unmarked = os.path.join(self._tmp, "loose", "alpha", "opt", "opt.dcp")
         fake_dcp(unmarked, stage="opt")
-        request = decode_request("place", root=self.root, search=["prj/*"], project="alpha",
+        request = parse_command("place", root=self.root, search=["prj/*"], project="alpha",
                           build_dir=explore, selectors=[f"DCP={unmarked}"])
         self.assertEqual(request.checkpoint.provenance.origin, "external")
         self.assertIsNone(request.checkpoint.provenance.candidate_origin)
@@ -250,7 +249,7 @@ class DcpInputTests(RequestCase):
         copied = os.path.join(other, "alpha", "place", "place.dcp")
         os.makedirs(os.path.dirname(copied))
         shutil.copyfile(source, copied)
-        request = decode_request("route", root=self.root, search=["prj/*"], project="alpha",
+        request = parse_command("route", root=self.root, search=["prj/*"], project="alpha",
                           selectors=[f"DCP={copied}"])
         pv = request.checkpoint.provenance
         self.assertEqual(pv.origin, "external")
@@ -305,9 +304,9 @@ class DcpInputTests(RequestCase):
                     FAKE_CALLS=self.calls_file)
 
     def decided(self, path, stage="place"):
-        request = decode_request(stage, root=self.root, search=["prj/*"], project="alpha",
+        request = parse_command(stage, root=self.root, search=["prj/*"], project="alpha",
                           selectors=[f"DCP={path}"])
-        ops = resolve_ops(request, self.environ())
+        ops = plan_build(request, self.environ())
         self.assertTrue(all(d.ok for d in ops))
         return request, ops
 
@@ -316,11 +315,11 @@ class DcpInputTests(RequestCase):
         request, ops = self.decided(path)
         fake_dcp(path, stage="route")  # same name, new content
         with self.assertRaises(DutchmanError) as exc:
-            cli.dispatch(request, ops, io.StringIO(), self.environ())
+            build.execute_build(request, ops, io.StringIO(), self.environ())
         self.assertIn("changed before the lock", str(exc.exception))
         fake_dcp(path, part="xc7z010clg400-1")
         with self.assertRaises(DutchmanError) as exc:
-            cli.dispatch(request, ops, io.StringIO(), self.environ())
+            build.execute_build(request, ops, io.StringIO(), self.environ())
         self.assertIn("refused before the lock", str(exc.exception))
         self.assertEqual(self.vivado_calls(), [])
         self.assertFalse(os.path.exists(self.build("alpha")))
@@ -350,7 +349,7 @@ class DcpInputTests(RequestCase):
         os.unlink(log)
         os.link(path, log)
         with self.assertRaises(DutchmanError) as exc:
-            cli.dispatch(request, ops, io.StringIO(), self.environ())
+            build.execute_build(request, ops, io.StringIO(), self.environ())
         self.assertIn("(a hard link)", str(exc.exception))
         self.assertEqual(self.vivado_calls(), [])
         # An unrelated hard link outside the workspace is accepted.
@@ -367,8 +366,18 @@ class DcpInputTests(RequestCase):
         placed.write_bytes(b"old placement\n")
         return placed
 
+    def patch_execution_generator(self, replacement):
+        # Planning also generates scripts. Inject the race only during execution.
+        run_stages = vivado_build.run_stages
+
+        def run_with_swap(*args, **kwargs):
+            with mock.patch.object(vivado_build, "generate", replacement):
+                return run_stages(*args, **kwargs)
+
+        return mock.patch.object(vivado_build, "run_stages", run_with_swap)
+
     def test_dcp_swapped_after_the_locked_check_is_refused_before_launch(self):
-        real_recheck, real_generate = cli._recheck, cli.generate
+        real_recheck, real_generate = build._recheck, vivado_build.generate
         placed = self.owned_with_sentinels()
         for name in ("_recheck", "generate"):
             with self.subTest(swapped_during=name):
@@ -382,9 +391,14 @@ class DcpInputTests(RequestCase):
                         return res
                     return wrapper
                 target = swap_then(real_recheck if name == "_recheck" else real_generate)
-                with mock.patch.object(cli, name, target):
+                patch = (
+                    mock.patch.object(build, name, target)
+                    if name == "_recheck"
+                    else self.patch_execution_generator(target)
+                )
+                with patch:
                     with self.assertRaises(DutchmanError) as exc:
-                        cli.dispatch(request, ops, io.StringIO(), self.environ())
+                        build.execute_build(request, ops, io.StringIO(), self.environ())
                 when = ("after the locked check" if name == "_recheck"
                         else "before the stage started")
                 self.assertIn(f"changed {when}", str(exc.exception))
@@ -397,16 +411,16 @@ class DcpInputTests(RequestCase):
         path = self.dcp("swap new.dcp", stage="opt")
         request, ops = self.decided(path)
         self.assertFalse(os.path.exists(self.build("alpha")))
-        real_generate = cli.generate
+        real_generate = vivado_build.generate
 
         def swap_during_generate(*a, **kw):
             sc = real_generate(*a, **kw)
             fake_dcp(path, stage="route")
             return sc
 
-        with mock.patch.object(cli, "generate", swap_during_generate):
+        with self.patch_execution_generator(swap_during_generate):
             with self.assertRaises(DutchmanError) as exc:
-                cli.dispatch(request, ops, io.StringIO(), self.environ())
+                build.execute_build(request, ops, io.StringIO(), self.environ())
         self.assertIn("changed before the stage started", str(exc.exception))
         self.assertFalse(os.path.exists(self.build("alpha")))
 
@@ -417,7 +431,7 @@ class DcpInputTests(RequestCase):
         project_tcl.write_text("# standalone sentinel\n", encoding="utf-8")
         path = self.dcp("external.dcp", stage="opt")
         request, ops = self.decided(path)
-        cli.dispatch(request, ops, io.StringIO(), self.environ())
+        build.execute_build(request, ops, io.StringIO(), self.environ())
         self.assertEqual(project_tcl.read_text(encoding="utf-8"), "# standalone sentinel\n")
         self.assertTrue(Path(self.build("alpha"), "scripts", "dcp", "place.tcl").is_file())
 
@@ -425,7 +439,7 @@ class DcpInputTests(RequestCase):
         path = self.dcp(stage="opt")
         request, ops = self.decided(path)
         self.assertFalse(os.path.exists(os.path.join(self.root, "build")))
-        real_writer = cli.workspace_writer
+        real_writer = build.workspace_writer
         created = []
 
         def swap_while_waiting(*a, **kw):
@@ -441,9 +455,9 @@ class DcpInputTests(RequestCase):
                 def __exit__(self, *exc):
                     return gen.__exit__(*exc)
             return Wrapped()
-        with mock.patch.object(cli, "workspace_writer", swap_while_waiting):
+        with mock.patch.object(build, "workspace_writer", swap_while_waiting):
             with self.assertRaises(DutchmanError) as exc:
-                cli.dispatch(request, ops, io.StringIO(), self.environ())
+                build.execute_build(request, ops, io.StringIO(), self.environ())
         self.assertIn("Refused under the lock", str(exc.exception))
         self.assertEqual(created, [True])  # the writer had created and marked it
         self.assertFalse(os.path.exists(self.build("alpha")))
@@ -470,12 +484,11 @@ class NativeGuardTests(TempConsumer):
     def setUp(self):
         super().setUp()
         self.p = load_project(self.project(config=MINIMAL + PHYS_OPT_ON))
-        self.layout = Layout(os.path.join(self.root, "build"), self.p)
+        self.layout = VivadoPaths(os.path.join(self.root, "build"), self.p)
 
     def run_guard(self, stage, dcp_stage, part="xc7z020clg400-1", placed="0", routed="0"):
         dcp = fake_dcp(os.path.join(self.root, "in put", f"{dcp_stage}.dcp"), stage=dcp_stage)
-        checkpoint = check_input(dcp, self.p, os.path.join(self.root, "build"), stage,
-                                 adapter_for("2026.2"))
+        checkpoint = check_input(dcp, self.p, os.path.join(self.root, "build"), stage)
         sc = generate(self.layout, stage, checkpoint)
         self.assertEqual(sc.path, self.layout.script(stage, external=True))
         self.assertEqual(sc.inputs, (dcp,))

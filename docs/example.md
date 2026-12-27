@@ -63,7 +63,7 @@ make -C examples/zybo_demo generate PROJECT=all
 
 # needs Vivado 2026.2 (see Getting started for setup.env)
 make -C examples/zybo_demo check GOAL=hw          # validate inputs and tools only
-make -C examples/zybo_demo hw DRYRUN=1            # preview the ops, change nothing
+make -C examples/zybo_demo hw DRYRUN=1            # preview the plan, change nothing
 make -C examples/zybo_demo hw                     # blinky, the default
 make -C examples/zybo_demo hw PROJECT=ps_gpio
 # A second set of results needs its own build root (ATTEMPT= is refused):

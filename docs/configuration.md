@@ -6,7 +6,7 @@ expected. Every problem in every config is reported together before any tool
 starts: unknown keys (with a "did you mean" hint), wrong types, missing files,
 patterns that match nothing, and unsupported extensions.
 
-The schema lives in `dutchman_core/configuration/config.py`. If this page and the code ever
+The schema lives in `dutchman_core/shared/config.py`. If this page and the code ever
 disagree, the code is right.
 
 ## Top level
@@ -20,7 +20,7 @@ disagree, the code is right.
 
 | Key | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `vivado` | string | yes | Vivado version, such as `"2026.2"`. Must have an adapter. |
+| `vivado` | string | yes | Vivado version, such as `"2026.2"`. The sourced installation must match. Unqualified versions generate a warning. |
 | `vitis` | string | no | Vitis version, for the firmware flow |
 
 ## `[device]`
@@ -63,7 +63,7 @@ Either way, the script must create at least one block design.
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `jobs` | integer ≥ 1 | 4 | `launch_runs -jobs`, and `general.maxThreads` clamped by the adapter |
+| `jobs` | integer ≥ 1 | 4 | `launch_runs -jobs`, and `general.maxThreads` clamped to 1–8 |
 | `hw_session` | `"single"` or `"per_stage"` | `"single"` | How `make hw` runs the stages: in one Vivado session through a run-specific `hw.tcl` driver, or each in its own fresh Vivado. Single-stage targets always use a fresh process. See {doc}`stages`. |
 
 ## Step tables and hooks

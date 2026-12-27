@@ -11,13 +11,12 @@ import sys
 import time
 from unittest import mock
 
-from dutchman_core.adapters import adapter_for
-from dutchman_core.configuration.config import load_project
-from dutchman_core.errors import DutchmanError
-from dutchman_core.artifacts.layout import Layout
+from dutchman_core.shared.config import load_project
+from dutchman_core.shared.errors import DutchmanError
+from dutchman_core.vivado.paths import VivadoPaths
 from dutchman_core.vivado.generate import StageScript
-from dutchman_core.execution.runner import begin_run, run_vivado_session
-from dutchman_core.artifacts.workspace import (ABSENT, EMPTY, LOCK, MARKER, OWNED, ProjectLock,
+from dutchman_core.vivado.run import begin_run, run_vivado_session
+from dutchman_core.shared.build_directory import (ABSENT, EMPTY, LOCK, MARKER, OWNED, ProjectLock,
                                               _inside, clean_workspace, inspect_workspace,
                                               owned_path, remove_owned, workspace_writer)
 from helpers import FAKE_MARKERS, MINIMAL, REPO, TempConsumer
@@ -25,9 +24,9 @@ from helpers import FAKE_MARKERS, MINIMAL, REPO, TempConsumer
 HOLDER = """\
 import sys, time, os
 sys.path.insert(0, {repo!r})
-from dutchman_core.configuration.config import load_project
-from dutchman_core.artifacts.workspace import workspace_writer
-from dutchman_core.errors import DutchmanError
+from dutchman_core.shared.config import load_project
+from dutchman_core.shared.build_directory import workspace_writer
+from dutchman_core.shared.errors import DutchmanError
 config, build, ready, release = sys.argv[1:5]
 try:
     with workspace_writer(build, load_project(config)) as ws:
@@ -397,16 +396,24 @@ class RemovalTests(GuardBase):
 
     def test_run_session_checks_every_output_before_removing_any(self):
         ws = self.populate()
-        layout = Layout(str(self.build), self.p)
+        layout = VivadoPaths(str(self.build), self.p)
         inside = self.ws_dir / "synth" / "synth.dcp"
         self.write("build/demo/synth/synth.dcp", "dcp\n")
         outside = self.fixture / "outside.dcp"
         outside.write_text("foreign sentinel\n")
         script = StageScript("synth", layout.script("synth"), "", (), (str(inside), str(outside)))
         self.assert_refused_unchanged(
-            lambda: run_vivado_session(layout, ws, "20261226-000000-abcdef", [script], chain=False,
-                                vivado="vivado", adapter=None, mode="explicit"),
-            "outside workspace")
+            lambda: run_vivado_session(
+                layout,
+                ws,
+                "20261226-000000-abcdef",
+                [script],
+                chain=False,
+                vivado="vivado",
+                mode="explicit",
+            ),
+            "outside workspace",
+        )
 
 
 # A fake vivado that copies its driver's markers to its -log and writes FAKE_TOUCH.
@@ -431,7 +438,7 @@ class ReviewRegressionTests(GuardBase):
         exe.parent.mkdir()
         exe.write_text(FAKE)
         exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
-        layout = Layout(str(alias), self.p)
+        layout = VivadoPaths(str(alias), self.p)
         with workspace_writer(alias, self.p) as ws:
             self.assertEqual(layout.root, ws.root)
             out = layout.checkpoint("opt")
@@ -440,10 +447,17 @@ class ReviewRegressionTests(GuardBase):
             script = StageScript("opt", layout.script("opt"), "", (), (out,))
             Path(script.path).parent.mkdir(parents=True)
             Path(script.path).touch()
-            result = run_vivado_session(layout, ws, begin_run(layout, ws), [script], chain=False,
-                                 vivado=str(exe), adapter=adapter_for("2026.2"),
-                                 mode="explicit", out=io.StringIO(),
-                                 environ=dict(os.environ, FAKE_TOUCH=f"{out} {reports}"))
+            result = run_vivado_session(
+                layout,
+                ws,
+                begin_run(layout, ws),
+                [script],
+                chain=False,
+                vivado=str(exe),
+                mode="explicit",
+                out=io.StringIO(),
+                environ=dict(os.environ, FAKE_TOUCH=f"{out} {reports}"),
+            )
         self.assertTrue(result.ok, result)
         self.assertEqual((real / "demo" / "opt" / "opt.dcp").read_bytes(), b"new\n")
 

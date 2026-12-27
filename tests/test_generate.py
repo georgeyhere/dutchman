@@ -4,11 +4,12 @@ import subprocess
 import sys
 import unittest
 
-from dutchman_core.configuration.config import load_project
-from dutchman_core.vivado.generate import (CHAIN_VAR, _BANNER_WIDTH, _Script, _section_banner,
-                                           generate, generate_all, generate_driver, marker,
-                                           stages_for, write_scripts)
-from dutchman_core.artifacts.layout import Layout, required_products
+from dutchman_core.shared.config import load_project
+from dutchman_core.vivado.generate import (generate, generate_all, generate_driver, marker,
+                                           write_scripts)
+from dutchman_core.vivado.stages import stages_for
+from dutchman_core.vivado.paths import VivadoPaths, required_products
+from dutchman_core.vivado.script import CHAIN_VAR, Script, _BANNER_WIDTH, _section_banner
 from dutchman_core.vivado.tcl import quote
 
 from helpers import EXAMPLES, MINIMAL, REPO, TempConsumer
@@ -45,7 +46,7 @@ class GenerateTests(TempConsumer):
         path = self.project(config=FULL, files=("rtl/top.v", "c/a.xdc", "bd/system.tcl",
                                                 "hooks/pre place.tcl", "hooks/post.tcl"))
         self.p = load_project(path)
-        self.layout = Layout(os.path.join(self.root, "build"), self.p)
+        self.layout = VivadoPaths(os.path.join(self.root, "build"), self.p)
 
     def text(self, stage):
         return generate(self.layout, stage).text
@@ -81,7 +82,7 @@ class GenerateTests(TempConsumer):
 
     def test_deterministic(self):
         a = [s.text for s in generate_all(self.layout)]
-        b = [s.text for s in generate_all(Layout(os.path.join(self.root, "build"), self.p))]
+        b = [s.text for s in generate_all(VivadoPaths(os.path.join(self.root, "build"), self.p))]
         self.assertEqual(a, b)
 
     def test_write_only_touches_changed_files(self):
@@ -100,11 +101,11 @@ class GenerateTests(TempConsumer):
         rule = "#" * _BANNER_WIDTH
         self.assertEqual(
             _section_banner("Hook point bitstream.pre: no hooks declared",
-                            "dutchman_core.vivado.generate._Script.hooks"),
+                            "dutchman_core.vivado.script.Script.hooks"),
             [
                 rule,
                 "# Hook point bitstream.pre: no hooks declared",
-                "# Generator: dutchman_core.vivado.generate._Script.hooks",
+                "# Generator: dutchman_core.vivado.script.Script.hooks",
                 rule,
             ],
         )
@@ -112,6 +113,7 @@ class GenerateTests(TempConsumer):
             text = self.text(stage)
             lines = text.splitlines()
             self.assertTrue(text.startswith(f"# Dutchman stage: {stage}"))
+            self.assertIn(f"# Generator: dutchman_core.vivado.{stage}.stage_{stage}", lines)
             self.assertIn("# Rerun by hand from any folder:", text)
             command = next(line[4:] for line in text.splitlines()
                            if line.startswith("#   vivado "))
@@ -126,8 +128,10 @@ class GenerateTests(TempConsumer):
             for start, end in zip(rule_indices[0::2], rule_indices[1::2]):
                 self.assertEqual(end - start, 3, (stage, lines[start:end + 1]))
                 self.assertTrue(lines[start + 1].startswith("# "), stage)
-                self.assertTrue(
-                    lines[start + 2].startswith("# Generator: dutchman_core.vivado.generate."), stage)
+                self.assertTrue(lines[start + 2].startswith((
+                    f"# Generator: dutchman_core.vivado.{stage}.stage_{stage}",
+                    "# Generator: dutchman_core.vivado.script.",
+                )), stage)
                 # No line numbers or machine paths in generator traceability comments.
                 self.assertNotIn(":", lines[start + 2].removeprefix("# Generator: "), stage)
                 self.assertNotIn(os.sep, lines[start + 2], stage)
@@ -141,9 +145,9 @@ class GenerateTests(TempConsumer):
 
     def test_section_banner_emits_only_comment_lines_for_legal_edge_cases(self):
         cases = (
-            ("Setup", "dutchman_core.vivado.generate._Script.__init__"),
+            ("Setup", "dutchman_core.vivado.script.Script.__init__"),
             ("", "dutchman_core.vivado.generate.test"),
-            ("Hook [a] $b {c} \"d\" ; #e", "dutchman_core.vivado.generate._Script.hooks"),
+            ("Hook [a] $b {c} \"d\" ; #e", "dutchman_core.vivado.script.Script.hooks"),
             ("Internal\\slash keeps going", "dutchman_core.vivado.generate.test"),
             ("Spaces   and\ttabs", "dutchman_core.vivado.generate.test"),
         )
@@ -164,10 +168,10 @@ class GenerateTests(TempConsumer):
                       "generator": "dutchman_core.vivado.generate.test"}
             kwargs[field] = bad
             with self.assertRaises(ValueError):
-                _Script(self.layout, **kwargs)
-        bad_layout = Layout(os.path.join(self.root, "bad\nbuild"), self.p)
+                Script(self.layout, **kwargs)
+        bad_layout = VivadoPaths(os.path.join(self.root, "bad\nbuild"), self.p)
         with self.assertRaises(ValueError):
-            _Script(bad_layout, "opt", "summary", "dutchman_core.vivado.generate.test")
+            Script(bad_layout, "opt", "summary", "dutchman_core.vivado.generate.test")
         with self.assertRaises(ValueError):
             generate_driver(self.layout, "run\nid", [generate(self.layout, "opt")], chain=False)
 
@@ -212,7 +216,7 @@ class GenerateTests(TempConsumer):
         lines = self.text("bitstream").splitlines()
         idx = lines.index("# Hook point bitstream.pre: no hooks declared")
         self.assertEqual(lines[idx - 1], rule)
-        self.assertEqual(lines[idx + 1], "# Generator: dutchman_core.vivado.generate._Script.hooks")
+        self.assertEqual(lines[idx + 1], "# Generator: dutchman_core.vivado.script.Script.hooks")
         self.assertEqual(lines[idx + 2], rule)
 
     def test_route_reads_phys_opt_when_enabled(self):
@@ -270,7 +274,7 @@ class GenerateTests(TempConsumer):
 
     def test_plain_rtl_project_has_no_xsa(self):
         p = load_project(self.project(config=MINIMAL, files=()))
-        layout = Layout(os.path.join(self.root, "plain"), p)
+        layout = VivadoPaths(os.path.join(self.root, "plain"), p)
         self.assertEqual([k for k, _ in required_products(layout, "project")], ["project"])
         self.assertEqual([k for k, _ in required_products(layout, "bitstream")], ["bitstream"])
         for stage in ("project", "bitstream"):
@@ -343,8 +347,10 @@ class GenerateTests(TempConsumer):
         self.assertEqual(generate(L, "bitstream").inputs, (L.checkpoint("route"),))
         cfg = FULL.replace("enabled = true", "enabled = false")
         p = load_project(self.project(config=cfg, files=()))
-        off = Layout(os.path.join(self.root, "nophys"), p)
+        off = VivadoPaths(os.path.join(self.root, "nophys"), p)
         self.assertNotIn("phys_opt", stages_for(p))
+        # Disabling phys_opt in hw still permits an explicit make phys_opt.
+        self.assertEqual(generate(off, "phys_opt").inputs, (off.checkpoint("place"),))
         self.assertEqual(generate(off, "route").inputs, (off.checkpoint("place"),))
         self.assertNotIn(os.path.join("phys_opt", ""), generate(off, "route").text)
         self.assertFalse(any("phys_opt" in o for sc in generate_all(off) for o in sc.outputs))
@@ -389,7 +395,7 @@ class GenerateTests(TempConsumer):
         self.assertNotIn("hw", [s.stage for s in generate_all(self.layout)])
         cfg = FULL + "[build]\nhw_session = \"per_stage\"\n"
         p = load_project(self.project(config=cfg, files=()))
-        stages = [s.stage for s in generate_all(Layout(os.path.join(self.root, "build"), p))]
+        stages = [s.stage for s in generate_all(VivadoPaths(os.path.join(self.root, "build"), p))]
         self.assertNotIn("hw", stages)
 
     @unittest.skipUnless(TCLSH, "tclsh not installed")
@@ -465,8 +471,8 @@ class ExampleScriptsTests(unittest.TestCase):
             if name == "ps_gpio" and not os.path.isdir(os.path.join(EXAMPLES, "deps", "vivado-boards")):
                 continue  # needs the Digilent board files checked out
             p = load_project(cfg)
-            first = [s.text for s in generate_all(Layout("/b", p))]
-            second = [s.text for s in generate_all(Layout("/b", p))]
+            first = [s.text for s in generate_all(VivadoPaths("/b", p))]
+            second = [s.text for s in generate_all(VivadoPaths("/b", p))]
             self.assertEqual(first, second)
             for text in first:
                 self.assertTrue(text.startswith(("# Dutchman stage:", "# Dutchman: make hw")))
@@ -480,7 +486,7 @@ if __name__ == "__main__":
 class ReferenceTclTests(unittest.TestCase):
     def test_blinky_reference_tcl_matches_generated_output(self):
         p = load_project(os.path.join(EXAMPLES, "blinky", "dutchman.toml"))
-        layout = Layout(os.path.join(EXAMPLES, "build"), p)
+        layout = VivadoPaths(os.path.join(EXAMPLES, "build"), p)
         ref_dir = os.path.join(EXAMPLES, "reference-tcl", "blinky")
         for sc in generate_all(layout):
             rel = os.path.relpath(sc.path, os.path.join(layout.root, "scripts"))

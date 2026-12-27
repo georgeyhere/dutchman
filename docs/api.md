@@ -3,62 +3,87 @@
 Generated from the docstrings. The {doc}`modules` page explains how these fit
 together.
 
-## `dutchman_core.execution.cli`
+## `dutchman_core.cli`
 
 ```{eval-rst}
-.. automodule:: dutchman_core.execution.cli
+.. automodule:: dutchman_core.cli
    :members: main
 ```
 
-## `dutchman_core.configuration.discovery`
+## `dutchman_core.shared.projects`
 
 ```{eval-rst}
-.. automodule:: dutchman_core.configuration.discovery
+.. automodule:: dutchman_core.shared.projects
 ```
 
-## `dutchman_core.configuration.config`
+## `dutchman_core.shared.config`
 
 ```{eval-rst}
-.. automodule:: dutchman_core.configuration.config
+.. automodule:: dutchman_core.shared.config
    :members: load_project, Project, Step, Hooks, BlockDesign, Platform, App
 ```
 
-## `dutchman_core.execution.request` and `dutchman_core.execution.ops`
+## `dutchman_core.arguments` and `dutchman_core.build`
 
 ```{eval-rst}
-.. automodule:: dutchman_core.execution.request
-   :members: Request, decode_request
+.. automodule:: dutchman_core.arguments
+   :members: BuildCommand, parse_command
 
-.. automodule:: dutchman_core.execution.ops
-   :members: Op, resolve_ops, resolve_project_ops, display_ops
+.. automodule:: dutchman_core.build
+   :members: plan_build, plan_project, show_plan, execute_build
+
+.. automodule:: dutchman_core.shared.build_steps
+   :members: BuildStep
 ```
 
-## `dutchman_core.adapters`
+## `dutchman_core.shared.build_directory` and `dutchman_core.shared.results`
 
 ```{eval-rst}
-.. automodule:: dutchman_core.adapters
-   :members: adapter_for, resolve_executable
+.. automodule:: dutchman_core.shared.build_directory
+   :members: inspect_workspace, workspace_writer, clean_workspace
 
-.. autoclass:: dutchman_core.adapters.base.ToolAdapter
-   :members:
-
-.. autoclass:: dutchman_core.adapters.v2026_2.Adapter2026_2
-   :members:
+.. automodule:: dutchman_core.shared.results
+   :members: ResultStore, store
 ```
 
-## `dutchman_core.artifacts.layout`
+## Vendor installation and reports
 
 ```{eval-rst}
-.. automodule:: dutchman_core.artifacts.layout
-   :members: Layout
+.. automodule:: dutchman_core.vivado.installation
+   :members: resolve_executable, warn_unqualified
+
+.. automodule:: dutchman_core.vivado.reports
+   :members: parse_timing_summary
+```
+
+## `dutchman_core.vivado.build` and `dutchman_core.vivado.result_checks`
+
+```{eval-rst}
+.. automodule:: dutchman_core.vivado.build
+   :members: plan, write_tcl, run_stages
+
+.. automodule:: dutchman_core.vivado.result_checks
+   :members: Status, stage_status
+```
+
+## `dutchman_core.vivado.paths`
+
+```{eval-rst}
+.. automodule:: dutchman_core.vivado.paths
+   :members: VivadoPaths
 ```
 
 ## `dutchman_core.vivado.generate`
 
 ```{eval-rst}
 .. automodule:: dutchman_core.vivado.generate
-   :members: StageScript, generate, generate_all, generate_driver, stages_for, write_scripts,
-             stage_project, stage_synth, stage_checkpoint_step, stage_bitstream
+   :members: generate, generate_all, generate_driver, write_scripts
+
+.. automodule:: dutchman_core.vivado.stages
+   :members: stages_for, previous_stage
+
+.. automodule:: dutchman_core.vivado.script
+   :members: StageScript
 ```
 
 ## `dutchman_core.vivado.tcl`
@@ -67,15 +92,15 @@ together.
 .. automodule:: dutchman_core.vivado.tcl
 ```
 
-## `dutchman_core.execution.runner`
+## `dutchman_core.vivado.run`
 
 ```{eval-rst}
-.. automodule:: dutchman_core.execution.runner
+.. automodule:: dutchman_core.vivado.run
    :members: run_vivado_session, session_progress, replay_command, SessionResult
 ```
 
-## `dutchman_core.errors`
+## `dutchman_core.shared.errors`
 
 ```{eval-rst}
-.. automodule:: dutchman_core.errors
+.. automodule:: dutchman_core.shared.errors
 ```

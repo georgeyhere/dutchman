@@ -1,6 +1,6 @@
 """Phase 2E: request resolution, guarded writers and dry runs through real Make.
 
-Every command resolves one Request (command, projects, build root, explicit
+Every command resolves one BuildCommand (command, projects, build root, explicit
 inputs, simulation selectors, dry-run) before anything is written. These
 tests drive dutchman.mk with a recording Python and a fake Vivado, under a
 consumer path with spaces, and check that refusals and previews leave the
@@ -13,12 +13,12 @@ import sys
 import unittest
 from pathlib import Path
 
-from dutchman_core.execution import cli
-from dutchman_core.execution.ops import resolve_ops
-from dutchman_core.errors import DutchmanError
-from dutchman_core.execution.request import OBSOLETE, decode_request
-from dutchman_core.configuration.config import load_project
-from dutchman_core.artifacts.layout import Layout
+from dutchman_core import cli, build
+from dutchman_core.build import plan_build
+from dutchman_core.shared.errors import DutchmanError
+from dutchman_core.arguments import OBSOLETE, parse_command
+from dutchman_core.shared.config import load_project
+from dutchman_core.vivado.paths import VivadoPaths
 from helpers import vendor_root
 from helpers import MINIMAL, TempConsumer, driver_sources, fake_dcp, record_chain
 from test_consumer_commands import ConsumerCmdBase
@@ -83,11 +83,37 @@ class RequestCase(ConsumerCmdBase):
         proc = self.make("tcl", f"PROJECT={project}")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         # Recorded results through opt, so an explicit place previews as runnable.
-        layout = Layout(os.path.join(self.root, "build"),
+        layout = VivadoPaths(os.path.join(self.root, "build"),
                         load_project(os.path.join(self.root, "prj", project, "dutchman.toml")))
         record_chain(layout, "opt")
         sentinel = os.path.join(self.build(project), "opt", "opt.dcp")
         return sentinel
+
+
+class ToolVersionTests(RequestCase):
+    def setUp(self):
+        super().setUp()
+        for name in ("alpha", "beta"):
+            self.project(name, config=self.manifest(name).replace("2026.2", "2025.1"))
+
+    def test_unqualified_preview_and_check_warn_once_without_launching(self):
+        vendor_root(self.fake_vivado, "2025.1")
+        before = self.snapshot()
+        for args in (("hw", "DRYRUN=1"), ("check", "GOAL=hw")):
+            with self.subTest(args=args):
+                proc = self.make(*args, "PROJECT=all")
+                self.assert_unchanged(before, proc, ok=True)
+                self.assertEqual(proc.stderr.count("Vivado 2025.1 is not qualified"), 1)
+                self.assertNotIn("warning:", proc.stdout)
+
+    def test_tcl_warns_without_installation_but_list_and_clean_do_not(self):
+        env = {"XILINX_VIVADO": ""}
+        for target in ("list", "tcl", "clean"):
+            with self.subTest(target=target):
+                proc = self.make(target, "PROJECT=all", env=env)
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertEqual(proc.stderr.count("not qualified"), int(target == "tcl"))
+        self.assertEqual(self.vivado_calls(), [])
 
 
 class ObsoleteSelectorTests(RequestCase):
@@ -114,10 +140,10 @@ class ObsoleteSelectorTests(RequestCase):
 
     def test_unknown_selector_and_obsolete_selector_via_cli(self):
         with self.assertRaises(DutchmanError) as exc:
-            decode_request("clean", root=self.root, selectors=["ATTEMPT=x"])
+            parse_command("clean", root=self.root, selectors=["ATTEMPT=x"])
         self.assertEqual(str(exc.exception), OBSOLETE["ATTEMPT"])
         with self.assertRaises(DutchmanError) as exc:
-            decode_request("hw", root=self.root, selectors=["BOGUS=1"])
+            parse_command("hw", root=self.root, selectors=["BOGUS=1"])
         self.assertIn("Unknown selector BOGUS=", str(exc.exception))
 
 
@@ -194,7 +220,7 @@ class ExplicitInputTests(RequestCase):
 
     def test_xsa_resolves_from_caller_folder(self):
         Path(self.caller, "hw.xsa").write_bytes(b"xsa\n")
-        request = decode_request("check", root=self.root, caller_dir=self.caller, default_project="alpha",
+        request = parse_command("check", root=self.root, caller_dir=self.caller, default_project="alpha",
                           selectors=["GOAL=sw", "XSA=hw.xsa"], discover=False)
         self.assertEqual(request.xsa, os.path.join(self.caller, "hw.xsa"))
 
@@ -354,20 +380,20 @@ class GuardedWriterTests(TempConsumer):
                         "PATH": os.defpath}
 
     def request(self, command, **kw):
-        return decode_request(command, root=self.root, project="alpha", **kw)
+        return parse_command(command, root=self.root, project="alpha", **kw)
 
     def test_input_removed_after_planning_refuses_without_running(self):
         opt = os.path.join(self.root, "build", "alpha", "opt", "opt.dcp")
         self.assertEqual(cli.main(["tcl", "--root", self.root], out=io.StringIO()), 0)
-        record_chain(Layout(os.path.join(self.root, "build"),
+        record_chain(VivadoPaths(os.path.join(self.root, "build"),
                             load_project(os.path.join(self.root, "prj", "a", "dutchman.toml"))),
                      "opt")
         request = self.request("place")
-        ops = resolve_ops(request, self.environ)
+        ops = plan_build(request, self.environ)
         self.assertTrue(all(d.ok for d in ops))
         os.remove(opt)
         with self.assertRaises(DutchmanError) as exc:
-            cli.dispatch(request, ops, io.StringIO(), self.environ)
+            build.execute_build(request, ops, io.StringIO(), self.environ)
         self.assertIn("Refused under the lock", str(exc.exception))
         self.assertFalse(os.path.exists(self.log))
 
@@ -384,9 +410,9 @@ class GuardedWriterTests(TempConsumer):
         self.assertEqual(os.listdir(os.path.join(self.root, "build", "alpha")), ["notes.txt"])
 
     def test_request_is_resolved_once_with_all_fields(self):
-        request = decode_request("bitstream", root=self.root, project="alpha", build_dir="b",
+        request = parse_command("bitstream", root=self.root, project="alpha", build_dir="b",
                           caller_dir=self.root, dry_run=True)
-        self.assertEqual(request.command, "bit")
+        self.assertEqual(request.target, "bit")
         self.assertEqual(request.build_root, os.path.join(self.root, "b"))
         self.assertEqual([p.name for p in request.projects], ["alpha"])
         self.assertTrue(request.dry_run)
@@ -525,23 +551,23 @@ class DecisionRecheckTests(TempConsumer):
     def test_clean_refuses_when_output_appears_after_the_decision(self):
         Path(self.ws, "synth").mkdir()
         Path(self.ws, "synth", "synth.dcp").write_bytes(b"synth\n")
-        request = decode_request("clean", root=self.root, project="alpha")
-        ops = resolve_ops(request, {})
+        request = parse_command("clean", root=self.root, project="alpha")
+        ops = plan_build(request, {})
         self.assertNotIn(os.path.join(self.ws, "late.txt"), ops[0].outputs)
         Path(self.ws, "late.txt").write_bytes(b"arrived after the op\n")
         before = self.tree()
         with self.assertRaises(DutchmanError) as exc:
-            cli.dispatch(request, ops, io.StringIO(), {})
-        self.assertIn("changed between the op and the lock", str(exc.exception))
+            build.execute_build(request, ops, io.StringIO(), {})
+        self.assertIn("changed between planning and the lock", str(exc.exception))
         self.assertEqual(self.tree(), before)
 
     def test_clean_removes_exactly_the_decided_paths(self):
         Path(self.ws, "synth").mkdir()
         Path(self.ws, "synth", "synth.dcp").write_bytes(b"synth\n")
-        request = decode_request("clean", root=self.root, project="alpha")
-        ops = resolve_ops(request, {})
+        request = parse_command("clean", root=self.root, project="alpha")
+        ops = plan_build(request, {})
         out = io.StringIO()
-        self.assertEqual(cli.dispatch(request, ops, out, {}), 0)
+        self.assertEqual(build.execute_build(request, ops, out, {}), 0)
         removed = [line.split("removed ", 1)[1] for line in out.getvalue().splitlines()]
         self.assertEqual(removed, list(ops[0].outputs))
         self.assertEqual(sorted(os.listdir(self.ws)), [".dutchman-workspace", ".lock"])
@@ -549,23 +575,23 @@ class DecisionRecheckTests(TempConsumer):
     def test_generate_refuses_when_scripts_change_after_the_decision(self):
         scripts = os.path.join(self.ws, "scripts")
         Path(scripts, "project.tcl").write_bytes(b"stale project\n")
-        request = decode_request("generate", root=self.root, project="alpha")
-        ops = resolve_ops(request, {})
+        request = parse_command("generate", root=self.root, project="alpha")
+        ops = plan_build(request, {})
         self.assertEqual(ops[0].outputs, (os.path.join(scripts, "project.tcl"),))
         Path(scripts, "synth.tcl").write_bytes(b"edited after the op\n")
         before = self.tree()
         with self.assertRaises(DutchmanError) as exc:
-            cli.dispatch(request, ops, io.StringIO(), {})
-        self.assertIn("changed between the op and the lock", str(exc.exception))
+            build.execute_build(request, ops, io.StringIO(), {})
+        self.assertIn("changed between planning and the lock", str(exc.exception))
         self.assertEqual(self.tree(), before)
 
     def test_generate_writes_exactly_the_decided_scripts(self):
         scripts = os.path.join(self.ws, "scripts")
         Path(scripts, "project.tcl").write_bytes(b"stale project\n")
-        request = decode_request("generate", root=self.root, project="alpha")
-        ops = resolve_ops(request, {})
+        request = parse_command("generate", root=self.root, project="alpha")
+        ops = plan_build(request, {})
         out = io.StringIO()
-        self.assertEqual(cli.dispatch(request, ops, out, {}), 0)
+        self.assertEqual(build.execute_build(request, ops, out, {}), 0)
         self.assertIn("(1 changed)", out.getvalue())
         self.assertNotEqual(Path(scripts, "project.tcl").read_bytes(), b"stale project\n")
 

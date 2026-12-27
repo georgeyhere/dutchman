@@ -1,6 +1,6 @@
 """Tool-free project replay and standalone IP isolation tests (Phase 2G1).
 
-Exercises dutchman_core/vivado/generate.py's project stage and dutchman_core/adapters through
+Exercises the Vivado project generator and its IP handling through
 tests/fake_vivado.tcl in replay mode (FAKE_VIVADO_REPLAY=1) under plain tclsh:
   * standalone .xci and .xcix files are imported into the build workspace
     before generate_target so output products never land in consumer sources;
@@ -25,12 +25,12 @@ import tempfile
 import textwrap
 import unittest
 
-from dutchman_core.execution import cli
-from dutchman_core.adapters import Adapter2026_2, ToolAdapter, adapter_for
-from dutchman_core.configuration.config import load_project
-from dutchman_core.errors import ConfigError
+from dutchman_core import cli
+from dutchman_core.shared.config import load_project
+from dutchman_core.shared.errors import ConfigError
 from dutchman_core.vivado.generate import generate, write_scripts
-from dutchman_core.artifacts.layout import Layout
+from dutchman_core.vivado.ip import project_ip_dirs, standalone_ip_staging_dir
+from dutchman_core.vivado.paths import VivadoPaths
 
 from helpers import vendor_root
 from helpers import EXAMPLES, REPO, TempConsumer
@@ -110,7 +110,7 @@ class _ReplayBase(TempConsumer):
 
     def run_project(self, config_path, build_root=None, extra_env=None):
         p = load_project(config_path, operation="project")
-        layout = Layout(build_root or self.build_root, p)
+        layout = VivadoPaths(build_root or self.build_root, p)
         sc = generate(layout, "project")
         write_scripts([sc])
         env = dict(os.environ, FAKE_VIVADO_REPLAY="1")
@@ -224,6 +224,7 @@ class ProjectReplayTests(_ReplayBase):
         idx_create = names.index("create_project")
         idx_ip_repos = next(i for i, c in enumerate(cmds) if c[1:3] == ["set_property", "ip_repo_paths"])
         idx_catalog = names.index("update_ip_catalog")
+        self.assertEqual(cmds[idx_catalog][1:], ["update_ip_catalog", "-rebuild"])
         idx_del_ip = [i for i, c in enumerate(cmds) if c[1:3] == ["file", "delete"]]
         idx_import = [i for i, c in enumerate(cmds) if c[1] == "import_ip"]
         idx_source_bd = names.index("source")
@@ -384,7 +385,7 @@ class ProjectReplayTests(_ReplayBase):
 
                 # The consumer file is copied into the workspace, and only the copy is imported.
                 src = p.ip[0]
-                staging = adapter_for("2026.2").standalone_ip_staging_dir(layout.project_dir, "demo")
+                staging = standalone_ip_staging_dir(layout.project_dir)
                 self.assertTrue(staging.startswith(layout.root + os.sep), staging)
                 staged = os.path.join(staging, "1", os.path.basename(rel))
                 cmds = [c for c in calls if c[0] == "CALL"]
@@ -414,7 +415,7 @@ class ProjectReplayTests(_ReplayBase):
 
         _, layout, _, rc1, calls1 = self.run_project(cfg)
         self.assertEqual(rc1, 0, calls1)
-        staging = adapter_for("2026.2").standalone_ip_staging_dir(layout.project_dir, "demo")
+        staging = standalone_ip_staging_dir(layout.project_dir)
         staged_xci = os.path.join(staging, "1", "clk_wiz_0.xci")
         staged_xcix = os.path.join(staging, "2", "fifo_0.xcix")
         ws_xcix = os.path.join(layout.project_dir, "demo.srcs", "sources_1", "ip", "fifo_0.xcix")
@@ -820,7 +821,7 @@ class ProjectReplayTests(_ReplayBase):
         stale_dirs = (
             os.path.join(layout.project_dir, "demo.srcs", "sources_1", "ip"),
             os.path.join(layout.project_dir, "demo.gen", "sources_1", "ip"),
-            adapter_for("2026.2").standalone_ip_staging_dir(layout.project_dir, "demo"),
+            standalone_ip_staging_dir(layout.project_dir),
         )
         for folder in stale_dirs:
             self.assertTrue(os.path.isdir(folder), folder)
@@ -832,19 +833,13 @@ class ProjectReplayTests(_ReplayBase):
             self.assertFalse(os.path.exists(folder), folder)
 
 
-class AdapterIpIsolationTests(TempConsumer):
+class StandaloneIpIsolationTests(TempConsumer):
     folder_name = "space [x] $y"
 
-    def test_2026_2_adapter_clears_both_srcs_and_gen_ip_dirs(self):
-        base = ToolAdapter()
-        v26 = adapter_for("2026.2")
-        self.assertIsInstance(v26, Adapter2026_2)
-        self.assertEqual(base.project_ip_dirs("/b/project", "demo"),
-                         ("/b/project/demo.srcs/sources_1/ip",))
-        self.assertEqual(v26.project_ip_dirs("/b/project", "demo"),
+    def test_workspace_ip_dirs_include_srcs_and_gen(self):
+        self.assertEqual(project_ip_dirs("/b/project", "demo"),
                          ("/b/project/demo.srcs/sources_1/ip",
                           "/b/project/demo.gen/sources_1/ip"))
-        self.assertEqual(v26.ip_catalog_refresh_command(), "update_ip_catalog -rebuild")
 
     def test_generated_project_tcl_has_no_procs_and_is_deterministic(self):
         cfg = self.project(
@@ -862,8 +857,8 @@ class AdapterIpIsolationTests(TempConsumer):
             files=("rtl/top.v", "ip/a.xci", "ip/b.xcix"),
         )
         p = load_project(cfg)
-        first = generate(Layout("/b", p), "project").text
-        second = generate(Layout("/b", p), "project").text
+        first = generate(VivadoPaths("/b", p), "project").text
+        second = generate(VivadoPaths("/b", p), "project").text
         self.assertEqual(first, second)
         self.assertNotIn("proc ", first)
         self.assertIn("import_ip -srcset sources_1", first)
@@ -871,7 +866,7 @@ class AdapterIpIsolationTests(TempConsumer):
 
     def test_blinky_reference_project_tcl_unchanged(self):
         p = load_project(os.path.join(EXAMPLES, "blinky", "dutchman.toml"))
-        layout = Layout(os.path.join(EXAMPLES, "build"), p)
+        layout = VivadoPaths(os.path.join(EXAMPLES, "build"), p)
         actual = generate(layout, "project").text.replace(REPO, "<repo>")
         ref_path = os.path.join(EXAMPLES, "reference-tcl", "blinky", "project.tcl")
         with open(ref_path, encoding="utf-8") as f:

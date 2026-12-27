@@ -1,7 +1,7 @@
 # Dutchman stage: phys_opt
 # Project: blinky  (<repo>/examples/zybo_demo/blinky/dutchman.toml)
 # Physical optimisation from the placed checkpoint.
-# Generator: dutchman_core.vivado.generate.stage_checkpoint_step
+# Generator: dutchman_core.vivado.phys_opt.stage_phys_opt
 #
 # Generated from the project config; edit dutchman.toml, not this file.
 # Rerun by hand from any folder:
@@ -9,13 +9,13 @@
 
 ################################################################################
 # Setup
-# Generator: dutchman_core.vivado.generate._Script.__init__
+# Generator: dutchman_core.vivado.script.Script.__init__
 ################################################################################
 set_param general.maxThreads 4
 
 ################################################################################
 # Input: place checkpoint
-# Generator: dutchman_core.vivado.generate._open_input
+# Generator: dutchman_core.vivado.script.open_input
 ################################################################################
 # In a chained make hw, the previous stage left this design open.
 if {![info exists dutchman_chain]} {
@@ -24,30 +24,30 @@ if {![info exists dutchman_chain]} {
 
 ################################################################################
 # Hook point phys_opt.pre: no hooks declared
-# Generator: dutchman_core.vivado.generate._Script.hooks
+# Generator: dutchman_core.vivado.script.Script.hooks
 ################################################################################
 
 ################################################################################
 # Main command: phys_opt_design
-# Generator: dutchman_core.vivado.generate.stage_checkpoint_step
+# Generator: dutchman_core.vivado.phys_opt.stage_phys_opt
 ################################################################################
 phys_opt_design -directive Explore
 
 ################################################################################
 # Hook point phys_opt.post: no hooks declared
-# Generator: dutchman_core.vivado.generate._Script.hooks
+# Generator: dutchman_core.vivado.script.Script.hooks
 ################################################################################
 
 ################################################################################
 # Products
-# Generator: dutchman_core.vivado.generate.stage_checkpoint_step
+# Generator: dutchman_core.vivado.phys_opt.stage_phys_opt
 ################################################################################
 file mkdir <repo>/examples/zybo_demo/build/blinky/phys_opt
 write_checkpoint -force <repo>/examples/zybo_demo/build/blinky/phys_opt/phys_opt.dcp
 
 ################################################################################
 # Reports
-# Generator: dutchman_core.vivado.generate._Script.reports
+# Generator: dutchman_core.vivado.script.Script.reports
 ################################################################################
 report_timing_summary -file <repo>/examples/zybo_demo/build/blinky/phys_opt/phys_opt_timing.rpt
 report_utilization -file <repo>/examples/zybo_demo/build/blinky/phys_opt/phys_opt_utilization.rpt

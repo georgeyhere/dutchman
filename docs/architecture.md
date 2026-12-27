@@ -33,15 +33,13 @@ Config values reach Tcl only through `dutchman_core/vivado/tcl.py`
 : A path with spaces, brackets or `$` signs can never change what a script
   does, because every value is turned into a Tcl word by one quoting function.
 
-Everything version-specific lives in an adapter
-: Install layouts, command lines and tool quirks that change between Vivado
-  releases sit in `dutchman_core/adapters/`, one module per qualified version. See
-  {doc}`adapters`.
+Tool installations match the project pin
+: Vendor metadata verifies the sourced tool version before it runs. A pinned
+  release outside the qualified set can run with a warning. See {doc}`tool-versions`.
 
-Report every problem before any tool starts
-: Unknown keys, wrong types, missing files and unqualified tool versions are
-  all collected and printed together. A build never gets ten minutes in and
-  then fails on a typo.
+Validate inputs before any tool starts
+: Dutchman reports problems such as unknown keys, wrong types and missing
+  required files before it starts the tool.
 
 Design logic stays in the consumer
 : Dutchman holds generic build logic. Your repository holds RTL, constraints,
@@ -50,72 +48,74 @@ Design logic stays in the consumer
 
 ## Module map
 
-All of the code is in the `dutchman_core/` package, Python with no third-party
-dependencies, grouped by domain into `configuration/`, `artifacts/`,
-`adapters/`, `vivado/` and `execution/`. The entry points sit beside it.
+The entry points sit beside the `dutchman_core/` package. The command line and
+build coordination live at the package root. The `shared/` directory holds
+project configuration, build directory management and result storage.
+Vivado logic lives under `vivado/`.
 
 | File | Owns |
 | --- | --- |
-| `dutchman.mk` | The consumer interface: Make targets and variables, turned into one `dutchman.py` call |
-| `dutchman.py` | The single entry point. Puts the package on `sys.path` and calls `cli.main()` |
-| `dutchman_core/execution/cli.py` | Parses the command, resolves a request into ops, then lists, checks, previews, writes, cleans or runs them |
-| `dutchman_core/execution/request.py` | Decodes one `Request`: command, projects, build root, selectors and dry-run mode. Rejects obsolete `ATTEMPT=` |
-| `dutchman_core/artifacts/checkpoint.py` | Validates a `DCP=` input and its provenance, read-only |
-| `dutchman_core/artifacts/workspace.py` | The ownership marker, the per-project writer lock and guarded cleanup |
-| `dutchman_core/artifacts/evidence.py`, `dutchman_core/artifacts/results.py` | Per-stage result records, written atomically, and whether a recorded result is current |
-| `dutchman_core/configuration/discovery.py` | Finds `dutchman.toml` files under the search paths and picks the projects for `PROJECT=` |
-| `dutchman_core/configuration/config.py` | The config schema. Reads one `dutchman.toml`, validates it, resolves paths, returns a frozen `Project` |
-| `dutchman_core/configuration/toml.py` | Loads TOML with `tomllib` (3.11+) or `tomli` (3.10) |
-| `dutchman_core/execution/ops.py` | Resolve the validated request into ordered ops |
-| `dutchman_core/adapters/` | One `ToolAdapter` per qualified Vivado/Vitis version, plus executable lookup |
-| `dutchman_core/artifacts/layout.py` | Every path inside `build/<project>/`: one active result per stage |
-| `dutchman_core/vivado/generate.py` | One template function per stage; turns a `Project` and `Layout` into `StageScript`s |
-| `dutchman_core/vivado/tcl.py` | `quote()` and `tcl_list()`, the only way values enter Tcl |
-| `dutchman_core/execution/runner.py` | Starts a run, runs one driver in a fresh tool process, keeps the log, verifies stage markers and products, reports failures |
-| `dutchman_core/errors.py` | `DutchmanError` and `ConfigError`, the user-facing failures |
+| `dutchman.mk`, `dutchman.py` | Consumer targets and the Python entry point |
+| `dutchman_core/cli.py` | Routes commands to listing, checking, preview or execution |
+| `dutchman_core/arguments.py` | Parses a `BuildCommand` with the selected projects, build root, selectors and preview mode |
+| `dutchman_core/shared/projects.py` | Discovers manifests and selects projects for `PROJECT=` |
+| `dutchman_core/shared/config.py`, `shared/sources.py`, `shared/toml.py` | Validates the schema, resolves declared paths and reads TOML |
+| `dutchman_core/build.py`, `shared/build_steps.py` | Plans, displays and executes work described by `BuildStep` records |
+| `dutchman_core/shared/build_directory.py` | Verifies the ownership marker, locks the project directory and guards cleanup |
+| `dutchman_core/shared/results.py` | Stores per-stage result records and retained run evidence |
+| `dutchman_core/vivado/installation.py` | Checks the installation against the project pin and warns for unqualified versions |
+| `dutchman_core/vivado/build.py` | Plans and executes Vivado stages |
+| `dutchman_core/vivado/paths.py` | Names the Vivado inputs and outputs within a build directory |
+| `dutchman_core/vivado/dcp.py`, `result_checks.py` | Checks explicit checkpoints and whether recorded stages are current |
+| `dutchman_core/vivado/generate.py` | Calls stage templates, generates session drivers and writes scripts |
+| `dutchman_core/vivado/project.py`, `synth.py`, `opt.py`, `place.py`, `phys_opt.py`, `route.py`, `bitstream.py` | Each renders one standalone stage script |
+| `dutchman_core/vivado/script.py`, `ip.py`, `tcl.py` | Shared script sections, standalone IP handling and Tcl quoting |
+| `dutchman_core/vivado/reports.py` | Parses timing reports |
+| `dutchman_core/vivado/run.py` | Launches Vivado sessions and verifies each stage's markers and products |
+| `dutchman_core/shared/errors.py` | Defines user-facing errors |
+
+### Tool placeholders
+
+The following packages reserve names for possible integrations. They contain
+only docstrings and do not enable commands or require tool installations.
+See the [implementation plan](plan.md) for scheduled work.
+
+- `icarus/`, `xsim/`, `verilator/` and `ghdl/` cover simulation and related checks.
+- `yosys/` covers synthesis, `nextpnr/` placement and routing, and `icestorm/`
+  iCE40 bitstream packing.
+- `vitis/` covers embedded software builds.
 
 ## How the modules depend on each other
 
-Arrows point from a module to the modules it imports.
+The main dependencies follow the command from Make through planning and
+execution.
 
 ```{mermaid}
 flowchart TD
-    mk["dutchman.mk"] -->|runs| entry["dutchman.py"]
-    entry --> cli
-    cli --> discovery
-    cli --> ops
-    cli --> adapters
-    cli --> generate
-    cli --> layout
-    cli --> runner
-    discovery --> config
-    config --> toml
-    generate --> adapters
-    generate --> layout
-    generate --> tcl
-    adapters --> base["adapters/base.py"]
-    adapters --> v["adapters/v2026_2.py"]
-    v --> base
-    config -.-> errors
-    runner -.-> errors
-    discovery -.-> errors
-    adapters -.-> errors
-    layout -.-> errors
+    make["dutchman.mk"] --> entry["dutchman.py"]
+    entry --> cli["cli.py"]
+    cli --> arguments["arguments.py"]
+    arguments --> projects["shared/projects.py"]
+    projects --> config["shared/config.py"]
+    config --> sources["shared/sources.py"]
+    config --> toml["shared/toml.py"]
+    cli --> build["build.py"]
+    build --> directory["shared/build_directory.py"]
+    build --> vivado["vivado/build.py"]
+    vivado --> checks["vivado/dcp.py and result_checks.py"]
+    vivado --> generate["vivado/generate.py"]
+    vivado --> run["vivado/run.py"]
+    generate --> stages["Vivado stage templates"]
+    vivado --> installation["vivado/installation.py"]
+    run --> reports["vivado/reports.py"]
+    run --> results["shared/results.py"]
+    checks --> results
 ```
-
-The layering is simple. `config` and `toml` turn files into plain
-data. `layout` and `adapters` answer questions about that data ("where does
-the place checkpoint go?", "how do I start Vivado 2026.2?"). `generate` turns
-data into text. `runner` turns text into a tool run. `cli` is the only module
-that knows the order of all of these.
-
-Nothing below `cli` prints to the terminal except `runner`, which reports each
-stage as it starts and fails.
 
 ## The data model
 
 Configuration is parsed once into immutable dataclasses, defined in
-`dutchman_core/configuration/config.py`. Everything downstream reads these and never touches the
+`dutchman_core/shared/config.py`. Everything downstream reads these and never touches the
 TOML again.
 
 ```{mermaid}
@@ -178,64 +178,72 @@ classDiagram
     Project --> "*" App
 ```
 
-Every path in a `Project` is already absolute and already checked to exist.
-Globs such as `rtl/*.sv` have been expanded and sorted. That is what lets
-`generate.py` stay a set of simple templates: it never has to resolve,
-validate or guess.
+Configuration loading resolves and validates the paths needed for the
+selected command. It expands and sorts source globs before passing their
+paths to the stage templates.
 
 `Platform` and `App` are parsed and validated today, but nothing consumes them
 yet. They are there for the firmware flow in Phase 4.
 
-Three other objects carry the rest of the state:
+The build path carries the command, planned work, scripts and session results.
 
-`Layout` (`layout.py`)
+`BuildCommand` (`arguments.py`)
+: The parsed command, selected projects, build root and selectors.
+
+`BuildStep` (`shared/build_steps.py`)
+: One planned action with its inputs, outputs, reason and blockers.
+
+`VivadoPaths` (`vivado/paths.py`)
 : Built from a build root and a `Project`. Answers every "where does this
   go?" question: scripts, run-specific drivers and logs, checkpoints,
   reports, the `.xpr`, the bitstream and XSAs. There is one folder per stage
   and no attempt dimension.
 
-`StageScript` (`generate.py`)
+`StageScript` (`vivado/script.py`)
 : One generated script: its stage name, path, full text, the inputs it reads
   and the outputs it must produce.
 
-`RunResult` (`runner.py`)
-: What happened when a script ran: exit status, log, the exact argv, and any
-  declared outputs that are missing. `ok` is true only when the exit status is
-  0 and nothing is missing.
+`SessionResult` (`vivado/run.py`)
+: The exit status, log, driver, exact arguments and verified stage outcomes.
+  `ok` requires exit status 0 and a successful outcome for every stage.
 
 ## Walk-through: what `make hw` does
 
 Here is one complete run of `make -C examples/zybo_demo hw PROJECT=blinky`,
-traced through the code. Append `DRYRUN=1` to stop after step 6 and print the
-ops instead.
+traced through the code. Append `DRYRUN=1` to print the plan and exit
+before acquiring a lock.
 
 ```{mermaid}
 sequenceDiagram
     autonumber
     participant Make as dutchman.mk
     participant CLI as cli.py
-    participant Req as request.py / discovery.py
-    participant Ops as ops.py
-    participant Ws as workspace.py
-    participant Run as runner.py
+    participant Args as arguments.py / shared/projects.py
+    participant Build as build.py
+    participant Directory as shared/build_directory.py
+    participant Hardware as vivado/build.py
+    participant Run as vivado/run.py
     participant V as vivado -mode batch
 
     Make->>CLI: dutchman.py hw --root … --search … --project blinky --caller-dir …
-    CLI->>Req: decode_request(...)
-    Req-->>CLI: Request (selected projects, build root) or every problem at once
-    CLI->>Ops: resolve_ops(request)
-    Ops-->>CLI: ordered ops (read-only; blocked ops listed)
-    CLI->>Ws: workspace_writer() takes the lock
-    CLI->>Ops: recheck the ops under the lock
-    CLI->>Run: begin_run(): scripts/<run-id>/, logs/<run-id>/
-    CLI->>Run: run_vivado_session(driver, stages)
+    CLI->>Args: parse_command(...)
+    Args-->>CLI: BuildCommand (selected projects, build root) or every problem at once
+    CLI->>Build: plan_build(command)
+    Build-->>CLI: ordered build steps with blockers
+    CLI->>Build: execute_build(command, steps)
+    Build->>Directory: workspace_writer() takes the lock
+    Build->>Build: recheck the plan under the lock
+    Build->>Hardware: execute the Vivado stages
+    Hardware->>Run: begin_run() and run_vivado_session()
     Run->>V: vivado -mode batch -source hw.tcl
     loop inside Vivado: project, synth, opt, place, phys_opt, route, bitstream
         V->>V: source the stage script, write its checkpoint
     end
     V-->>Run: exit status, hw.log
     Run->>Run: verify markers and products per stage, record evidence
-    Run-->>CLI: result (names the failed stage)
+    Run-->>Hardware: session result with stage outcomes
+    Hardware-->>Build: build status
+    Build-->>CLI: exit status
 ```
 
 Step by step:
@@ -247,29 +255,28 @@ Step by step:
    `--dry-run` when set. `ATTEMPT` is always passed on when set so it can be
    rejected. The root is absolute, so `make -C` and `make -f` from any folder
    behave the same.
-2. **Decode the request.** `request.decode_request()` rejects obsolete
+2. **Parse the command.** `arguments.parse_command()` rejects obsolete
    selectors, resolves relative `DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR`
-   from `--caller-dir`, runs discovery (`discovery.find_configs()` skips
-   `build/`, VCS folders, Vivado workspaces and the Dutchman checkout), loads
-   each `dutchman.toml` with `config.load_project()`, applies `PROJECT=`, and
-   qualifies the tool versions through `adapters.adapter_for()`. Problems
-   from all configs are reported together. The request is read-only.
-3. **Resolve ops.** `ops.resolve_ops()` inspects the workspace, existing
-   results and tool locations without writing, locking or launching, and
-   returns one ordered `Op` per requested result with its inputs, outputs,
-   reason and blockers. A single stage is blocked unless its predecessor's
-   record is current or `DCP=` supplies the input.
-4. **Preview.** With `--dry-run`, `display_ops()` prints the ops and the
-   command exits (nonzero if any op is blocked).
-5. **Refuse blocked ops.** Execution consumes the same ops and starts nothing
-   if any is blocked.
-6. **Lock.** `workspace.workspace_writer()` takes an exclusive `flock` on
-   `build/blinky/.lock`, verifies or creates the ownership marker, and
-   rechecks that the ops are still exactly the same.
+   from `--caller-dir`, runs discovery (`projects.find_configs()` skips
+   `build/`, VCS folders, Vivado workspaces and the Dutchman checkout), reads
+   manifest identities, selects projects with `PROJECT=`, and validates their
+   inputs for the selected command.
+3. **Plan the build.** `build.plan_build()` inspects the workspace, existing
+   results and tool installation without writing, locking or launching, and
+   returns one ordered `BuildStep` per requested result with its inputs, outputs,
+   reason and blockers. A stage run on its own needs a current predecessor
+   result when it consumes another stage's output. An eligible stage can use
+   a validated `DCP=` input.
+4. **Preview.** With `--dry-run`, `show_plan()` prints the plan and the
+   command exits (nonzero if any step is blocked).
+5. **Check blockers.** Execution proceeds only when all steps are unblocked.
+6. **Lock.** `build_directory.workspace_writer()` takes an exclusive `flock` on
+   `build/blinky/.lock` and verifies or creates the ownership marker.
+   `build.execute_build()` rechecks the plan under that lock.
 7. **Generate and run.** Stage scripts are regenerated, and `begin_run()`
    creates this run's `scripts/<run-id>/` and `logs/<run-id>/`. `hw.tcl`
    there sources the standalone stage scripts in order and prints a marker
-   around each. `runner.run_vivado_session()` prepares every selected stage
+   around each. `vivado.run.run_vivado_session()` prepares every selected stage
    before launching Vivado. In stage order it records the new run as running
    and removes that stage's declared old outputs. If Vivado stops early, even
    stages it never reached have lost their prior declared outputs and get
@@ -292,10 +299,11 @@ records, whose freshness still depends on their predecessors. On the
 zybo_demo projects the single session
 was 29 to 49% faster (Phase 1 baseline).
 
-`make tcl` (alias `generate`) writes the standalone scripts under the same
-lock and needs no tools. `make list` stops after step 2, and `make check`
-validates the request without writing anything. `make clean` resolves a
-`REMOVE` op and removes exactly its listed paths under the lock.
+`make tcl` (alias `generate`) writes changed standalone scripts under the
+same lock without launching Vivado. `make list` discovers projects and
+reports manifest diagnostics. `make check` validates inputs for its goal
+without writing files. `make clean` plans a
+`REMOVE` step and removes exactly its listed paths under the lock.
 
 ## What is deliberately not here yet
 

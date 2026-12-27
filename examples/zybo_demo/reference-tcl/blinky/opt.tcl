@@ -1,7 +1,7 @@
 # Dutchman stage: opt
 # Project: blinky  (<repo>/examples/zybo_demo/blinky/dutchman.toml)
 # Optimise the netlist from the synthesis checkpoint.
-# Generator: dutchman_core.vivado.generate.stage_checkpoint_step
+# Generator: dutchman_core.vivado.opt.stage_opt
 #
 # Generated from the project config; edit dutchman.toml, not this file.
 # Rerun by hand from any folder:
@@ -9,43 +9,43 @@
 
 ################################################################################
 # Setup
-# Generator: dutchman_core.vivado.generate._Script.__init__
+# Generator: dutchman_core.vivado.script.Script.__init__
 ################################################################################
 set_param general.maxThreads 4
 
 ################################################################################
 # Input: synth checkpoint
-# Generator: dutchman_core.vivado.generate.stage_checkpoint_step
+# Generator: dutchman_core.vivado.opt.stage_opt
 ################################################################################
 # opt always opens the synth checkpoint; synth closes its project.
 open_checkpoint <repo>/examples/zybo_demo/build/blinky/synth/synth.dcp
 
 ################################################################################
 # Hook point opt.pre: no hooks declared
-# Generator: dutchman_core.vivado.generate._Script.hooks
+# Generator: dutchman_core.vivado.script.Script.hooks
 ################################################################################
 
 ################################################################################
 # Main command: opt_design
-# Generator: dutchman_core.vivado.generate.stage_checkpoint_step
+# Generator: dutchman_core.vivado.opt.stage_opt
 ################################################################################
 opt_design
 
 ################################################################################
 # Hook point opt.post: no hooks declared
-# Generator: dutchman_core.vivado.generate._Script.hooks
+# Generator: dutchman_core.vivado.script.Script.hooks
 ################################################################################
 
 ################################################################################
 # Products
-# Generator: dutchman_core.vivado.generate.stage_checkpoint_step
+# Generator: dutchman_core.vivado.opt.stage_opt
 ################################################################################
 file mkdir <repo>/examples/zybo_demo/build/blinky/opt
 write_checkpoint -force <repo>/examples/zybo_demo/build/blinky/opt/opt.dcp
 
 ################################################################################
 # Reports
-# Generator: dutchman_core.vivado.generate._Script.reports
+# Generator: dutchman_core.vivado.script.Script.reports
 ################################################################################
 report_timing_summary -file <repo>/examples/zybo_demo/build/blinky/opt/opt_timing.rpt
 report_utilization -file <repo>/examples/zybo_demo/build/blinky/opt/opt_utilization.rpt

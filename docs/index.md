@@ -31,7 +31,7 @@ phase status.
 
 - New to Dutchman: read {doc}`getting-started`, then {doc}`example`.
 - Want to know how it works inside: {doc}`architecture`, then {doc}`modules`.
-- Adding a Vivado release: {doc}`adapters` and {doc}`new-tool-version`.
+- Adding a Vivado release: {doc}`tool-versions` and {doc}`new-tool-version`.
 - Looking up a config key: {doc}`configuration`.
 
 ```{toctree}
@@ -51,7 +51,7 @@ usage-model
 architecture
 modules
 stages
-adapters
+tool-versions
 ```
 
 ```{toctree}

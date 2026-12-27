@@ -12,8 +12,10 @@ bitstream, with each stage's result verified and recorded. Incremental reuse,
 ## Prerequisites
 
 - Linux, GNU Make, Python 3.11+ (or 3.10 with `tomli`).
-- A sourced Vivado 2026.2 installation for hardware builds and hardware
-  previews. A `DRYRUN=1` preview checks the installation without launching
+- A sourced Vivado installation matching the version in `[tools]` for hardware
+  builds and hardware previews. Other releases such as 2025.1 trigger a
+  warning and can run if the installed version matches the project.
+  A `DRYRUN=1` preview checks the installation without launching
   Vivado. Listing projects, generating Tcl and running the tests need no
   Xilinx tools.
 - For the `ps_gpio` demo, the

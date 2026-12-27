@@ -7,9 +7,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from dutchman_core.artifacts.checkpoint import Provenance, check_input
-from dutchman_core.errors import DutchmanError
-from dutchman_core.artifacts.results import FAILED, RUNNING, SCHEMA, SUCCESS, ResultStore
+from dutchman_core.vivado.dcp import Provenance, check_input
+from dutchman_core.shared.errors import DutchmanError
+from dutchman_core.shared.results import FAILED, RUNNING, SCHEMA, SUCCESS, ResultStore
 
 
 class ResultStoreTest(unittest.TestCase):
@@ -94,11 +94,11 @@ class ResultStoreTest(unittest.TestCase):
         history = self.store.read()
 
         # Exercise the read-only checkpoint preflight before the executor's
-        # would-be start call, without needing adapter or Vivado metadata.
+        # would-be start call, without needing Vivado metadata.
         project = SimpleNamespace(name="controller")
         with self.assertRaisesRegex(DutchmanError, "not a regular file"):
             checkpoint = check_input(self.root / "missing.dcp", project, self.root,
-                                     "route", adapter=None)
+                                     "route")
             self.start(provenance=checkpoint.provenance)
 
         self.assertEqual(self.store.path.read_bytes(), before)
@@ -146,7 +146,7 @@ class ResultStoreTest(unittest.TestCase):
             destination.with_name(".records-abandoned").write_bytes(Path(source).read_bytes())
             raise OSError("interrupted before rename")
 
-        with patch("dutchman_core.artifacts.results.os.replace", side_effect=interrupt):
+        with patch("dutchman_core.shared.results.os.replace", side_effect=interrupt):
             with self.assertRaisesRegex(OSError, "interrupted"):
                 self.finish(second)
         interrupted = self.store.read()
@@ -163,13 +163,13 @@ class ResultStoreTest(unittest.TestCase):
             replacement(source, destination)
             self.assertEqual(self.store.read().candidate["run_id"], third.run_id)
 
-        with patch("dutchman_core.artifacts.results.os.replace", side_effect=publish):
+        with patch("dutchman_core.shared.results.os.replace", side_effect=publish):
             self.finish(third)
 
     def test_failed_start_publication_leaves_previous_success(self):
         self.finish(self.start())
         success = self.store.read().candidate
-        with patch("dutchman_core.artifacts.results.os.replace",
+        with patch("dutchman_core.shared.results.os.replace",
                    side_effect=OSError("write failed")):
             with self.assertRaisesRegex(OSError, "write failed"):
                 self.start()
@@ -246,7 +246,7 @@ class ResultStoreTest(unittest.TestCase):
         self.assertEqual(self.store.read().candidate["checkpoint_input"], provenance.record())
 
         upstream = {"place": "b" * 32}
-        with self.assertRaisesRegex(DutchmanError, "Invalid result evidence"):
+        with self.assertRaisesRegex(DutchmanError, "Invalid result record"):
             self.start(provenance=provenance, upstream_run_ids=upstream)
         self.assertEqual(self.store.path.read_bytes(), before)
 

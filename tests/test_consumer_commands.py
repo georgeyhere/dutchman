@@ -20,7 +20,7 @@ import sys
 import unittest
 
 from dutchman_core import checkout_root
-from dutchman_core.execution import cli
+from dutchman_core import cli
 from helpers import vendor_root
 from helpers import FAKE_MARKERS, MINIMAL, REPO
 

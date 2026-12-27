@@ -8,7 +8,7 @@ These come from `AGENTS.md` and the {doc}`architecture` page:
   Python wrote.
 - Each stage is one plain, readable Tcl file. No shared proc library.
 - Config values reach Tcl only through `dutchman_core/vivado/tcl.py`.
-- Version-specific behaviour lives in `dutchman_core/adapters/`.
+- Keep Vivado behaviour in the responsible module under `dutchman_core/vivado/`.
 - Generic build logic lives here; design logic lives in the consumer.
 - No machine paths, install paths or generated workspaces in version control.
 - Update `docs/plan.md` as phases advance.
@@ -21,7 +21,7 @@ manifest reader can delegate each TOML section to a named reader while
 collecting validation errors in one place. Keep the order of checks, locks,
 writes and cleanup visible in the calling function.
 
-- Use descriptive names such as `stage_script`, `project_ops` and
+- Use descriptive names such as `stage_script`, `project_steps` and
   `predecessor`. Short loop variables are fine when the meaning is local.
 - Annotate parameters and return values on new or substantially changed
   public functions. Use existing domain types for requests and results.
@@ -37,12 +37,12 @@ writes and cleanup visible in the calling function.
 
 ### Vocabulary
 
-- **Decode** the CLI arguments with `decode_request()`.
-- **Resolve ops** with `resolve_ops()` and `resolve_project_ops()`. Each
-  `Op` records an action, reason and any blockers. A preview calls
-  `display_ops()` and stops.
-- **Dispatch** the ops to the appropriate handlers with `dispatch()`.
-  Recheck the ops under lock before writing.
+- **Parse** a `BuildCommand` with `arguments.parse_command()`.
+- **Plan** with `build.plan_build()` and `build.plan_project()`. Each
+  `BuildStep` records an action, its inputs and outputs, a reason and any
+  blockers. A preview calls `build.show_plan()` and stops.
+- **Execute** the plan with `build.execute_build()`. Recheck the project's
+  plan under lock before writing.
 - **Stage** means one build operation, such as placement or routing.
 - **Vivado session** means one Vivado process. It can execute several stage
   scripts in sequence. A **run** can span several sessions, for example
@@ -72,7 +72,7 @@ Run the tool-free suite below after changes.
    gets type checking and unknown-key detection for free. If the table passes
    an explicit list to `finish()`, add the key there.
 2. Add the field to the right dataclass.
-3. Use it in the stage template in `generate.py`, always through `quote()` or
+3. Use it in the matching stage template in `vivado/`, always through `quote()` or
    `tcl_list()`.
 4. Add tests: one for a valid value, one for an invalid one.
 5. Document it in {doc}`configuration`.
@@ -100,7 +100,7 @@ The suite needs no Xilinx tools:
 | `test_tcl.py` | Quoting, with a round trip through real `tclsh` when installed |
 | `test_generate.py` | Script content, determinism, hook order, and running every script under `tests/fake_vivado.tcl` |
 | `test_runner.py` | The runner with a fake `vivado` shell script, the lock, and the CLI and Make targets |
-| `test_tools.py` | Adapters, executable lookup, `setup.env` |
+| `test_tools.py` | Installation validation, version warnings, timing parsing and `setup.env` |
 
 `tests/fake_vivado.tcl` stands in for Vivado under plain `tclsh`. It defines
 every Vivado command the templates use as a proc that prints its arguments, so
