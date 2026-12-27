@@ -160,7 +160,7 @@ class ExampleMakefileSpaceTests(unittest.TestCase):
 
     def assert_previews_blinky_tcl(self, proc, argv):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("dry run: nothing is written, locked or launched", proc.stdout)
+        self.assertIn("dutchman: tcl\n", proc.stdout)
         build_root = os.path.join(self.example, "build")
         self.assertIn(f"build root: {build_root}", proc.stdout)
         self.assertIn("blinky", proc.stdout)

@@ -203,6 +203,7 @@ creates the run directories and `run_vivado_session()` prepares records and
 outputs, launches Vivado and checks markers and products. Each stage gets
 separate evidence even when several share one process. A failure reports the
 stage, log and replay command. `vivado/reports.py` reads route timing metrics.
+`vivado/console.py` shows the session's output and stage progress in the terminal.
 
 `shared/results.py` stores the records and retained evidence. Before a standalone
 stage can use a prior stage's result, `vivado.result_checks.stage_status()`

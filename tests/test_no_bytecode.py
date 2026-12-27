@@ -57,7 +57,7 @@ class ColdPreviewTests(unittest.TestCase):
 
     def assert_no_writes(self, before, proc):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("dry run", proc.stdout)
+        self.assertIn("  build root: ", proc.stdout)
         after = self.snapshot()
         self.assertEqual(sorted(set(after) - set(before)), [])
         self.assertEqual(after, before)

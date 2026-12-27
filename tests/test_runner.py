@@ -273,14 +273,14 @@ class ExplicitStageTests(SessionCase):
 
     def test_interrupted_session_records_failure_and_kills_nothing_else(self):
         ids = record_chain(self.layout, "place")
-        real_run = subprocess.run
+        real_popen = subprocess.Popen
 
         def interrupt_vivado(argv, *args, **kwargs):
             if argv[0] == self.exe:
                 raise KeyboardInterrupt
-            return real_run(argv, *args, **kwargs)
+            return real_popen(argv, *args, **kwargs)
 
-        with mock.patch.object(runner.subprocess, "run", side_effect=interrupt_vivado):
+        with mock.patch.object(runner.subprocess, "Popen", side_effect=interrupt_vivado):
             with self.assertRaises(KeyboardInterrupt):
                 self.main("route")
         self.assertEqual(self.latest("route")["state"], FAILED)

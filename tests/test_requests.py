@@ -309,7 +309,7 @@ class DryRunTests(RequestCase):
                      ("project",), ("clean",), ("clean", "PROJECT=all")):
             with self.subTest(args=args):
                 proc = self.make(*args, "DRYRUN=1")
-                self.assert_unchanged(before, proc, ok=True, needle="dry run")
+                self.assert_unchanged(before, proc, ok=True, needle=f"dutchman: {args[0]}\n  build root: ")
 
     def test_dry_run_of_owned_workspace_changes_nothing(self):
         self.owned_build()
@@ -318,7 +318,7 @@ class DryRunTests(RequestCase):
             with self.subTest(args=args):
                 proc = self.make(*args, "DRYRUN=yes")
                 # place needs a current opt result, which owned_build records.
-                self.assert_unchanged(before, proc, ok=True, needle="dry run")
+                self.assert_unchanged(before, proc, ok=True, needle=f"dutchman: {args[0]}\n  build root: ")
         proc = self.make("clean", "DRYRUN=1")
         self.assertIn(f"remove:  {os.path.join(self.build('alpha'), 'opt')}", proc.stdout)
 

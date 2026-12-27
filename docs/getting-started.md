@@ -97,6 +97,11 @@ make hw                          # run every enabled stage in one Vivado session
 make route                       # rerun routing alone from the placed checkpoint
 ```
 
+While a stage runs, Vivado's output appears in the terminal as it is written.
+Dutchman adds a line when each stage starts and finishes, with the time it
+took. If Vivado prints nothing for 30 seconds, a line says which stage is still
+running and for how long. The same output is kept in the run's log folder.
+
 ## Make targets
 
 | Target | Does |
