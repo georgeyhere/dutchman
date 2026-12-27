@@ -46,12 +46,9 @@ from ..shared.results import (
     store,
     text_hash,
 )
-from .console import ConsoleRelay
 from .generate import StageScript, generate_driver, write_scripts
 from .paths import HW, VivadoPaths, required_products
 from .reports import parse_timing_summary
-
-_POLL_SECONDS = 0.5  # how often new console output is shown
 
 
 @dataclass(frozen=True)
@@ -296,27 +293,21 @@ def _invoke_vivado(session, scripts, chain, environ, out):
                 "Verify that Vivado can run from that installation, then source its "
                 "settings64.sh and retry."
             ) from exc
-    with proc:
+    with proc, open(session.console, encoding="utf-8", errors="replace") as console:
         try:
-            _relay_until_exit(proc, session, [sc.stage for sc in scripts], out)
-        except BaseException:  # as subprocess.run does: never leave Vivado running
+            running = True
+            while running:
+                try:
+                    proc.wait(timeout=0.5)
+                    running = False
+                except subprocess.TimeoutExpired:
+                    pass
+                out.write(console.read())
+                out.flush()
+        except BaseException:  # never leave Vivado running, for example after Ctrl-C
             proc.kill()
             raise
     return proc.returncode
-
-
-def _relay_until_exit(proc, session, stages, out):
-    """Show Vivado's console output as it arrives, until the process exits."""
-    relay = ConsoleRelay(session.console, session.run_id, session.paths.project.name, stages, out)
-    try:
-        while True:
-            try:
-                proc.wait(timeout=_POLL_SECONDS)
-                return
-            except subprocess.TimeoutExpired:
-                relay.poll()
-    finally:
-        relay.close()
 
 
 def _verify_stages(session, prepared, ws, returncode):

@@ -73,7 +73,6 @@ Vivado logic lives under `vivado/`.
 | `dutchman/shared/tcl.py`, `shared/files.py` | Quote Tcl values and publish generated text files atomically |
 | `dutchman/shared/git.py`, `shared/process.py` | Record the consumer revision and format shell replay commands |
 | `dutchman/vivado/reports.py` | Parses timing reports |
-| `dutchman/vivado/console.py` | Shows Vivado's output and stage progress in the terminal |
 | `dutchman/vivado/run.py` | Launches Vivado sessions and verifies each stage's markers and products |
 | `dutchman/shared/errors.py` | Defines user-facing errors |
 
@@ -114,7 +113,6 @@ flowchart TD
     generate --> files["shared/files.py"]
     vivado --> installation["vivado/installation.py"]
     run --> reports["vivado/reports.py"]
-    run --> console["vivado/console.py"]
     run --> results["shared/results.py"]
     checks --> results
 ```

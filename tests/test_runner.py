@@ -287,6 +287,34 @@ class ExplicitStageTests(SessionCase):
         self.assertEqual(self.status("place").run_id, ids["place"])
         self.assertEqual(self.status("place").status, CURRENT)
 
+    def test_output_is_shown_while_vivado_runs_and_an_interrupt_stops_it(self):
+        pid_file = Path(self._tmp, "pid")
+        # sleep outlasts the test, so the line can only be seen while it runs.
+        Path(self.exe).write_text(
+            f"#!/bin/sh\necho $$ > '{pid_file}'\necho 'INFO: early line'\nexec sleep 60\n")
+
+        class Terminal(io.StringIO):
+            def write(self, text):
+                if "early line" in text:
+                    raise KeyboardInterrupt
+                return super().write(text)
+
+        environ = dict(os.environ, XILINX_VIVADO=vendor_root(self.exe))
+        with self.assertRaises(KeyboardInterrupt):
+            cli.main(["project", "--root", self.root], out=Terminal(), environ=environ)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pid_file.read_text()), 0)
+        self.assertEqual(self.latest("project")["state"], FAILED)
+
+    def test_all_output_is_shown_and_saved(self):
+        text = Path(self.exe).read_text()
+        Path(self.exe).write_text(text.replace("#!/bin/sh\n", "#!/bin/sh\necho 'INFO: a line'\n"))
+        rc, out, err = self.main("project", touch=self.products("project"))
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("INFO: a line\n", out)
+        console = Path(self.latest("project")["evidence_paths"]["console"]).read_text()
+        self.assertEqual(console, "INFO: a line\n")
+
     def test_vivado_launch_error_reports_remedy_and_fails_prepared_stages(self):
         Path(self.exe).write_text("invalid executable\n")
 
