@@ -23,7 +23,7 @@ example manifests and source the matching installation. Use a separate
 build root to keep the baseline evidence available.
 
 ```sh
-make -C examples/zybo_demo check GOAL=hw PROJECT=all
+make -C examples/zybo_demo hw DRYRUN=1 PROJECT=all
 make -C examples/zybo_demo hw PROJECT=all DUTCHMAN_BUILD_DIR=build-2027.1
 ```
 

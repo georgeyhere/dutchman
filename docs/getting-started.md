@@ -69,15 +69,15 @@ source "/path/to/Xilinx/2026.2/Vivado/settings64.sh"
 EOF
 # Source it in each new shell.
 source ./setup.env
-make check GOAL=hw
+make hw DRYRUN=1
 ```
 
 Keep `setup.env` out of Git. Dutchman reads `XILINX_VIVADO` and
 `XILINX_VITIS` from the shell. It never executes your setup file.
 
 For the Dutchman checkout itself, create `setup.env` at its root the same way.
-The shipped example can then be checked from that directory with
-`make -C examples/zybo_demo check GOAL=hw PROJECT=blinky`.
+The shipped example can then be previewed from that directory with
+`make -C examples/zybo_demo hw DRYRUN=1 PROJECT=blinky`.
 
 When migrating, replace `.dutchman.local.toml` and Dutchman-specific tool
 path overrides with the sourced setup. Old files are ignored and left
@@ -91,8 +91,7 @@ by step:
 
 ```sh
 make list                        # discover projects without Xilinx tools
-make check GOAL=hw               # verify manifest, inputs, workspace and Vivado
-make hw DRYRUN=1                 # preview planned steps without writing
+make hw DRYRUN=1                 # verify manifest, inputs, workspace and Vivado without writing
 make hw                          # run every enabled stage in one Vivado session
 make route                       # rerun routing alone from the placed checkpoint
 ```
@@ -105,14 +104,15 @@ kept in the run's log folder.
 | Target | Does |
 | --- | --- |
 | `make list` | Lists the projects found under `DUTCHMAN_PROJECTS`, and any malformed manifests |
-| `make check` | Validates the `GOAL` (default `all`; also `hw`, `sw` or a stage), configuration, tool locations and the workspace. Starts no process |
-| `make tcl` | Writes the standalone stage scripts without running any tool. `make generate` is an alias |
+| `make generate` | Writes the standalone stage scripts without running any tool |
 | `make project`, `synth`, `opt`, `place`, `phys_opt`, `route`, `bit` | Runs that one stage in a fresh Vivado from the previous stage's recorded result, or from `DCP=` |
 | `make hw` | Runs every enabled stage in order, in one Vivado session (`[build] hw_session = "per_stage"` for one process per stage) |
+| `make help` | Lists the targets, the flags each one accepts and example commands |
 | `make clean` | Removes the Dutchman-owned output of the selected projects. Needs no tools |
 
-`sw`, `all` and `status` are reserved. They print which phase brings them and
-exit. `make sim` and `make test` are not Make targets yet.
+`sw`, `all`, `status` and `test` are planned for later phases and are not Make
+targets in `dutchman.mk` yet (so they will not override your own Makefile
+recipes).
 
 Variables you can pass on the command line:
 
@@ -123,8 +123,7 @@ Variables you can pass on the command line:
 | `DUTCHMAN_BUILD_DIR=<dir>` | Build root (default `<consumer root>/build`). Use a second root to keep a second set of results |
 | `DCP=<file>` | Start one stage (`opt`, `place`, `phys_opt`, `route` or `bit`) of one project from an explicit checkpoint. See {doc}`stages` |
 | `XSA=<file>` | Hardware platform for the later `sw` target. Parsed and path-checked now; `sw` is not built yet |
-| `GOAL=<goal>` | What `make check` validates |
-| `DRYRUN=1` | Preview the command. Python resolves and validates it, shows the stages or file changesned steps and writes, locks and launches nothing. A blocked preview exits nonzero |
+| `DRYRUN=1` | Preview the command. Python resolves and validates it, shows the stages or file changes and writes, locks and launches nothing. A blocked preview exits nonzero |
 | `DUTCHMAN_CALLER_DIR=<dir>` | Folder that relative `DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR` resolve from (default: make's working folder) |
 | `DUTCHMAN_PYTHON=<python>` | Python to use (default: the first of `python3.12`, `python3.11`, `python3`) |
 

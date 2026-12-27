@@ -66,7 +66,7 @@ modifying `[sources] constraints` (which would force re-synthesis).
 3. Generate scripts without launching Vivado and inspect the generated block:
 
    ```sh
-   make tcl PROJECT=controller
+   make generate PROJECT=controller
    ```
 
    `build/controller/scripts/place.tcl` now contains:
@@ -122,6 +122,6 @@ failed, preserves the log, and prints the exact replay command.
   your project folder.
 - **Scoped validation applies to hooks.** `make route` validates `[route]`
   hooks without requiring unrelated `[project]` or disabled `[phys_opt]` hooks
-  to exist; `make hw` and `make tcl` validate every enabled stage's hooks.
+  to exist; `make hw` and `make generate` validate every enabled stage's hooks.
 - **Keep hooks deterministic.** Avoid relying on shell environment variables or
   files outside the consumer repository.

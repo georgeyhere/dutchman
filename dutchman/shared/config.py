@@ -437,7 +437,7 @@ def _read_apps(apps_t, root, *, validate_inputs, require_nonempty_sources, expan
 def _parse_project(path, data, operation):
     root = os.path.dirname(path)
     full = operation is None
-    aggregate_hw = operation in {"hw", "all", "generate", "tcl"}
+    aggregate_hw = operation in {"hw", "all", "generate"}
     project_inputs = full or aggregate_hw or operation == "project"
     hardware = project_inputs or operation in {"synth", "bit", "bitstream", *CHECKPOINT_STEPS}
     software = full or operation == "sw" or (operation == "all" and bool(data.get("apps")))

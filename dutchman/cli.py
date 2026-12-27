@@ -4,15 +4,13 @@
                 [--default-project NAME] [--build-dir DIR] [--caller-dir DIR]
                 [--selector NAME=VALUE]... [--dry-run]
 
-Commands: list, check, tcl (alias generate), project, synth, opt, place,
-phys_opt, route, bit, hw, clean. sw, all, status, sim and test arrive in later
-phases and say so.
+Commands: list, generate, project, synth, opt, place, phys_opt, route, bit,
+hw, clean. sw, all, status and test arrive in later phases and say so.
 
 Selectors: DCP=<file> (one stage of one project), XSA=<file> (sw of one
-project), GOAL=<goal> (check only; default all), and the simulation selectors
-SIM, TEST, REGRESSION, SEED, SIMULATOR and WAVES. Relative DCP, XSA and
---build-dir resolve from --caller-dir (default: the current folder).
-ATTEMPT is obsolete and refused with migration guidance.
+project), and the simulation selectors SIM, TEST, REGRESSION, SEED, SIMULATOR
+and WAVES. Relative DCP, XSA and --build-dir resolve from --caller-dir (default:
+the current folder). ATTEMPT is obsolete and refused with migration guidance.
 
 A dry run shows stages or file changes without taking a lock or starting a tool.
 Execution checks every selected project and rechecks each project under its lock.
@@ -26,10 +24,9 @@ import sys
 from . import checkout_root
 from .arguments import HARDWARE_OPERATIONS, parse_command
 from .build import build
-from .shared.build_directory import inspect_workspace
 from .shared.errors import DutchmanError
 from .shared.projects import discover_projects
-from .vivado.installation import resolve_executable, warn_unqualified
+from .vivado.installation import warn_unqualified
 
 DUTCHMAN_DIR = checkout_root()
 
@@ -93,12 +90,10 @@ def _run(args, out, environ):
     # Warn once even for PROJECT=all and builds rechecked under the writer lock.
     warned = set()
     for project in command.projects:
-        for tool, version in _selected_tools(command.operation, project):
+        for tool, version in _selected_tools(command.target, project):
             if (tool, version) not in warned:
                 warn_unqualified(tool, version)
                 warned.add((tool, version))
-    if command.target == "check":
-        return _check(command, out, environ)
 
     return build(command, out, environ)
 
@@ -122,50 +117,8 @@ def _list(command, default, out):
 
 
 def _selected_tools(operation, project):
-    """Select only the tools used by this command or check goal."""
+    """Select only the tools used by this command."""
     if operation in HARDWARE_OPERATIONS or operation == "all":
         yield "vivado", project.vivado_version
     if operation == "sw" or (operation == "all" and project.apps):
         yield "vitis", project.vitis_version
-
-
-def _check(command, out, environ):
-    """Validate the goal's inputs, tools and workspace. Starts no process."""
-    goal = command.goal
-    failed = False
-    for p in command.projects:
-        notes, problems = [], []
-        for tool, version in _selected_tools(goal, p):
-            try:
-                notes.append(f"{tool} {version}: {resolve_executable(tool, version, environ)}")
-            except DutchmanError as exc:
-                problems.append(str(exc))
-        try:
-            ws = inspect_workspace(command.build_root, p)
-            notes.append(f"workspace {ws.root} ({ws.state})")
-        except DutchmanError as exc:
-            problems.append(str(exc))
-        if command.checkpoint:
-            c = command.checkpoint
-            pv = c.provenance
-            notes.append(f"DCP {c.path}: {pv.origin} origin, sha256 {pv.sha256}")
-            notes.append(
-                f"  needs part {c.part} and at least a {c.min_state} checkpoint; "
-                f"offline metadata: part {c.offline_part or 'unknown'}, "
-                f"state {c.offline_state or 'unknown'}"
-            )
-            notes.extend(f"  unchecked: {u}" for u in c.unchecked)
-        if command.xsa:
-            notes.append(f"XSA {command.xsa}: exists, read-only")
-        status = "FAILED" if problems else "ok"
-        print(f"{p.name}: {status} (goal {goal}; configuration valid)", file=out)
-        for n in notes:
-            print(f"  {n}", file=out)
-        for prob in problems:
-            for line in prob.splitlines():
-                print(f"  problem: {line}", file=out)
-        failed = failed or bool(problems)
-    if failed:
-        print("dutchman: error: check failed.", file=sys.stderr)
-        return 2
-    return 0

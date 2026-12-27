@@ -59,11 +59,10 @@ The project names come from each `dutchman.toml`'s `name`, not from the folder.
 ```sh
 # needs no Xilinx tools
 make -C examples/zybo_demo list
-make -C examples/zybo_demo tcl PROJECT=all
+make -C examples/zybo_demo generate PROJECT=all
 
 # needs Vivado 2026.2 (see Getting started for setup.env)
-make -C examples/zybo_demo check GOAL=hw          # validate inputs and tools only
-make -C examples/zybo_demo hw DRYRUN=1            # preview the build, change nothing
+make -C examples/zybo_demo hw DRYRUN=1            # validate inputs, tools and preview build
 make -C examples/zybo_demo hw                     # blinky, the default
 make -C examples/zybo_demo hw PROJECT=ps_gpio
 # A second set of results needs its own build root (ATTEMPT= is refused):
@@ -145,7 +144,7 @@ What each part does:
   the timing, route status and DRC reports are kept. Negative slack does not
   stop the bitstream stage. A fatal DRC from Vivado does.
 
-`make tcl PROJECT=blinky` (or its alias `make generate`) writes these
+`make generate PROJECT=blinky` writes these
 standalone scripts:
 
 ```text
@@ -246,5 +245,5 @@ To start your own repository from the example:
 3. Copy the `dutchman.toml` closest to your design and change `name`, the
    part, the sources and the top.
 4. Add `setup.env` and `build/` to your `.gitignore`.
-5. Run `make list`, `make check GOAL=hw`, then `make tcl`, and read the scripts
-   (or preview with `DRYRUN=1`) before running `make hw`.
+5. Run `make list`, `make hw DRYRUN=1`, then `make generate`, and read the scripts
+   before running `make hw`.

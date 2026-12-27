@@ -73,7 +73,7 @@ In `dutchman/<tool>/installation.py`:
 - Validate the tool executable cleanly (via explicit environment root or
   `shutil.which`, matching the tool's conventions) and raise `DutchmanError`
   with actionable setup guidance when unavailable.
-- Keep `DRYRUN=1` previews and `make check` free of unexpected writes. If the
+- Keep `DRYRUN=1` previews free of unexpected writes. If the
   tool is outside the qualified version set, emit one warning via
   `sys.stderr` rather than guessing or silently falling back to another tool.
 
@@ -111,11 +111,11 @@ In `dutchman/<tool>/build.py`:
 
 ## Step 4: wire top-level CLI, dispatch and `dutchman.mk`
 
-1. **`dutchman/arguments.py`:** register the command, check `GOAL` and any
-   selectors in `_check_applicability()`, and move the command out of `LATER`
-   once implemented.
+1. **`dutchman/arguments.py`:** register the command, check any selectors in
+   `_check_applicability()`, and move the command out of `LATER` once
+   implemented.
 2. **`dutchman/cli.py`:** include the new tool in `_selected_tools()` so
-   `make check` and unqualified-version warnings cover it automatically.
+   unqualified-version warnings cover it automatically.
 3. **`dutchman/build.py`:** route `plan_project()` and `execute_build()` to
    `dutchman.<tool>.build` based on `command.target` (keeping `workspace_writer`
    and `_recheck()` at the boundary so the plan is always revalidated under

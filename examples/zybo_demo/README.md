@@ -27,9 +27,9 @@ Zybo Z7-20 (`xc7z020clg400-1`) with two demos:
 
 - Linux.
 - Python 3.11+ (or 3.10 with `tomli`) and GNU `make`.
-- `make list`, `make tcl` / `make generate`, and `DRYRUN=1` previews run
+- `make list`, `make generate`, and `DRYRUN=1` previews run
   without Xilinx tools.
-- `make check`, `make hw`, and single-stage builds require Vivado `2026.2`
+- `make hw` and single-stage builds require Vivado `2026.2`
   (pinned in `[tools]` of both manifests; `ps_gpio` also pins `vitis = "2026.2"`
   for future firmware phases). Create `setup.env` at the repo root
   (git-ignored) pointing at your Vivado 2026.2 `settings64.sh`, and source
@@ -66,7 +66,7 @@ Without `examples/zybo_demo/deps/vivado-boards`:
 
 - `make -C examples/zybo_demo list` still succeeds (discovery reads manifest
   identities and schema without checking external folders).
-- `blinky` commands (`tcl`, `generate`, `check`, `hw`, single-stage targets,
+- `blinky` commands (`generate`, `hw`, single-stage targets,
   and `clean`) work normally.
 - `ps_gpio` and `PROJECT=all` commands that validate inputs fail with:
   `[repositories] boards: folder not found: ../deps/vivado-boards/new/board_files`.
@@ -99,39 +99,33 @@ ps_gpio              ps_gpio/dutchman.toml
 Preview without writing, locking, or launching anything:
 
 ```sh
-make -C examples/zybo_demo tcl DRYRUN=1 PROJECT=blinky
+make -C examples/zybo_demo generate DRYRUN=1 PROJECT=blinky
 ```
 
-Write the standalone stage scripts into `build/<project>/scripts/`
-(`generate` is an alias for `tcl`):
+Write the standalone stage scripts into `build/<project>/scripts/`:
 
 ```sh
-make -C examples/zybo_demo tcl PROJECT=blinky
+make -C examples/zybo_demo generate PROJECT=blinky
 # After provisioning deps/vivado-boards:
-make -C examples/zybo_demo tcl PROJECT=ps_gpio
-make -C examples/zybo_demo tcl PROJECT=all
+make -C examples/zybo_demo generate PROJECT=ps_gpio
+make -C examples/zybo_demo generate PROJECT=all
 ```
 
 For `blinky`, this writes 7 scripts: `project.tcl`, `synth.tcl`, `opt.tcl`,
 `place.tcl`, `phys_opt.tcl`, `route.tcl`, and `bitstream.tcl`. For `ps_gpio`,
 it writes 6 scripts (no `phys_opt.tcl`).
 
-### 3. Check and dry-run hardware builds
+### 3. Dry-run hardware builds
 
-With `setup.env` sourced, validate inputs, workspace, and tool discovery:
-
-```sh
-make -C examples/zybo_demo check GOAL=hw PROJECT=blinky
-make -C examples/zybo_demo check GOAL=hw PROJECT=ps_gpio
-```
-
-Append `DRYRUN=1` to any writer target to inspect the planned operations
+With `setup.env` sourced, append `DRYRUN=1` to any writer target to validate
+inputs, workspace, and tool discovery and inspect the planned operations
 without touching disk or launching Vivado. A blocked preview exits nonzero
 (for example, running `hw DRYRUN=1` without `XILINX_VIVADO` marks the stages
 `BLOCKED` and exits with status 2):
 
 ```sh
 make -C examples/zybo_demo hw DRYRUN=1 PROJECT=blinky
+make -C examples/zybo_demo hw DRYRUN=1 PROJECT=ps_gpio
 ```
 
 ### 4. Build hardware
@@ -161,7 +155,7 @@ unless `DUTCHMAN_BUILD_DIR` is given):
 ```text
 build/<project>/
   .dutchman-workspace, .lock         ownership marker and writer lock
-  scripts/<stage>.tcl                standalone stage scripts from make tcl
+  scripts/<stage>.tcl                standalone stage scripts from make generate
   scripts/<run-id>/hw.tcl            single-session driver for a make hw run
   logs/<run-id>/hw.log, <stage>.log  session logs
   evidence/<stage>/result/           result records, logs, and reports

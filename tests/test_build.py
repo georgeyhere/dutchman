@@ -63,7 +63,7 @@ class ProjectChecks(BuildCase):
         self.owned_build("alpha")
         self.write("build/beta/foreign.txt", "unowned")
         before = self.snapshot()
-        for target in ("clean", "hw", "tcl"):
+        for target in ("clean", "hw", "generate"):
             with self.subTest(target=target):
                 proc = self.make(target, "PROJECT=all")
                 self.assert_unchanged(before, proc, ok=False, needle="does not own it")
@@ -72,7 +72,7 @@ class ProjectChecks(BuildCase):
         self.owned_build("beta")
         Path(self.build("beta"), "scripts", "place.tcl").write_bytes(b"\xff")
         before = self.snapshot()
-        proc = self.make("tcl", "PROJECT=beta", "DRYRUN=1")
+        proc = self.make("generate", "PROJECT=beta", "DRYRUN=1")
         self.assert_unchanged(before, proc, ok=False, needle="Cannot compare generated file")
 
 
@@ -176,7 +176,7 @@ class RefusedWorkspaceTests(BuildCase):
             status.assert_not_called()
 
     def test_scripts_and_clean_are_blocked_without_listing_outputs(self):
-        for target in ("tcl", "clean"):
+        for target in ("generate", "clean"):
             with self.subTest(target=target):
                 out = io.StringIO()
                 request = dataclasses.replace(self.request(target), dry_run=True)
@@ -187,7 +187,7 @@ class RefusedWorkspaceTests(BuildCase):
 
     def test_execution_is_refused_before_any_change(self):
         before = self.snapshot()
-        for command in ("hw", "place", "tcl", "clean"):
+        for command in ("hw", "place", "generate", "clean"):
             with self.subTest(command=command):
                 with self.assertRaises(DutchmanError) as exc:
                     cli._run(_args(self, command), io.StringIO(), self.environ())

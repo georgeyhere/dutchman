@@ -200,7 +200,7 @@ class DcpInputTests(RequestCase):
     def baseline_opt(self):
         """An opt checkpoint inside a marked Dutchman workspace in another root."""
         baseline = os.path.join(self._tmp, "roots", "baseline")
-        proc = self.make("tcl", f"DUTCHMAN_BUILD_DIR={baseline}")
+        proc = self.make("generate", f"DUTCHMAN_BUILD_DIR={baseline}")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return baseline, fake_dcp(os.path.join(baseline, "alpha", "opt", "opt.dcp"), stage="opt")
 
@@ -242,7 +242,7 @@ class DcpInputTests(RequestCase):
         a candidate Dutchman origin, an effective external origin and no local
         ancestry certification."""
         other = os.path.join(self._tmp, "roots", "other")
-        proc = self.make("tcl", f"DUTCHMAN_BUILD_DIR={other}")
+        proc = self.make("generate", f"DUTCHMAN_BUILD_DIR={other}")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         source = self.dcp("route source.dcp", stage="place")
         copied = os.path.join(other, "alpha", "place", "place.dcp")
@@ -287,7 +287,7 @@ class DcpInputTests(RequestCase):
         self.assertEqual({str(p): p.read_bytes() for p in Path(baseline).rglob("*")
                           if p.is_file()}, snapshot)
         # Generating standalone scripts keeps the local predecessor, not DCP=.
-        proc = self.make("tcl", f"DUTCHMAN_BUILD_DIR={explore}")
+        proc = self.make("generate", f"DUTCHMAN_BUILD_DIR={explore}")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         standalone = Path(explore, "alpha", "scripts", "place.tcl").read_text()
         self.assertIn(os.path.join(explore, "alpha", "opt", "opt.dcp"), standalone)
@@ -465,13 +465,13 @@ class DcpInputTests(RequestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertFalse(os.path.exists(os.path.join(self.root, "build")))
 
-    def test_check_reports_checkpoint_facts(self):
+    def test_dry_run_reports_checkpoint_facts(self):
         path = self.dcp(stage="place")
         before = self.snapshot()
-        proc = self.make("check", "GOAL=route", f"DCP={path}")
-        self.assert_unchanged(before, proc, ok=True, needle="external origin, sha256")
-        self.assertIn("needs part xc7z020clg400-1 and at least a placed checkpoint", proc.stdout)
-        self.assertIn("offline metadata: part xc7z020clg400-1, state placed", proc.stdout)
+        proc = self.make("route", f"DCP={path}", "DRYRUN=1")
+        self.assert_unchanged(before, proc, ok=True, needle="origin:  external file")
+        self.assertIn("sha256:", proc.stdout)
+        self.assertIn("unchecked: part and physical state are verified natively", proc.stdout)
 
 
 @unittest.skipUnless(TCLSH, "tclsh not installed")

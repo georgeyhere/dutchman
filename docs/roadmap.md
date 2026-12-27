@@ -22,8 +22,8 @@ the Zybo Z7-20 example designs and a tool-free unit test suite.
   (including glob-matched files under paths with brackets or spaces), and
   non-mutating `DRYRUN=1` previews.
 - **Scoped discovery and validation:** `make list` discovers manifests without
-  requiring external board folders; `make check` and single-stage commands
-  validate only the inputs they need.
+  requiring external board folders; `DRYRUN=1` previews and single-stage
+  commands validate only the inputs they need.
 - **Flat re-entrant hardware layout:** One active result per stage under
   `build/<project>/`, atomic per-stage evidence records under `evidence/`,
   run-scoped drivers and logs under `<run-id>/`, and explicit read-only `DCP=`

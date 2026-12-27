@@ -8,7 +8,7 @@ copy the repository under such a path and drive the shipped example Makefile
 from there — the file consumers actually copy, not the synthetic consumer
 Makefile of test_consumer_commands.py.
 
-The suite needs no Xilinx tools: `list` and a dry-run `tcl` neither resolve
+The suite needs no Xilinx tools: `list` and a dry-run `generate` neither resolve
 nor launch a tool, and the tests unset XILINX_VIVADO to prove it. The entry
 point's argv is captured so --root and --caller-dir can be checked.
 """
@@ -81,7 +81,7 @@ class ExampleMakefileSpaceTests(unittest.TestCase):
 
     def run_make(self, *args, cwd):
         environ = dict(os.environ)
-        # No vendor installation anywhere: list and a dry-run tcl must not
+        # No vendor installation anywhere: list and a dry-run generate must not
         # need one, and a command that tried would fail to resolve a tool.
         environ.pop("XILINX_VIVADO", None)
         environ.pop("XILINX_VITIS", None)
@@ -158,36 +158,36 @@ class ExampleMakefileSpaceTests(unittest.TestCase):
         self.assertEqual(self.tree(), before)
         self.assertFalse(os.path.exists(os.path.join(self.example, "build")))
 
-    def assert_previews_blinky_tcl(self, proc, argv):
+    def assert_previews_blinky_generate(self, proc, argv):
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertIn("dutchman: tcl\n", proc.stdout)
+        self.assertIn("dutchman: generate\n", proc.stdout)
         build_root = os.path.join(self.example, "build")
         self.assertIn(f"build root: {build_root}", proc.stdout)
         self.assertIn("blinky", proc.stdout)
         self.assertIn("scripts", proc.stdout)
-        self.assertEqual(argv[1], "tcl")
+        self.assertEqual(argv[1], "generate")
         self.assertIn("--dry-run", argv)
         self.assertEqual(argv[argv.index("--root") + 1], self.example)
         self.assertEqual(argv[argv.index("--project") + 1], "")
         self.assertEqual(argv[argv.index("--default-project") + 1], "blinky")
 
-    def test_make_C_previews_blinky_tcl_without_vivado(self):
+    def test_make_C_previews_blinky_generate_without_vivado(self):
         before = self.tree()
-        proc = self.run_make("-C", self.example, "tcl", "DRYRUN=1", cwd=self.elsewhere)
+        proc = self.run_make("-C", self.example, "generate", "DRYRUN=1", cwd=self.elsewhere)
         argv = self.argv_lines()[-1]
-        self.assert_previews_blinky_tcl(proc, argv)
+        self.assert_previews_blinky_generate(proc, argv)
         self.assertEqual(argv[argv.index("--caller-dir") + 1], self.example)
         # The preview wrote nothing: no workspace, no scripts, tree untouched.
         self.assertEqual(self.tree(), before)
         self.assertFalse(os.path.exists(os.path.join(self.example, "build")))
 
-    def test_make_f_previews_blinky_tcl_without_vivado(self):
+    def test_make_f_previews_blinky_generate_without_vivado(self):
         before = self.tree()
         proc = self.run_make(
-            "-f", os.path.join(self.example, "Makefile"), "tcl", "DRYRUN=1", cwd=self.elsewhere
+            "-f", os.path.join(self.example, "Makefile"), "generate", "DRYRUN=1", cwd=self.elsewhere
         )
         argv = self.argv_lines()[-1]
-        self.assert_previews_blinky_tcl(proc, argv)
+        self.assert_previews_blinky_generate(proc, argv)
         self.assertEqual(argv[argv.index("--caller-dir") + 1], self.elsewhere)
         self.assertEqual(self.tree(), before)
         self.assertFalse(os.path.exists(os.path.join(self.example, "build")))

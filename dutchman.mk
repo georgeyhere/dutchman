@@ -18,11 +18,10 @@
 # Makefile that is itself included by another one sets DUTCHMAN_ROOT and
 # includes dutchman.mk by a path its includer can resolve.
 #
-# Targets:   list check tcl (alias generate) project synth opt place phys_opt
-#            route bit hw clean   (sw, all and status arrive in later phases)
+# Targets:   list generate project synth opt place phys_opt route bit hw clean help
 # Variables: PROJECT=<name>|all  DUTCHMAN_DEFAULT_PROJECT=<name>
 #            DUTCHMAN_ROOT=<dir>  DUTCHMAN_PROJECTS=<patterns>
-#            DUTCHMAN_BUILD_DIR=<dir>  DCP=<file>  XSA=<file>  GOAL=<goal>
+#            DUTCHMAN_BUILD_DIR=<dir>  DCP=<file>  XSA=<file>
 #            DRYRUN=1  DUTCHMAN_PYTHON=<python>  DUTCHMAN_CALLER_DIR=<dir>
 #
 # Relative DCP=, XSA= and DUTCHMAN_BUILD_DIR resolve from make's working
@@ -123,7 +122,7 @@ DUTCHMAN_BUILD_DIR ?=
 # ATTEMPT, even empty, is passed on for Python to reject.
 # ---------------------------------------------------------------------------
 
-DUTCHMAN_SELECTORS := DCP XSA GOAL SIM TEST REGRESSION SEED SIMULATOR WAVES
+DUTCHMAN_SELECTORS := DCP XSA SIM TEST REGRESSION SEED SIMULATOR WAVES
 dutchman_selector = $(if $(filter environment%,$(origin $(1))),,$($(1)))
 dutchman_attempt_set = $(if $(filter undefined,$(origin ATTEMPT)),,yes)
 
@@ -138,8 +137,7 @@ dutchman_q = '$(subst ','\'',$(1))'
 # preview writes no files, not even __pycache__.
 # ---------------------------------------------------------------------------
 
-DUTCHMAN_TARGETS := list check tcl generate project hw synth opt place phys_opt route bit clean \
-	sw all status
+DUTCHMAN_TARGETS := list generate project hw synth opt place phys_opt route bit clean
 
 dutchman_run = PYTHONDONTWRITEBYTECODE=1 $(call dutchman_q,$(DUTCHMAN_PYTHON)) $(call dutchman_q,$(DUTCHMAN_DIR)/dutchman.py) $(1) \
 	--root $(call dutchman_q,$(DUTCHMAN_ROOT)) \
@@ -155,3 +153,92 @@ dutchman_run = PYTHONDONTWRITEBYTECODE=1 $(call dutchman_q,$(DUTCHMAN_PYTHON)) $
 .PHONY: $(DUTCHMAN_TARGETS)
 $(DUTCHMAN_TARGETS):
 	@$(call dutchman_run,$@)
+
+# ---------------------------------------------------------------------------
+# Help. Printed by make itself, so it works without Python or Vivado.
+# ---------------------------------------------------------------------------
+
+define dutchman_help
+Usage: make <target> [FLAG=value ...]
+
+project through bit each run one stage, continuing from the previous stage's result.
+
+list
+  List the projects and any problems in their dutchman.toml.
+  Flags:    none
+  Examples: make list
+
+hw
+  Run every enabled stage, from project through bit.
+  Flags:    PROJECT  DRYRUN  DUTCHMAN_BUILD_DIR
+  Examples: make hw
+            make hw DRYRUN=1
+            make hw PROJECT=all
+            make hw PROJECT=my_design DUTCHMAN_BUILD_DIR=build/experiment
+
+project
+  Create the Vivado project.
+  Flags:    PROJECT  DRYRUN  DUTCHMAN_BUILD_DIR
+  Examples: make project PROJECT=my_design
+
+synth
+  Synthesize the project.
+  Flags:    PROJECT  DRYRUN  DUTCHMAN_BUILD_DIR
+  Examples: make synth PROJECT=my_design
+
+opt
+  Optimize the synthesized netlist.
+  Flags:    PROJECT  DRYRUN  DUTCHMAN_BUILD_DIR  DCP
+  Examples: make opt PROJECT=my_design
+            make opt PROJECT=my_design DCP=/path/to/synth.dcp
+
+place
+  Place the optimized design.
+  Flags:    PROJECT  DRYRUN  DUTCHMAN_BUILD_DIR  DCP
+  Examples: make place PROJECT=my_design
+            make place PROJECT=my_design DCP=/path/to/opt.dcp
+
+phys_opt
+  Optimize the placed design. Must be enabled in dutchman.toml to use DCP.
+  Flags:    PROJECT  DRYRUN  DUTCHMAN_BUILD_DIR  DCP
+  Examples: make phys_opt PROJECT=my_design
+            make phys_opt PROJECT=my_design DCP=/path/to/place.dcp
+
+route
+  Route the design and report timing.
+  Flags:    PROJECT  DRYRUN  DUTCHMAN_BUILD_DIR  DCP
+  Examples: make route PROJECT=my_design
+            make route PROJECT=my_design DCP=/path/to/place.dcp
+
+bit
+  Write the bitstream from the routed design.
+  Flags:    PROJECT  DRYRUN  DUTCHMAN_BUILD_DIR  DCP
+  Examples: make bit PROJECT=my_design
+            make bit PROJECT=my_design DCP=/path/to/route.dcp
+
+generate
+  Write the stage Tcl scripts without running Vivado.
+  Flags:    PROJECT  DRYRUN  DUTCHMAN_BUILD_DIR
+  Examples: make generate PROJECT=my_design
+
+clean
+  Remove a project's build output.
+  Flags:    PROJECT  DRYRUN  DUTCHMAN_BUILD_DIR
+  Examples: make clean PROJECT=my_design DRYRUN=1
+            make clean PROJECT=my_design
+
+help
+  Show this text.
+  Flags:    none
+  Examples: make help
+
+Flags
+  PROJECT=<name>|all        Which project. Optional with one project or a default.
+  DRYRUN=1                  Show what would happen and change nothing.
+  DUTCHMAN_BUILD_DIR=<dir>  Build somewhere other than ./build, to keep a second result.
+  DCP=<file>                Start from this checkpoint instead. One project only.
+endef
+
+.PHONY: help
+help:
+	@:$(info $(dutchman_help))

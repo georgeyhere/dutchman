@@ -68,7 +68,7 @@ exist.
 ```text
 build/<project>/
   .dutchman-workspace, .lock                    ownership marker and writer lock
-  scripts/<stage>.tcl                           standalone stage scripts (make tcl)
+  scripts/<stage>.tcl                           standalone stage scripts (make generate)
   scripts/dcp/<stage>.tcl                       a stage run from an explicit DCP=
   scripts/<run-id>/hw.tcl, <stage>.tcl          run-specific drivers, one run each
   logs/<run-id>/hw.log, <stage>.log             logs of that run's sessions
