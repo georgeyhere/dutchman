@@ -11,7 +11,7 @@ and dry runs. Listing and cleaning operate independently of qualification.
 ## Finding the executable
 
 `resolve_executable(tool, version, environ)` in
-`dutchman_core/vivado/installation.py` requires an absolute
+`dutchman/vivado/installation.py` requires an absolute
 `XILINX_VIVADO` or `XILINX_VITIS` root. It reads `data/version.sh` as text,
 compares the version to the manifest and checks that `bin/vivado` or
 `bin/vitis` is executable. The lookup runs no vendor process. Missing,
@@ -19,10 +19,11 @@ ambiguous or mismatched metadata blocks the request.
 
 ## Qualification
 
-`QUALIFIED_VERSIONS` in `vivado/installation.py` records the releases that
-Dutchman has tested. Installation validation applies to every pinned release.
-See {doc}`new-tool-version` for the qualification procedure and {doc}`plan`
-for the existing Vivado evidence.
+`QUALIFIED_VERSIONS` in `dutchman/vivado/installation.py` records the releases
+that Dutchman has tested. Today only **Vivado 2026.2** is qualified; Vitis
+firmware qualification arrives in Phase 4. Installation validation applies to
+every pinned release. See {doc}`new-tool-version` for the qualification
+procedure and {doc}`roadmap` for the existing Vivado evidence.
 
 Vivado behavior lives with the code that uses it. Session launch is in
 `vivado/run.py`, checkpoint inspection and guards are in `vivado/dcp.py`,

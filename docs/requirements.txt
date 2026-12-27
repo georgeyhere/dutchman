@@ -3,3 +3,4 @@ sphinx==8.2.3
 myst-parser==4.0.1
 furo==2025.7.19
 sphinxcontrib-mermaid==1.0.0
+sphinx-copybutton==0.5.2

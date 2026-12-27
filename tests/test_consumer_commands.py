@@ -19,8 +19,8 @@ import subprocess
 import sys
 import unittest
 
-from dutchman_core import checkout_root
-from dutchman_core import cli
+from dutchman import checkout_root
+from dutchman import cli
 from helpers import vendor_root
 from helpers import FAKE_MARKERS, MINIMAL, REPO
 

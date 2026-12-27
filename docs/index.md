@@ -21,18 +21,19 @@ Phases 0 to 2 are complete. Stage scripts generate and run one at a time or in
 one `make hw` session, commands preview with `DRYRUN=1`, each stage's result is
 verified and recorded, and `DCP=` starts a stage from a checkpoint. Skipping
 unchanged stages, `make status`, simulation and firmware builds arrive in
-Phases 3 and 4. Pages here describe what the code does now, and say so when
-something is planned rather than built. {doc}`usage-model` is the *proposed*
-target interface, not a description of current behaviour. See {doc}`plan` for
-phase status.
+Phases 3 and 4. Pages under **Using Dutchman** describe what the code does now.
+{doc}`usage-model` is the *proposed* target interface, not a description of
+current behaviour. See {doc}`roadmap` for phase status.
 :::
 
 ## Where to start
 
 - New to Dutchman: read {doc}`getting-started`, then {doc}`example`.
-- Want to know how it works inside: {doc}`architecture`, then {doc}`modules`.
-- Adding a Vivado release: {doc}`tool-versions` and {doc}`new-tool-version`.
+- Adding custom Tcl to a build: {doc}`hooks`.
 - Looking up a config key: {doc}`configuration`.
+- Want to know how it works inside: {doc}`architecture`, then {doc}`modules`.
+- Customising Tcl templates or adding a new tool: {doc}`customizing-tcl`,
+  {doc}`new-tool-version` and {doc}`adding-a-tool`.
 
 ```{toctree}
 :maxdepth: 2
@@ -41,7 +42,8 @@ phase status.
 getting-started
 example
 configuration
-usage-model
+stages
+hooks
 ```
 
 ```{toctree}
@@ -50,7 +52,6 @@ usage-model
 
 architecture
 modules
-stages
 tool-versions
 ```
 
@@ -58,14 +59,17 @@ tool-versions
 :maxdepth: 2
 :caption: Extending
 
+customizing-tcl
 new-tool-version
+adding-a-tool
 contributing
 ```
 
 ```{toctree}
 :maxdepth: 1
-:caption: Reference
+:caption: Reference & roadmap
 
 api
-plan
+usage-model
+roadmap
 ```

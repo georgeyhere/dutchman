@@ -6,7 +6,7 @@ expected. Every problem in every config is reported together before any tool
 starts: unknown keys (with a "did you mean" hint), wrong types, missing files,
 patterns that match nothing, and unsupported extensions.
 
-The schema lives in `dutchman_core/shared/config.py`. If this page and the code ever
+The schema lives in `dutchman/shared/config.py`. If this page and the code ever
 disagree, the code is right.
 
 ## Top level
@@ -46,10 +46,12 @@ Each folder must exist.
 | `top` | string, required | Top module name |
 | `rtl` | list of files or globs | `.v .sv .vh .svh .vhd .vhdl` |
 | `constraints` | list of files or globs | `.xdc .tcl`, added in the order listed |
-| `ip` | list of files or globs | `.xci .xcix` |
+| `ip` | list of files or globs | `.xci .xcix` (copied into the build workspace before `import_ip`; consumer files stay read-only) |
 | `block_designs` | list | Each item is a path, or `{ script = "…", format = "exported" \| "authored" }` |
 
-At least one of `rtl`, `ip` or `block_designs` is needed.
+At least one of `rtl`, `ip` or `block_designs` is needed. Globs expand relative
+to the manifest's folder, so glob metacharacters such as `[...]` in the project
+directory path do not interfere with pattern matching.
 
 Block design `format`:
 
@@ -121,7 +123,6 @@ or `attempts` under `[build]`.
 [platform]
 cpu = "ps7_cortexa9_0"    # required
 os = "standalone"         # default
-xsa = "hw/fixed.xsa"      # optional: use this XSA instead of the built one
 
 [platform.bsp]
 standalone_stdout = "ps7_uart_1"
@@ -132,7 +133,9 @@ include = ["sw/include"]
 cflags = ["-O2"]
 ```
 
-`[apps.*]` need a `[platform]` table.
+`[apps.*]` need a `[platform]` table. To point firmware at an external hardware
+handoff instead of the local early XSA, prefer the one-call `make sw XSA=<file>`
+override (Phase 4) rather than a persistent `[platform] xsa` entry.
 
 ## Tool locations
 

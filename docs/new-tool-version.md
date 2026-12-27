@@ -38,7 +38,7 @@ input and a checkpoint for the wrong part or implementation state.
 Keep a release-specific change in the Vivado module responsible for the
 behavior. For example, update timing report parsing in `vivado/reports.py`
 or a checkpoint check in `vivado/dcp.py`. Keep shared Tcl visible in the
-stage scripts, and serialize inserted values through `vivado/tcl.py`.
+stage scripts, and serialize inserted values through `shared/tcl.py`.
 
 Cover changed behavior with the tool-free suite and rerun the relevant native
 builds on the new and previously qualified releases.
@@ -50,7 +50,7 @@ python3 -m unittest discover -s tests -t tests
 ## 4. Record qualification
 
 After both examples pass, add the release to `QUALIFIED_VERSIONS` in
-`dutchman_core/vivado/installation.py`. Record the tool build and test evidence
-in {doc}`plan` and update the supported versions in `README.md` and
-{doc}`tool-versions`. Keep the example pins on the release that the examples
-are intended to use.
+`dutchman/vivado/installation.py`. Record the tool build and test evidence
+in {doc}`roadmap` (and `docs/plan.md`) and update the supported versions in
+`README.md` and {doc}`tool-versions`. Keep the example pins on the release
+that the examples are intended to use.

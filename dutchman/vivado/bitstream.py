@@ -1,9 +1,9 @@
 """Generate Tcl to write the bitstream and bit-inclusive handoff."""
 
+from ..shared.tcl import quote
 from .dcp import CheckpointInput
 from .paths import VivadoPaths
 from .script import Script, StageScript, open_explicit, open_input
-from .tcl import quote
 
 
 def stage_bitstream(paths: VivadoPaths, checkpoint: CheckpointInput | None = None) -> StageScript:

@@ -4,7 +4,7 @@ One section per module, in the order a build uses them. Each section says what
 the module is for, the main functions you'd call or change, and the behaviour
 that matters. The full signatures are in {doc}`api`.
 Sections name modules by file; the {doc}`architecture` module map gives each
-file's place in the `dutchman_core/` package.
+file's place in the `dutchman/` package.
 
 ## `dutchman.mk` and `dutchman.py`: the front door
 
@@ -53,11 +53,10 @@ Start at `cli._run()` to follow the command through these functions.
 1. `arguments.parse_command()` validates selectors, resolves paths and
    returns a `BuildCommand` with the selected projects. The CLI handles
    listing and checking directly.
-2. `build.plan_build()` collects the ordered `BuildStep` records returned by
-   `plan_project()`. Each records an action, its inputs, outputs, reason and
-   blockers. A preview calls `build.show_plan()` and exits.
-3. `build.execute_build()` selects cleanup, script generation or hardware
-   execution. Writers recheck the project's plan under its workspace lock.
+2. `build.build()` checks all selected projects before any writes. A dry
+   run shows the scripts, files or hardware stages and exits.
+3. Cleanup and Tcl generation check their file lists under the writer lock.
+   Hardware builds recheck the installation, stage inputs and any supplied DCP.
 4. `vivado/build.py` passes the stages to `vivado.run.run_vivado_session()`.
    A session runs one Vivado process. A build can use several sessions.
 
@@ -145,8 +144,9 @@ open a `DCP=` checkpoint (`scripts/dcp/<stage>.tcl`), and the run-specific
 drivers and logs (`scripts/<run-id>/`, `logs/<run-id>/`). `new_run_id()` makes
 the `<run-id>`.
 
-`routed_input()` decides what route reads: the phys_opt checkpoint when
-phys_opt is enabled, otherwise the place checkpoint.
+`stages.previous_stage()` decides what each stage reads locally: route reads
+the phys_opt checkpoint when phys_opt is enabled, otherwise the place
+checkpoint.
 
 The folder tree is drawn in {ref}`build-folder`.
 
@@ -172,12 +172,12 @@ opening. `vivado/ip.py` provides the Tcl for workspace copies of standalone IP.
 `generate_all()` renders all enabled stages in build order.
 `generate_driver()` writes the Tcl text that sources the selected stages
 and emits execution markers. `write_scripts()` publishes changed scripts
-through a temporary file and `os.replace()`.
+through `shared.files.write_if_changed()` using a temporary file and `os.replace()`.
 
 The same config always produces the same standalone script text.
 See {doc}`stages` for what each script does.
 
-## `tcl.py`: quoting
+## `shared/tcl.py`: quoting
 
 `quote(value)` returns one Tcl word whose value is exactly `str(value)`:
 

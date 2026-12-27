@@ -3,104 +3,120 @@
 Generated from the docstrings. The {doc}`modules` page explains how these fit
 together.
 
-## `dutchman_core.cli`
+## `dutchman.cli`
 
 ```{eval-rst}
-.. automodule:: dutchman_core.cli
+.. automodule:: dutchman.cli
    :members: main
 ```
 
-## `dutchman_core.shared.projects`
+## `dutchman.shared.projects`
 
 ```{eval-rst}
-.. automodule:: dutchman_core.shared.projects
+.. automodule:: dutchman.shared.projects
 ```
 
-## `dutchman_core.shared.config`
+## `dutchman.shared.config` and `dutchman.shared.sources`
 
 ```{eval-rst}
-.. automodule:: dutchman_core.shared.config
+.. automodule:: dutchman.shared.config
    :members: load_project, Project, Step, Hooks, BlockDesign, Platform, App
+
+.. automodule:: dutchman.shared.sources
+   :members: resolve_files, resolve_dirs
 ```
 
-## `dutchman_core.arguments` and `dutchman_core.build`
+## `dutchman.arguments` and `dutchman.build`
 
 ```{eval-rst}
-.. automodule:: dutchman_core.arguments
+.. automodule:: dutchman.arguments
    :members: BuildCommand, parse_command
 
-.. automodule:: dutchman_core.build
-   :members: plan_build, plan_project, show_plan, execute_build
-
-.. automodule:: dutchman_core.shared.build_steps
-   :members: BuildStep
+.. automodule:: dutchman.build
+   :members: build
 ```
 
-## `dutchman_core.shared.build_directory` and `dutchman_core.shared.results`
+## `dutchman.shared.build_directory` and `dutchman.shared.results`
 
 ```{eval-rst}
-.. automodule:: dutchman_core.shared.build_directory
+.. automodule:: dutchman.shared.build_directory
    :members: inspect_workspace, workspace_writer, clean_workspace
 
-.. automodule:: dutchman_core.shared.results
+.. automodule:: dutchman.shared.results
    :members: ResultStore, store
 ```
 
 ## Vendor installation and reports
 
 ```{eval-rst}
-.. automodule:: dutchman_core.vivado.installation
+.. automodule:: dutchman.vivado.installation
    :members: resolve_executable, warn_unqualified
 
-.. automodule:: dutchman_core.vivado.reports
+.. automodule:: dutchman.vivado.reports
    :members: parse_timing_summary
 ```
 
-## `dutchman_core.vivado.build` and `dutchman_core.vivado.result_checks`
+## `dutchman.vivado.build` and `dutchman.vivado.result_checks`
 
 ```{eval-rst}
-.. automodule:: dutchman_core.vivado.build
-   :members: plan, write_tcl, run_stages
+.. automodule:: dutchman.vivado.build
+   :members: VivadoInputs, check_inputs, run_stages
 
-.. automodule:: dutchman_core.vivado.result_checks
+.. automodule:: dutchman.vivado.result_checks
    :members: Status, stage_status
 ```
 
-## `dutchman_core.vivado.paths`
+## `dutchman.vivado.paths`, `dutchman.vivado.dcp` and `dutchman.vivado.ip`
 
 ```{eval-rst}
-.. automodule:: dutchman_core.vivado.paths
-   :members: VivadoPaths
+.. automodule:: dutchman.vivado.paths
+   :members: VivadoPaths, required_products, new_run_id
+
+.. automodule:: dutchman.vivado.dcp
+   :members: CheckpointInput, CheckpointFacts, Provenance, check_input, checkpoint_facts, checkpoint_guard
+
+.. automodule:: dutchman.vivado.ip
+   :members: project_ip_dirs, standalone_ip_staging_dir, standalone_ip_cleanup_lines, standalone_ip_import_lines, standalone_ip_generate_lines
 ```
 
-## `dutchman_core.vivado.generate`
+## `dutchman.vivado.generate`
 
 ```{eval-rst}
-.. automodule:: dutchman_core.vivado.generate
+.. automodule:: dutchman.vivado.generate
    :members: generate, generate_all, generate_driver, write_scripts
 
-.. automodule:: dutchman_core.vivado.stages
+.. automodule:: dutchman.vivado.stages
    :members: stages_for, previous_stage
 
-.. automodule:: dutchman_core.vivado.script
+.. automodule:: dutchman.vivado.script
    :members: StageScript
 ```
 
-## `dutchman_core.vivado.tcl`
+## Shared Tcl, file and process helpers
 
 ```{eval-rst}
-.. automodule:: dutchman_core.vivado.tcl
+.. automodule:: dutchman.shared.tcl
+   :members: quote, quote_message, tcl_list
+
+.. automodule:: dutchman.shared.files
+   :members: differs, write_if_changed
+
+.. automodule:: dutchman.shared.git
+   :members: git_context
+
+.. automodule:: dutchman.shared.process
+   :members: replay_command
 ```
 
-## `dutchman_core.vivado.run`
+## `dutchman.vivado.run`
 
 ```{eval-rst}
-.. automodule:: dutchman_core.vivado.run
-   :members: run_vivado_session, session_progress, replay_command, SessionResult
+.. automodule:: dutchman.vivado.run
+   :members: run_vivado_session, session_progress, SessionResult
 ```
 
-## `dutchman_core.shared.errors`
+## `dutchman.shared.errors`
 
 ```{eval-rst}
-.. automodule:: dutchman_core.shared.errors
+.. automodule:: dutchman.shared.errors
 ```

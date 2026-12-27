@@ -30,8 +30,8 @@ from typing import Optional, Tuple
 from ..shared.build_directory import MARKER, SCHEMA, canonical_root
 from ..shared.config import Project
 from ..shared.errors import DutchmanError
+from ..shared.tcl import quote
 from .paths import STAGE_DIRS
-from .tcl import quote
 
 # Physical states of a design checkpoint, least to most complete.
 CHECKPOINT_STATES = ("unplaced", "placed", "routed")

@@ -52,7 +52,7 @@ def quote(value):
 
 
 def tcl_list(values):
-    """A Tcl list expression: [list a b c]. Vivado file commands need real lists."""
+    """A Tcl list expression: [list a b c]. Each item is quoted as a separate word."""
     return "[list " + " ".join(quote(v) for v in values) + "]" if values else "[list]"
 
 

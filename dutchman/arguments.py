@@ -12,9 +12,9 @@ Order of checks, all before any file, lock or process is created:
   3. commands that arrive in later phases
   4. relative paths, resolved from the caller's working directory
   5. project discovery and selection, then validation of only the inputs the
-     operation needs (dutchman_core.shared.projects)
+     operation needs (dutchman.shared.projects)
   6. explicit inputs: DCP= against the selected project's outputs, then
-     path safety, offline part and state, and provenance (dutchman_core.vivado.dcp)
+     path safety, offline part and state, and provenance (dutchman.vivado.dcp)
 """
 
 import os
