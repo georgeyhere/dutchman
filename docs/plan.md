@@ -55,14 +55,14 @@ locks or tool processes.
 
 ### Engineering contracts
 
-* **Request.** Resolve command, selected projects, build root, explicit
+* **BuildCommand.** Resolve command, selected projects, build root, explicit
   inputs, simulation selectors and dry-run mode once. Resolve relative CLI
   path overrides (`DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR`) consistently
   from the caller's working directory. Validate only the inputs needed for
   that operation. `GOAL` belongs to `check`. No plan target.
-* **Op.** For each requested result return its scope, predecessor
+* **BuildStep.** For each requested result return its scope, predecessor
   identities, action, reason and expected outputs. Preview and execution
-  consume the same ordered ops. Revalidate under lock before writes.
+  consume the same ordered steps. Revalidate under lock before writes.
   The executor alone starts tools. Offline inspection flags unknown facts.
 * **Evidence.** Key by canonical build root, project, stage and result name.
   Include schema version, run identity, state, effective inputs, producer
@@ -100,7 +100,8 @@ locks or tool processes.
   errors, including fatal bitstream DRCs. Failed hooks or missing required
   reports fail their producer. No Dutchman waiver mechanism.
 * Keep Python in charge of stage selection. Preserve standalone stage Tcl,
-  serialization via `dutchman_core/vivado/tcl.py` and version-specific adapters.
+  serialization via `dutchman_core/vivado/tcl.py` and offline checks of the
+  pinned tool installation.
   Give each session a unique log and driver, and verify stage completion
   independently inside the chain. Refresh compile order at synthesis.
 
@@ -207,8 +208,8 @@ comparison. The older archived implementation is historical evidence.
 
 ### Retarget to Vivado 2026.2 and single-session `make hw` (2026-11-29)
 
-- The qualified version is now 2026.2 (adapter `v2026_2`), on the-closet; the
-  2025.2 adapter is gone. The Phase 0 results above were on 2025.2.
+- Phase 1 qualified Vivado 2026.2 on the-closet using the then-current
+  `v2026_2` adapter. The Phase 0 results above were on 2025.2.
 - `make hw` runs `scripts/<attempt>/hw.tcl`, which sources every stage script
   in one Vivado session. Stages still write their checkpoints. The project
   stays open from project to synth, and the routed/placed design stays open

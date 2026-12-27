@@ -24,7 +24,7 @@ table below says so. For what the code does today see {doc}`getting-started`,
 | Area | Status at Phase 2 (complete) | Still proposed |
 | --- | --- | --- |
 | Hardware commands | `make project synth opt place phys_opt route bit hw` run guarded, verified stages. `make hw` always runs every enabled stage | Reusing current results and skipping stages (Phase 3) |
-| Preview and scripts | `DRYRUN=1` prints ops and writes, locks and launches nothing. `make check GOAL=…`, `make tcl` and its alias `make generate` | Reuse decisions and offline status in previews |
+| Preview and scripts | `DRYRUN=1` prints the plan and writes, locks and launches nothing. `make check GOAL=…`, `make tcl` and its alias `make generate` | Reuse decisions and offline status in previews |
 | Results and paths | One active result per stage: `synth/`, `opt/`, `place/`, `phys_opt/`, `route/`, `bit/`. Run-specific `scripts/<run-id>/` and `logs/<run-id>/`. A second root via `DUTCHMAN_BUILD_DIR` | `platform/`, `apps/`, `sim/` folders |
 | Obsolete settings | `ATTEMPT=`, `[attempts]` and `[quality]` are refused with migration guidance | None |
 | Timing and DRC | WNS and WHS are reported after route. Timing, route status and DRC reports are kept. Negative slack does not block the bitstream. Vivado's fatal DRCs fail it | Status display of slack and handoff provenance |
@@ -265,7 +265,7 @@ decisions that are proposed: today it lists every enabled stage as a run.
 
 | Command | Writes scripts? | Launches Vivado? | What you get |
 | --- | --- | --- | --- |
-| `make hw DRYRUN=1` | No | No | The ops and any blockers, including a missing or invalid sourced Vivado installation. Reuse decisions are proposed |
+| `make hw DRYRUN=1` | No | No | The planned steps and any blockers, including a missing or invalid sourced Vivado installation. Reuse decisions are proposed |
 | `make tcl` | Yes | No | Readable scripts under `build/controller/scripts/`, including `project.tcl` |
 | `make project` | Yes | Yes | Recreated Vivado project, BD products and early XSA for the controller |
 
@@ -377,14 +377,14 @@ FAIL  counter/wrap    seed 1   expected 0 after 255, observed 255
 1 passed, 1 failed
 ```
 
-In this SystemVerilog example the adapter passes `+TEST=wrap` and `+SEED=42` to the
+In this SystemVerilog example Dutchman passes `+TEST=wrap` and `+SEED=42` to the
 bench. The bench applies reset, drives the count through rollover, checks
 the value and emits `DUTCHMAN PASS wrap` once all checks pass. A failing
 check terminates with a diagnostic. A seed defaults to 1 and is recorded
 even for deterministic tests. `WAVES=1` requests a waveform and prints its
 path. Keep the original failure log when replaying the same seed.
 
-Adapters define how to select a case, set a seed, collect a verdict and
+Each simulator integration defines how to select a case, set a seed, collect a verdict and
 enable waves. Document required bench support such as dump tasks for
 Icarus. The example plusargs and pass line apply to this bench. A VHDL
 bench needs an explicit supported mechanism. Report missing capabilities

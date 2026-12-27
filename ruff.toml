@@ -1,4 +1,4 @@
-# Development only. Preserve the Python 3.10 fallback in dutchman_core/configuration/toml.py.
+# Development only. Preserve the Python 3.10 fallback in dutchman_core/shared/toml.py.
 target-version = "py310"
 line-length = 100
 

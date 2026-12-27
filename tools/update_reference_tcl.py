@@ -14,9 +14,9 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
-from dutchman_core.configuration.discovery import load_projects  # noqa: E402
+from dutchman_core.shared.projects import load_projects  # noqa: E402
 from dutchman_core.vivado.generate import generate_all  # noqa: E402
-from dutchman_core.artifacts.layout import Layout  # noqa: E402
+from dutchman_core.vivado.paths import VivadoPaths  # noqa: E402
 
 DEMO = os.path.join(REPO, "examples", "zybo_demo")
 OUT = os.path.join(DEMO, "reference-tcl")
@@ -27,7 +27,7 @@ def reference_files():
     """Map of path relative to OUT -> script text with machine paths removed."""
     files = {}
     for project in load_projects(DEMO, ["blinky", "ps_gpio"]):
-        layout = Layout(os.path.join(DEMO, "build"), project)
+        layout = VivadoPaths(os.path.join(DEMO, "build"), project)
         for script in generate_all(layout):
             rel = os.path.relpath(script.path, os.path.join(layout.root, "scripts"))
             files[os.path.join(project.name, rel)] = script.text.replace(REPO, PLACEHOLDER)

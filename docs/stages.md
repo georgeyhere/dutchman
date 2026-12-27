@@ -158,7 +158,7 @@ The parts:
 - **Header.** Which stage, which project and config, what the stage does, and
   how to rerun it by hand.
 - **`set_param general.maxThreads`.** From `[build] jobs`, clamped by the
-  adapter to what Vivado accepts.
+  script to the supported Linux range of 1 to 8.
 - **Input.** `open_checkpoint` for checkpoint stages, `open_project` for
   synth, `create_project` for project. Except at project and opt, the open is
   skipped when `dutchman_chain` is set, because in a `make hw` session the

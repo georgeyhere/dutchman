@@ -6,7 +6,9 @@
 - Python 3.11 or newer, or Python 3.10 with the `tomli` package. Dutchman has
   no other Python dependencies.
 - GNU Make, since `dutchman.mk` is the interface you call.
-- A sourced Vivado 2026.2 installation for hardware builds and previews.
+- A sourced Vivado installation matching the project pin for hardware builds
+  and previews. Vivado 2026.2 is qualified. Other versions produce a warning.
+  See {doc}`tool-versions`.
   A hardware preview validates the installation without launching Vivado.
   Generating scripts, listing projects and running the tests need no Xilinx
   tools.
@@ -105,7 +107,7 @@ Variables you can pass on the command line:
 | `DCP=<file>` | Start one stage (`opt`, `place`, `phys_opt`, `route` or `bit`) of one project from an explicit checkpoint. See {doc}`stages` |
 | `XSA=<file>` | Hardware platform for the later `sw` target. Parsed and path-checked now; `sw` is not built yet |
 | `GOAL=<goal>` | What `make check` validates |
-| `DRYRUN=1` | Preview the command. Python resolves and validates it, prints the ops it would run and writes, locks and launches nothing. A blocked preview exits nonzero |
+| `DRYRUN=1` | Preview the command. Python resolves and validates it, prints the planned steps and writes, locks and launches nothing. A blocked preview exits nonzero |
 | `DUTCHMAN_CALLER_DIR=<dir>` | Folder that relative `DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR` resolve from (default: make's working folder) |
 | `DUTCHMAN_PYTHON=<python>` | Python to use (default: the first of `python3.12`, `python3.11`, `python3`) |
 

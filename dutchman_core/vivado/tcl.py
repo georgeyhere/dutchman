@@ -1,8 +1,7 @@
-"""The single function that turns config values into Tcl words.
+"""Quote config values for generated Tcl.
 
-Every value that reaches a generated script goes through quote() (or
-words()/tcl_list(), which use it), so a path with spaces, brackets or dollar
-signs can never change what the script does.
+Use quote() or tcl_list() for Tcl words and quote_message() for text
+embedded inside a double-quoted diagnostic message.
 """
 
 import re
@@ -55,3 +54,11 @@ def quote(value):
 def tcl_list(values):
     """A Tcl list expression: [list a b c]. Vivado file commands need real lists."""
     return "[list " + " ".join(quote(v) for v in values) + "]" if values else "[list]"
+
+
+def quote_message(text: str) -> str:
+    """Text safe to embed inside a double-quoted Tcl string."""
+    out = []
+    for ch in str(text):
+        out.append("\\" + ch if ch in '\\"$[]' else ch)
+    return "".join(out)
