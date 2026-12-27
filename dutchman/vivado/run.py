@@ -279,7 +279,7 @@ def _invoke_vivado(session, scripts, chain, environ, out):
     child_env = child_environment(environ)
     with open(session.console, "w", encoding="utf-8") as console:
         try:
-            proc = subprocess.run(
+            proc = subprocess.Popen(
                 session.argv,
                 cwd=session.cwd,
                 env=child_env,
@@ -293,6 +293,20 @@ def _invoke_vivado(session, scripts, chain, environ, out):
                 "Verify that Vivado can run from that installation, then source its "
                 "settings64.sh and retry."
             ) from exc
+    with proc, open(session.console, encoding="utf-8", errors="replace") as console:
+        try:
+            running = True
+            while running:
+                try:
+                    proc.wait(timeout=0.5)
+                    running = False
+                except subprocess.TimeoutExpired:
+                    pass
+                out.write(console.read())
+                out.flush()
+        except BaseException:  # never leave Vivado running, for example after Ctrl-C
+            proc.kill()
+            raise
     return proc.returncode
 
 

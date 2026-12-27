@@ -119,27 +119,17 @@ def _show_files(script, out):
 
 
 def _preview(command, project, inputs, out):
-    if command.target == "hw":
-        reason = "hw runs every enabled stage"
-        if project.hw_session == "single":
-            driver = VivadoPaths(command.build_root, project).driver("<run-id>", "hw")
-            print(f"           session: {driver}", file=out)
-            reason += " (one session)"
-        else:
-            reason += " (one process per stage)"
-    elif command.checkpoint:
-        reason = (
-            "explicit stage from a supplied checkpoint; it does not certify local upstream stages"
-        )
-    else:
-        reason = "explicit stage in a fresh process"
+    if command.target == "hw" and project.hw_session == "single":
+        driver = VivadoPaths(command.build_root, project).driver("<run-id>", "hw")
+        print(f"           session: {driver}", file=out)
     print(f"           tool:    {inputs.executable} (version not probed)", file=out)
     for script in inputs.scripts:
-        print(f"  RUN      {script.stage:<10} {reason}", file=out)
+        print(f"  RUN      {script.stage}", file=out)
         _show_files(script, out)
         for stage, run_id in inputs.upstream.items():
             print(f"           uses:    {stage} run {run_id} (current)", file=out)
     if command.checkpoint:
+        print("           note:    does not certify local upstream stages", file=out)
         origin = command.checkpoint.provenance
         print(f"           origin:  {origin.origin} file", file=out)
         if origin.candidate_origin:

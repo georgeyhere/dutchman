@@ -20,9 +20,7 @@ from .vivado.paths import VivadoPaths
 def build(command: BuildCommand, out: TextIO, environ: Mapping[str, str] | None = None) -> int:
     """Preview or execute a Make target. Only execution takes a writer lock."""
     if command.dry_run:
-        print(
-            f"dutchman: {command.typed} (dry run: nothing is written, locked or launched)", file=out
-        )
+        print(f"dutchman: {command.typed}", file=out)
         print(f"  build root: {command.build_root}", file=out)
         if command.dcp:
             print(f"  DCP:        {command.dcp} (external, read-only)", file=out)
