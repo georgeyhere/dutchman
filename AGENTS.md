@@ -1,6 +1,6 @@
 # Dutchman working instructions
 
-Read `/home/george/.llms/AGENTS.md` before substantial work. This branch is the ground-up restart. The requirements and the phased implementation plan live in two shared Claude docs; `docs/plan.md` links them and records phase status. Phases 0 through 2 are complete; distinguish what is tested from what later phases propose.
+This branch is the ground-up restart. The requirements and the phased implementation plan live in two shared Claude docs; `docs/plan.md` links them and records phase status. Phases 0 through 2 are complete; distinguish what is tested from what later phases propose.
 
 The first implementation attempt is preserved on the `archive/phase1-attempt` branch and in the commits before the restart. It is historical evidence, not a build contract.
 
