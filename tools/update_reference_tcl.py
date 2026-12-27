@@ -4,8 +4,7 @@
     python3 tools/update_reference_tcl.py          # rewrite the reference files
     python3 tools/update_reference_tcl.py --check  # exit 1 if they are out of date
 
-The scripts are generated exactly as `make generate` would, for the default
-attempt, then the repository path is replaced by <repo> so no machine path is
+The scripts are generated exactly as `make generate` would, then the repository path is replaced by <repo> so no machine path is
 checked in. The reference lives in examples/zybo_demo/reference-tcl/.
 """
 
@@ -15,9 +14,9 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
-from dutchman.discovery import load_projects  # noqa: E402
-from dutchman.generate import generate_all  # noqa: E402
-from dutchman.layout import Layout  # noqa: E402
+from dutchman_core.configuration.discovery import load_projects  # noqa: E402
+from dutchman_core.vivado.generate import generate_all  # noqa: E402
+from dutchman_core.artifacts.layout import Layout  # noqa: E402
 
 DEMO = os.path.join(REPO, "examples", "zybo_demo")
 OUT = os.path.join(DEMO, "reference-tcl")

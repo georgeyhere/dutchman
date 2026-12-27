@@ -1,8 +1,8 @@
 import os
 import unittest
 
-from dutchman.config import load_project
-from dutchman.errors import ConfigError
+from dutchman_core.configuration.config import load_project, read_manifest, validate_manifest_schema
+from dutchman_core.errors import ConfigError
 
 from helpers import EXAMPLES, MINIMAL, TempConsumer
 
@@ -18,7 +18,6 @@ class ConfigTests(TempConsumer):
         p = load_project(self.project())
         self.assertEqual(p.name, "demo")
         self.assertEqual(p.jobs, 4)
-        self.assertTrue(p.require_timing_met)
         self.assertEqual(p.hw_session, "single")
         self.assertFalse(p.step("phys_opt").enabled)
         self.assertTrue(p.step("place").enabled)
@@ -110,6 +109,49 @@ class ConfigTests(TempConsumer):
         p = load_project(self.project(config=cfg, files=("rtl/top.v", "c/a.xdc", "c/z.xdc")))
         self.assertEqual([os.path.basename(c) for c in p.constraints], ["z.xdc", "a.xdc"])
 
+    def test_source_globs_sort_matches_and_keep_first_occurrence(self):
+        cfg = MINIMAL.replace('["rtl/top.v"]', '["rtl/z.v", "rtl/*.v", "rtl/a.v"]')
+        project = load_project(
+            self.project(config=cfg, files=("rtl/z.v", "rtl/b.v", "rtl/a.v", "c/a.xdc"))
+        )
+        self.assertEqual([os.path.basename(path) for path in project.rtl], ["z.v", "a.v", "b.v"])
+
+    def test_sections_aggregate_problems_in_read_order(self):
+        cfg = (
+            MINIMAL.replace('"c/a.xdc"', '"missing.xdc"')
+            + """
+[place.hooks]
+pre = ["missing.tcl"]
+[platform.bsp]
+option = []
+[apps.console]
+sources = ["missing.c"]
+"""
+        )
+        self.assertEqual(
+            self.problems(cfg),
+            [
+                "[sources] constraints: file not found: missing.xdc",
+                "[place.hooks] pre: file not found: missing.tcl",
+                "[platform] cpu: is required",
+                "[platform.bsp] option: must be a string, integer or true/false, got a list",
+                "[apps.console] sources: file not found: missing.c",
+            ],
+        )
+
+    def test_obsolete_quality_table_fails_with_migration_guidance(self):
+        for body in ("[quality]\nrequire_timing_met = true\n",
+                     "[quality]\nrequire_timing_met = false\n",
+                     "[quality]\n"):
+            with self.subTest(body=body):
+                probs = self.problems(MINIMAL + body)
+                self.assertTrue(any("quality: is obsolete" in p and "Remove [quality]" in p
+                                    and "require_timing_met" in p for p in probs), probs)
+        path = self.project(config=MINIMAL + "[quality]\nrequire_timing_met = false\n")
+        for op in ("hw", "route", "discovery"):
+            with self.subTest(op=op), self.assertRaisesRegex(ConfigError, "quality: is obsolete"):
+                load_project(path, operation=op)
+
 
 class ExampleConfigTests(unittest.TestCase):
     def test_blinky_example_loads(self):
@@ -117,6 +159,111 @@ class ExampleConfigTests(unittest.TestCase):
         self.assertTrue(p.step("phys_opt").enabled)
         self.assertEqual(len(p.step("place").hooks.pre), 1)
         self.assertEqual(len(p.constraints), 2)
+
+
+class OperationConfigTests(TempConsumer):
+    def test_discovery_skips_path_checks_across_sections(self):
+        cfg = (
+            MINIMAL
+            + """
+[phys_opt.hooks]
+pre = ["hooks/*.tcl"]
+[platform]
+xsa = "missing.xsa"
+[apps.console]
+sources = ["src/*.c"]
+include = ["missing-include"]
+"""
+        )
+        path = self.project(config=cfg, files=())
+        validate_manifest_schema(path, read_manifest(path))
+        with self.assertRaises(ConfigError) as cm:
+            load_project(path, operation="phys_opt")
+        self.assertEqual(
+            cm.exception.problems,
+            [
+                "[phys_opt] enabled: stage 'phys_opt' is disabled in the config",
+            ],
+        )
+
+    def test_missing_app_source_does_not_block_hardware(self):
+        cfg = MINIMAL.replace('[device]', 'vitis = "2026.2"\n[device]') + """
+[platform]
+cpu = "ps7_cortexa9_0"
+[apps.console]
+sources = ["src/missing.c"]
+"""
+        path = self.project(config=cfg)
+        self.assertEqual(load_project(path, operation="hw").name, "demo")
+        for operation in ("sw", "all"):
+            with self.subTest(operation=operation), self.assertRaisesRegex(ConfigError, "missing.c"):
+                load_project(path, operation=operation)
+
+    def test_only_board_users_need_board_repositories(self):
+        cfg = MINIMAL + '[repositories]\nboards = ["missing-boards"]\n'
+        path = self.project(config=cfg)
+        self.assertEqual(load_project(path, operation="hw").board_repos, ())
+        path = self.project(config=cfg.replace("[sources]", 'board_part = "vendor:board:part:1.0"\n[sources]'))
+        with self.assertRaisesRegex(ConfigError, "missing-boards"):
+            load_project(path, operation="hw")
+
+    def test_route_and_clean_do_not_require_project_sources(self):
+        cfg = MINIMAL + '[project.hooks]\npre = ["missing-project.tcl"]\n'
+        cfg += '[route.hooks]\npost = ["hooks/route.tcl"]\n'
+        cfg += '[phys_opt.hooks]\npre = ["unused.tcl"]\n'
+        path = self.project(config=cfg, files=("hooks/route.tcl",))
+        self.assertEqual(load_project(path, operation="clean").name, "demo")
+        route = load_project(path, operation="route")
+        self.assertEqual(route.step("route").hooks.post,
+                         (os.path.join(os.path.dirname(path), "hooks/route.tcl"),))
+        with self.assertRaisesRegex(ConfigError, "missing-project.tcl"):
+            load_project(path, operation="project")
+        with self.assertRaisesRegex(ConfigError, "is disabled"):
+            load_project(path, operation="phys_opt")
+        os.remove(route.step("route").hooks.post[0])
+        with self.assertRaisesRegex(ConfigError, "hooks/route.tcl"):
+            load_project(path, operation="route")
+
+    def test_unknown_keys_are_errors_even_in_inactive_sections(self):
+        path = self.project(config=MINIMAL + '[apps.console]\nsorce = ["missing.c"]\n')
+        with self.assertRaisesRegex(ConfigError, "sorce: unknown key"):
+            load_project(path, operation="hw")
+
+    def test_globs_work_when_project_folder_contains_glob_metacharacters(self):
+        shared = self.write("shared/sub/extra.sv", "module extra; endmodule\n")
+        cfg = MINIMAL.replace('"rtl/top.v"', '"rtl/*.v", "../../shared/**/*.sv"')
+        path = self.project("prj/demo [x]", config=cfg, files=("rtl/top.v", "c/a.xdc"))
+        for operation in (None, "clean"):
+            with self.subTest(operation=operation):
+                project = load_project(path, operation=operation)
+                self.assertEqual(
+                    project.rtl,
+                    (os.path.join(os.path.dirname(path), "rtl", "top.v"), os.path.normpath(shared)),
+                )
+
+    def test_bit_requires_top_while_route_does_not(self):
+        cfg = MINIMAL.replace('top = "top"\n', "")
+        path = self.project(config=cfg)
+        self.assertEqual(load_project(path, operation="route").name, "demo")
+        for operation in ("bit", "bitstream"):
+            with self.subTest(operation=operation), self.assertRaisesRegex(
+                ConfigError, r"\[sources\] top: is required"
+            ):
+                load_project(path, operation=operation)
+
+    def test_software_only_does_not_require_hardware_inputs(self):
+        path = self.project(config="""
+name = "demo"
+[tools]
+vitis = "2026.2"
+[platform]
+cpu = "ps7_cortexa9_0"
+[apps.console]
+sources = ["main.c"]
+""", files=("main.c",))
+        self.assertEqual(load_project(path, operation="sw").apps[0].name, "console")
+        with self.assertRaisesRegex(ConfigError, "vivado: is required"):
+            load_project(path, operation="all")
 
 
 if __name__ == "__main__":
