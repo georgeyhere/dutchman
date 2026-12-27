@@ -10,7 +10,7 @@ constraints file:
 | `ps_gpio` | A block design: Zynq PS7 with UART1 and an AXI GPIO driving the LEDs | Board files, a board part, block designs, early and final XSA, the `[platform]` table for later firmware |
 
 Both were built end to end with `make hw` on Vivado 2026.2, in one session
-and with one process per stage (Phase 2 qualification, see {doc}`plan`).
+and with one process per stage (Phase 2 qualification, see {doc}`roadmap`).
 
 ## Layout
 
@@ -59,15 +59,20 @@ The project names come from each `dutchman.toml`'s `name`, not from the folder.
 ```sh
 # needs no Xilinx tools
 make -C examples/zybo_demo list
-make -C examples/zybo_demo generate PROJECT=all
+make -C examples/zybo_demo tcl PROJECT=all
 
 # needs Vivado 2026.2 (see Getting started for setup.env)
 make -C examples/zybo_demo check GOAL=hw          # validate inputs and tools only
-make -C examples/zybo_demo hw DRYRUN=1            # preview the plan, change nothing
+make -C examples/zybo_demo hw DRYRUN=1            # preview the build, change nothing
 make -C examples/zybo_demo hw                     # blinky, the default
 make -C examples/zybo_demo hw PROJECT=ps_gpio
 # A second set of results needs its own build root (ATTEMPT= is refused):
 make -C examples/zybo_demo hw DUTCHMAN_BUILD_DIR=build/explore
+# Or reuse a baseline opt checkpoint in a second root without re-synthesising:
+make -C examples/zybo_demo place DCP=build/blinky/opt/opt.dcp DUTCHMAN_BUILD_DIR=build/explore
+make -C examples/zybo_demo phys_opt DUTCHMAN_BUILD_DIR=build/explore
+make -C examples/zybo_demo route DUTCHMAN_BUILD_DIR=build/explore
+make -C examples/zybo_demo bit DUTCHMAN_BUILD_DIR=build/explore
 make -C examples/zybo_demo clean DRYRUN=1         # list what clean would remove
 ```
 

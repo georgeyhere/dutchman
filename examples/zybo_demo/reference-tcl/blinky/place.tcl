@@ -1,7 +1,7 @@
 # Dutchman stage: place
 # Project: blinky  (<repo>/examples/zybo_demo/blinky/dutchman.toml)
 # Place from the opt checkpoint.
-# Generator: dutchman_core.vivado.place.stage_place
+# Generator: dutchman.vivado.place.stage_place
 #
 # Generated from the project config; edit dutchman.toml, not this file.
 # Rerun by hand from any folder:
@@ -9,13 +9,13 @@
 
 ################################################################################
 # Setup
-# Generator: dutchman_core.vivado.script.Script.__init__
+# Generator: dutchman.vivado.script.Script.__init__
 ################################################################################
 set_param general.maxThreads 4
 
 ################################################################################
 # Input: opt checkpoint
-# Generator: dutchman_core.vivado.script.open_input
+# Generator: dutchman.vivado.script.open_input
 ################################################################################
 # In a chained make hw, the previous stage left this design open.
 if {![info exists dutchman_chain]} {
@@ -24,31 +24,31 @@ if {![info exists dutchman_chain]} {
 
 ################################################################################
 # Hook point place.pre
-# Generator: dutchman_core.vivado.script.Script.hooks
+# Generator: dutchman.vivado.script.Script.hooks
 ################################################################################
 source <repo>/examples/zybo_demo/blinky/timing/report_before_place.tcl
 
 ################################################################################
 # Main command: place_design
-# Generator: dutchman_core.vivado.place.stage_place
+# Generator: dutchman.vivado.place.stage_place
 ################################################################################
 place_design -directive ExtraNetDelay_high
 
 ################################################################################
 # Hook point place.post: no hooks declared
-# Generator: dutchman_core.vivado.script.Script.hooks
+# Generator: dutchman.vivado.script.Script.hooks
 ################################################################################
 
 ################################################################################
 # Products
-# Generator: dutchman_core.vivado.place.stage_place
+# Generator: dutchman.vivado.place.stage_place
 ################################################################################
 file mkdir <repo>/examples/zybo_demo/build/blinky/place
 write_checkpoint -force <repo>/examples/zybo_demo/build/blinky/place/place.dcp
 
 ################################################################################
 # Reports
-# Generator: dutchman_core.vivado.script.Script.reports
+# Generator: dutchman.vivado.script.Script.reports
 ################################################################################
 report_timing_summary -file <repo>/examples/zybo_demo/build/blinky/place/place_timing.rpt
 report_utilization -file <repo>/examples/zybo_demo/build/blinky/place/place_utilization.rpt

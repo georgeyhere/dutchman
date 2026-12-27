@@ -5,13 +5,13 @@ from dataclasses import replace
 
 from helpers import TempConsumer, vendor_root
 
-from dutchman_core.shared.config import load_project
-from dutchman_core.shared.errors import DutchmanError
-from dutchman_core.vivado.generate import generate
-from dutchman_core.vivado.installation import resolve_executable
-from dutchman_core.vivado.paths import VivadoPaths
-from dutchman_core.vivado.reports import parse_timing_summary
-from dutchman_core.vivado.run import child_environment
+from dutchman.shared.config import load_project
+from dutchman.shared.errors import DutchmanError
+from dutchman.vivado.generate import generate
+from dutchman.vivado.installation import resolve_executable
+from dutchman.vivado.paths import VivadoPaths
+from dutchman.vivado.reports import parse_timing_summary
+from dutchman.vivado.run import child_environment
 
 
 def make_exe(path):

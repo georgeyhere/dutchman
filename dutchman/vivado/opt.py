@@ -1,38 +1,41 @@
-"""Place from the opt checkpoint."""
+"""Optimise the netlist from the synthesis checkpoint."""
 
+from ..shared.tcl import quote
 from .dcp import CheckpointInput
 from .paths import VivadoPaths
-from .script import Script, StageScript, open_explicit, open_input
+from .script import Script, StageScript, open_explicit
 from .stages import previous_stage
-from .tcl import quote
 
 
-def stage_place(paths: VivadoPaths, checkpoint: CheckpointInput | None = None) -> StageScript:
-    """Render the place stage, optionally using an explicit checkpoint."""
-    stage = "place"
+def stage_opt(paths: VivadoPaths, checkpoint: CheckpointInput | None = None) -> StageScript:
+    """Render the opt stage, optionally using an explicit checkpoint."""
+    stage = "opt"
     step = paths.project.step(stage)
     predecessor = previous_stage(paths.project, stage)
     input_path = checkpoint.path if checkpoint is not None else paths.checkpoint(predecessor)
-    source = f"{__name__}.stage_place"
+    source = f"{__name__}.stage_opt"
     script = Script(
-        paths, stage, "Place from the opt checkpoint.", source, external=checkpoint is not None
+        paths,
+        stage,
+        "Optimise the netlist from the synthesis checkpoint.",
+        source,
+        external=checkpoint is not None,
     )
     script.blank()
     if checkpoint is not None:
         open_explicit(script, checkpoint)
     else:
-        open_input(
-            script,
+        script.section("Input: synth checkpoint", source)
+        script.add(
+            "# opt always opens the synth checkpoint; synth closes its project.",
             f"open_checkpoint {quote(input_path)}",
-            "In a chained make hw, the previous stage left this design open.",
-            label=f"Input: {predecessor} checkpoint",
         )
     script.blank()
     script.hooks(f"{stage}.pre", step.hooks.pre)
     script.blank()
-    script.section("Main command: place_design", source)
+    script.section("Main command: opt_design", source)
     directive = f" -directive {quote(step.directive)}" if step.directive else ""
-    script.add(f"place_design{directive}")
+    script.add(f"opt_design{directive}")
     script.blank()
     script.hooks(f"{stage}.post", step.hooks.post)
     script.blank()

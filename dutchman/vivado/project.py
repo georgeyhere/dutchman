@@ -2,6 +2,7 @@
 
 import os
 
+from ..shared.tcl import quote, quote_message, tcl_list
 from .ip import (
     project_ip_dirs,
     standalone_ip_cleanup_lines,
@@ -11,7 +12,6 @@ from .ip import (
 )
 from .paths import VivadoPaths
 from .script import CHAIN_OPEN, Script, StageScript, board_repos
-from .tcl import quote, quote_message, tcl_list
 
 
 def stage_project(paths: VivadoPaths) -> StageScript:

@@ -1,10 +1,10 @@
 import os
 import unittest
 
-from dutchman_core.shared.projects import (discover_projects, find_configs,
+from dutchman.shared.projects import (discover_projects, find_configs,
                                                    load_projects, select, select_manifests,
                                                    validate_selection)
-from dutchman_core.shared.errors import DutchmanError
+from dutchman.shared.errors import DutchmanError
 
 from helpers import MINIMAL, TempConsumer
 

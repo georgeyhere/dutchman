@@ -1,8 +1,8 @@
 """Generate Tcl to run synthesis and save a linked checkpoint."""
 
+from ..shared.tcl import quote
 from .paths import VivadoPaths
 from .script import Script, StageScript, board_repos, open_input
-from .tcl import quote
 
 
 def stage_synth(paths: VivadoPaths) -> StageScript:

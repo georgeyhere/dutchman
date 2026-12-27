@@ -1,7 +1,7 @@
 # Dutchman stage: synth
 # Project: blinky  (<repo>/examples/zybo_demo/blinky/dutchman.toml)
 # Synthesise as a project run, then save a linked checkpoint for opt.
-# Generator: dutchman_core.vivado.synth.stage_synth
+# Generator: dutchman.vivado.synth.stage_synth
 #
 # Generated from the project config; edit dutchman.toml, not this file.
 # Rerun by hand from any folder:
@@ -9,13 +9,13 @@
 
 ################################################################################
 # Setup
-# Generator: dutchman_core.vivado.script.Script.__init__
+# Generator: dutchman.vivado.script.Script.__init__
 ################################################################################
 set_param general.maxThreads 4
 
 ################################################################################
 # Input: project
-# Generator: dutchman_core.vivado.script.open_input
+# Generator: dutchman.vivado.script.open_input
 ################################################################################
 # In a chained make hw, the project stage left the project open.
 if {![info exists dutchman_chain]} {
@@ -24,7 +24,7 @@ if {![info exists dutchman_chain]} {
 
 ################################################################################
 # Setup: synthesis run
-# Generator: dutchman_core.vivado.synth.stage_synth
+# Generator: dutchman.vivado.synth.stage_synth
 ################################################################################
 # Files may have changed since the project stage; refresh before synthesis.
 update_compile_order -fileset sources_1
@@ -34,12 +34,12 @@ set_property STEPS.SYNTH_DESIGN.ARGS.FLATTEN_HIERARCHY rebuilt $run
 
 ################################################################################
 # Hook point synth.pre: no hooks declared
-# Generator: dutchman_core.vivado.script.Script.hooks
+# Generator: dutchman.vivado.script.Script.hooks
 ################################################################################
 
 ################################################################################
 # Main command: synth_1
-# Generator: dutchman_core.vivado.synth.stage_synth
+# Generator: dutchman.vivado.synth.stage_synth
 ################################################################################
 reset_runs synth_1
 launch_runs synth_1 -jobs 4
@@ -53,19 +53,19 @@ open_run synth_1
 
 ################################################################################
 # Hook point synth.post: no hooks declared
-# Generator: dutchman_core.vivado.script.Script.hooks
+# Generator: dutchman.vivado.script.Script.hooks
 ################################################################################
 
 ################################################################################
 # Products
-# Generator: dutchman_core.vivado.synth.stage_synth
+# Generator: dutchman.vivado.synth.stage_synth
 ################################################################################
 file mkdir <repo>/examples/zybo_demo/build/blinky/synth
 write_checkpoint -force <repo>/examples/zybo_demo/build/blinky/synth/synth.dcp
 
 ################################################################################
 # Reports
-# Generator: dutchman_core.vivado.script.Script.reports
+# Generator: dutchman.vivado.script.Script.reports
 ################################################################################
 report_timing_summary -file <repo>/examples/zybo_demo/build/blinky/synth/synth_timing.rpt
 report_utilization -file <repo>/examples/zybo_demo/build/blinky/synth/synth_utilization.rpt
@@ -77,7 +77,7 @@ foreach rpt [list <repo>/examples/zybo_demo/build/blinky/synth/synth_timing.rpt 
 
 ################################################################################
 # Close / session handoff
-# Generator: dutchman_core.vivado.synth.stage_synth
+# Generator: dutchman.vivado.synth.stage_synth
 ################################################################################
 # Always close, even in a chained make hw: opt reopens the checkpoint so
 # every later stage works on a checkpoint design outside the project, as

@@ -1,7 +1,7 @@
 """Generate and write standalone stage scripts and run-specific Vivado drivers."""
 
-import os
-
+from ..shared.files import write_if_changed
+from ..shared.tcl import quote
 from .bitstream import stage_bitstream
 from .dcp import CheckpointInput
 from .opt import stage_opt
@@ -13,7 +13,6 @@ from .route import stage_route
 from .script import CHAIN_VAR, StageScript, _check_comment_text, _section_banner
 from .stages import stages_for
 from .synth import stage_synth
-from .tcl import quote
 
 _CHECKPOINT_STAGES = {
     "opt": stage_opt,
@@ -104,20 +103,6 @@ def generate_all(paths):
     return [generate(paths, st) for st in stages_for(paths.project)]
 
 
-def write_scripts(scripts):
-    """Write scripts, touching only files whose text changed. Returns paths written."""
-    written = []
-    for sc in scripts:
-        os.makedirs(os.path.dirname(sc.path), exist_ok=True)
-        try:
-            with open(sc.path, encoding="utf-8") as f:
-                if f.read() == sc.text:
-                    continue
-        except FileNotFoundError:
-            pass
-        tmp = sc.path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            f.write(sc.text)
-        os.replace(tmp, sc.path)
-        written.append(sc.path)
-    return written
+def write_scripts(scripts: list[StageScript]) -> list[str]:
+    """Return the paths of the scripts whose contents changed."""
+    return [script.path for script in scripts if write_if_changed(script.path, script.text)]

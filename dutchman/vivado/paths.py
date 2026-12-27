@@ -22,8 +22,6 @@ build/<project>/
 """
 
 import os
-import secrets
-import time
 
 from ..shared.build_directory import LOCK, MARKER, canonical_root
 
@@ -73,11 +71,6 @@ def required_products(paths, stage):
     return (("checkpoint", paths.checkpoint(stage)),) + tuple(
         (f"report:{k}", paths.report(stage, k)) for k in REPORT_KINDS[stage]
     )
-
-
-def new_run_id():
-    """A readable, sortable, random identifier for one invocation's sessions."""
-    return time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
 
 
 class VivadoPaths:

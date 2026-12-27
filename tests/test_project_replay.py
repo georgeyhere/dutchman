@@ -25,12 +25,12 @@ import tempfile
 import textwrap
 import unittest
 
-from dutchman_core import cli
-from dutchman_core.shared.config import load_project
-from dutchman_core.shared.errors import ConfigError
-from dutchman_core.vivado.generate import generate, write_scripts
-from dutchman_core.vivado.ip import project_ip_dirs, standalone_ip_staging_dir
-from dutchman_core.vivado.paths import VivadoPaths
+from dutchman import cli
+from dutchman.shared.config import load_project
+from dutchman.shared.errors import ConfigError
+from dutchman.vivado.generate import generate, write_scripts
+from dutchman.vivado.ip import project_ip_dirs, standalone_ip_staging_dir
+from dutchman.vivado.paths import VivadoPaths
 
 from helpers import vendor_root
 from helpers import EXAMPLES, REPO, TempConsumer
@@ -752,7 +752,7 @@ class ProjectReplayTests(_ReplayBase):
         self.write("prj/demo/ip/clk_wiz_0.xci", "VLNV=xilinx.com:ip:clk_wiz:6.0\nFREQ=100\n")
         hook_ip = self.write("prj/demo/hook_ip/pre_core.xci",
                              "VLNV=xilinx.com:ip:clk_wiz:6.0\nFROM_HOOK=1\n")
-        from dutchman_core.vivado.tcl import quote as tcl_quote
+        from dutchman.shared.tcl import quote as tcl_quote
         hook_script = self.write("prj/demo/hooks/pre_ip.tcl", textwrap.dedent(f"""\
             import_ip -srcset sources_1 [list {tcl_quote(hook_ip)}]
         """))

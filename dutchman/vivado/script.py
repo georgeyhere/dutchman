@@ -4,9 +4,9 @@ import shlex
 from dataclasses import dataclass
 
 from ..shared.config import Project
+from ..shared.tcl import quote, tcl_list
 from .dcp import CheckpointInput, checkpoint_guard
 from .paths import REPORT_KINDS, VivadoPaths, required_products
-from .tcl import quote, tcl_list
 
 # A single-session run driver sets this variable before it sources the stage
 # scripts (see generate_driver). A stage then

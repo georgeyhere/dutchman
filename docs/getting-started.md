@@ -56,7 +56,7 @@ If an unrelated file makes that ambiguous, for example one whose name spans
 two entries, Make stops with a `dutchman.mk:` error naming the candidates.
 Set `DUTCHMAN_ROOT` to the consumer root, or include `dutchman.mk` by a path
 that names only one of them. Native Make runs from space-containing paths are not yet qualified
-on Vivado (see {doc}`plan`).
+on Vivado (see {doc}`roadmap`).
 
 ## Tell Dutchman where the tools are
 
@@ -83,6 +83,20 @@ When migrating, replace `.dutchman.local.toml` and Dutchman-specific tool
 path overrides with the sourced setup. Old files are ignored and left
 untouched. The vendor roots must be absolute. An unsourced shell can still
 list projects, generate Tcl and run the tool-free suite.
+
+## First build
+
+Once `setup.env` is sourced in your consumer root, run through the flow step
+by step:
+
+```sh
+make list                        # discover projects without Xilinx tools
+make check GOAL=hw               # verify manifest, inputs, workspace and Vivado
+make hw DRYRUN=1                 # preview planned steps without writing
+make hw                          # run every enabled stage in one Vivado session
+make route                       # rerun routing alone from the placed checkpoint
+```
+
 ## Make targets
 
 | Target | Does |
@@ -107,7 +121,7 @@ Variables you can pass on the command line:
 | `DCP=<file>` | Start one stage (`opt`, `place`, `phys_opt`, `route` or `bit`) of one project from an explicit checkpoint. See {doc}`stages` |
 | `XSA=<file>` | Hardware platform for the later `sw` target. Parsed and path-checked now; `sw` is not built yet |
 | `GOAL=<goal>` | What `make check` validates |
-| `DRYRUN=1` | Preview the command. Python resolves and validates it, prints the planned steps and writes, locks and launches nothing. A blocked preview exits nonzero |
+| `DRYRUN=1` | Preview the command. Python resolves and validates it, shows the stages or file changesned steps and writes, locks and launches nothing. A blocked preview exits nonzero |
 | `DUTCHMAN_CALLER_DIR=<dir>` | Folder that relative `DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR` resolve from (default: make's working folder) |
 | `DUTCHMAN_PYTHON=<python>` | Python to use (default: the first of `python3.12`, `python3.11`, `python3`) |
 

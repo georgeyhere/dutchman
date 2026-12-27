@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import sys
 
-from dutchman_core.shared.build_directory import ProjectLock
+from dutchman.shared.build_directory import ProjectLock
 from helpers import vendor_root
 from helpers import REPO, TempConsumer
 

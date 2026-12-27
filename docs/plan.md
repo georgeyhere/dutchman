@@ -60,10 +60,9 @@ locks or tool processes.
   path overrides (`DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR`) consistently
   from the caller's working directory. Validate only the inputs needed for
   that operation. `GOAL` belongs to `check`. No plan target.
-* **BuildStep.** For each requested result return its scope, predecessor
-  identities, action, reason and expected outputs. Preview and execution
-  consume the same ordered steps. Revalidate under lock before writes.
-  The executor alone starts tools. Offline inspection flags unknown facts.
+* **Validation and execution.** Preview and execution use the same read-only
+  checks. Validate all selected projects before any writes. Recheck inputs and
+  file changes under lock. Only execution starts tools.
 * **Evidence.** Key by canonical build root, project, stage and result name.
   Include schema version, run identity, state, effective inputs, producer
   identity, upstream run IDs, output identities, reported metrics, Git
@@ -100,7 +99,7 @@ locks or tool processes.
   errors, including fatal bitstream DRCs. Failed hooks or missing required
   reports fail their producer. No Dutchman waiver mechanism.
 * Keep Python in charge of stage selection. Preserve standalone stage Tcl,
-  serialization via `dutchman_core/vivado/tcl.py` and offline checks of the
+  serialization via `dutchman/shared/tcl.py` and offline checks of the
   pinned tool installation.
   Give each session a unique log and driver, and verify stage completion
   independently inside the chain. Refresh compile order at synthesis.

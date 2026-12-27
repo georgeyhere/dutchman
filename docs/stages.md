@@ -123,26 +123,55 @@ the example, with the paths shortened:
 # Dutchman stage: place
 # Project: blinky  (/work/examples/zybo_demo/blinky/dutchman.toml)
 # Place from the opt checkpoint.
+# Generator: dutchman.vivado.place.stage_place
 #
 # Generated from the project config; edit dutchman.toml, not this file.
 # Rerun by hand from any folder:
 #   vivado -mode batch -notrace -source /work/examples/zybo_demo/build/blinky/scripts/place.tcl
 
+################################################################################
+# Setup
+# Generator: dutchman.vivado.script.Script.__init__
+################################################################################
 set_param general.maxThreads 4
+
+################################################################################
+# Input: opt checkpoint
+# Generator: dutchman.vivado.script.open_input
+################################################################################
 # In a chained make hw, the previous stage left this design open.
 if {![info exists dutchman_chain]} {
     open_checkpoint /work/examples/zybo_demo/build/blinky/opt/opt.dcp
 }
 
+################################################################################
 # Hook point place.pre
+# Generator: dutchman.vivado.script.Script.hooks
+################################################################################
 source /work/examples/zybo_demo/blinky/timing/report_before_place.tcl
 
+################################################################################
+# Main command: place_design
+# Generator: dutchman.vivado.place.stage_place
+################################################################################
 place_design -directive ExtraNetDelay_high
 
+################################################################################
 # Hook point place.post: no hooks declared
+# Generator: dutchman.vivado.script.Script.hooks
+################################################################################
 
+################################################################################
+# Products
+# Generator: dutchman.vivado.place.stage_place
+################################################################################
 file mkdir /work/examples/zybo_demo/build/blinky/place
 write_checkpoint -force /work/examples/zybo_demo/build/blinky/place/place.dcp
+
+################################################################################
+# Reports
+# Generator: dutchman.vivado.script.Script.reports
+################################################################################
 report_timing_summary -file /work/examples/zybo_demo/build/blinky/place/place_timing.rpt
 report_utilization -file /work/examples/zybo_demo/build/blinky/place/place_utilization.rpt
 foreach rpt [list /work/examples/zybo_demo/build/blinky/place/place_timing.rpt /work/examples/zybo_demo/build/blinky/place/place_utilization.rpt] {
@@ -177,18 +206,23 @@ The parts:
 ### project
 
 Sets `board.repoPaths` (board repos must be set before a project is created),
-creates the project for the part and optional `board_part`, sets the IP repo
-paths, then:
+creates the project for the part and optional `board_part`, sets
+`ip_repo_paths` and runs `update_ip_catalog -rebuild` when IP repositories are
+configured, clears stale workspace IP folders (`<name>.srcs/sources_1/ip`,
+`<name>.gen/sources_1/ip` and `ip_staging`), then:
 
 1. runs `project.pre` hooks;
-2. adds RTL, IP and constraints as one Tcl list each, constraints in the order
-   declared;
+2. adds RTL and constraints as Tcl lists (constraints in the order declared),
+   and stages a copy of each declared standalone `.xci`/`.xcix` under
+   `project/ip_staging/` before running `import_ip` so Vivado's locks and
+   generated files never touch the consumer's directories;
 3. sources each block design script, then finds the `.bd` files it created,
    validates, saves and generates each one, and adds a top-level wrapper made
    by `make_wrapper`. An exported script that returns a nonzero integer stops
    the build. A script that creates no block design is an error;
-4. generates IP output products;
-5. sets the top module, runs `project.post` hooks;
+4. generates output products for imported standalone IP inside the workspace;
+5. sets the top module and runs `update_compile_order -fileset sources_1`,
+   then runs `project.post` hooks;
 6. for block designs, writes `xsa/early.xsa` with
    `write_hw_platform -fixed`. This metadata-only XSA lets firmware build
    before synthesis finishes;
@@ -197,11 +231,13 @@ paths, then:
 
 ### synth
 
-Opens the `.xpr`, sets the `STEPS.SYNTH_DESIGN.ARGS.*` properties from
-`[synth]`, runs `synth.pre` hooks, then `reset_runs`, `launch_runs -jobs N` and
-`wait_on_runs` on `synth_1`. It checks the run reached 100%, then
-`open_run synth_1` before `synth.post` hooks and `write_checkpoint`, then
-closes the project, even in a `make hw` session.
+Opens the `.xpr`, refreshes compile order with
+`update_compile_order -fileset sources_1` (so in-place RTL edits are picked up),
+sets the `STEPS.SYNTH_DESIGN.ARGS.*` properties from `[synth]`, runs
+`synth.pre` hooks, then `reset_runs`, `launch_runs -jobs N` and `wait_on_runs`
+on `synth_1`. It checks the run reached 100%, then `open_run synth_1` before
+`synth.post` hooks and `write_checkpoint`, then closes the project, even in a
+`make hw` session.
 
 The `open_run` matters. The project run's own checkpoint leaves IP as black
 boxes; the checkpoint written after `open_run` has them linked. This was found

@@ -1,7 +1,7 @@
 # Dutchman stage: bitstream
 # Project: ps_gpio  (<repo>/examples/zybo_demo/ps_gpio/dutchman.toml)
 # Write the bitstream and final XSA from the routed checkpoint.
-# Generator: dutchman_core.vivado.bitstream.stage_bitstream
+# Generator: dutchman.vivado.bitstream.stage_bitstream
 #
 # Generated from the project config; edit dutchman.toml, not this file.
 # Rerun by hand from any folder:
@@ -9,13 +9,13 @@
 
 ################################################################################
 # Setup
-# Generator: dutchman_core.vivado.script.Script.__init__
+# Generator: dutchman.vivado.script.Script.__init__
 ################################################################################
 set_param general.maxThreads 8
 
 ################################################################################
 # Input: route checkpoint
-# Generator: dutchman_core.vivado.script.open_input
+# Generator: dutchman.vivado.script.open_input
 ################################################################################
 # In a chained make hw, route left the routed design open.
 if {![info exists dutchman_chain]} {
@@ -24,12 +24,12 @@ if {![info exists dutchman_chain]} {
 
 ################################################################################
 # Hook point bitstream.pre: no hooks declared
-# Generator: dutchman_core.vivado.script.Script.hooks
+# Generator: dutchman.vivado.script.Script.hooks
 ################################################################################
 
 ################################################################################
 # Main command and products
-# Generator: dutchman_core.vivado.bitstream.stage_bitstream
+# Generator: dutchman.vivado.bitstream.stage_bitstream
 ################################################################################
 # Negative slack alone does not block bitstream generation; Vivado
 # enforces fatal DRCs during write_bitstream.
@@ -40,6 +40,6 @@ write_hw_platform -fixed -include_bit -force -file <repo>/examples/zybo_demo/bui
 
 ################################################################################
 # Hook point bitstream.post: no hooks declared
-# Generator: dutchman_core.vivado.script.Script.hooks
+# Generator: dutchman.vivado.script.Script.hooks
 ################################################################################
 puts "DUTCHMAN: bitstream finished"

@@ -24,7 +24,7 @@ table below says so. For what the code does today see {doc}`getting-started`,
 | Area | Status at Phase 2 (complete) | Still proposed |
 | --- | --- | --- |
 | Hardware commands | `make project synth opt place phys_opt route bit hw` run guarded, verified stages. `make hw` always runs every enabled stage | Reusing current results and skipping stages (Phase 3) |
-| Preview and scripts | `DRYRUN=1` prints the plan and writes, locks and launches nothing. `make check GOAL=…`, `make tcl` and its alias `make generate` | Reuse decisions and offline status in previews |
+| Preview and scripts | `DRYRUN=1` shows the stages or file changes and writes, locks and launches nothing. `make check GOAL=…`, `make tcl` and its alias `make generate` | Reuse decisions and offline status in previews |
 | Results and paths | One active result per stage: `synth/`, `opt/`, `place/`, `phys_opt/`, `route/`, `bit/`. Run-specific `scripts/<run-id>/` and `logs/<run-id>/`. A second root via `DUTCHMAN_BUILD_DIR` | `platform/`, `apps/`, `sim/` folders |
 | Obsolete settings | `ATTEMPT=`, `[attempts]` and `[quality]` are refused with migration guidance | None |
 | Timing and DRC | WNS and WHS are reported after route. Timing, route status and DRC reports are kept. Negative slack does not block the bitstream. Vivado's fatal DRCs fail it | Status display of slack and handoff provenance |
@@ -265,7 +265,7 @@ decisions that are proposed: today it lists every enabled stage as a run.
 
 | Command | Writes scripts? | Launches Vivado? | What you get |
 | --- | --- | --- | --- |
-| `make hw DRYRUN=1` | No | No | The planned steps and any blockers, including a missing or invalid sourced Vivado installation. Reuse decisions are proposed |
+| `make hw DRYRUN=1` | No | No | The selected stages and any blockers, including a missing or invalid sourced Vivado installation. Reuse decisions are proposed |
 | `make tcl` | Yes | No | Readable scripts under `build/controller/scripts/`, including `project.tcl` |
 | `make project` | Yes | Yes | Recreated Vivado project, BD products and early XSA for the controller |
 
@@ -910,4 +910,4 @@ This draft leaves a dedicated GUI launch target, automatic strategy sweeps,
 remote builds, post-route simulation, deployment and boot packaging open
 for later review. CLI spellings for external inputs, hook dependency syntax,
 header discovery and backend-specific bench conventions need qualification.
-The [roadmap](plan.md) tracks the engineering work.
+The [roadmap](roadmap.md) tracks the engineering work.

@@ -9,7 +9,7 @@ import sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from dutchman_core.cli import main  # noqa: E402
+from dutchman.cli import main  # noqa: E402
 
 if __name__ == "__main__":
     sys.exit(main())

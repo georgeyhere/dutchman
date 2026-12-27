@@ -13,12 +13,12 @@ import sys
 import unittest
 from pathlib import Path
 
-from dutchman_core import cli, build
-from dutchman_core.build import plan_build
-from dutchman_core.shared.errors import DutchmanError
-from dutchman_core.arguments import OBSOLETE, parse_command
-from dutchman_core.shared.config import load_project
-from dutchman_core.vivado.paths import VivadoPaths
+from dutchman import cli, build
+from unittest import mock
+from dutchman.shared.errors import DutchmanError
+from dutchman.arguments import OBSOLETE, parse_command
+from dutchman.shared.config import load_project
+from dutchman.vivado.paths import VivadoPaths
 from helpers import vendor_root
 from helpers import MINIMAL, TempConsumer, driver_sources, fake_dcp, record_chain
 from test_consumer_commands import ConsumerCmdBase
@@ -365,8 +365,19 @@ class DryRunTests(RequestCase):
                           ("project", "synth", "opt", "place", "route", "bitstream")])
 
 
+def before_lock(change):
+    """Simulate an external change after validation, before the real writer takes its lock."""
+    writer = build.workspace_writer
+
+    def changed(*args, **kwargs):
+        change()
+        return writer(*args, **kwargs)
+
+    return mock.patch.object(build, "workspace_writer", changed)
+
+
 class GuardedWriterTests(TempConsumer):
-    """Execution rechecks each project's ops under its lock."""
+    """Execution rechecks each project's inputs under its lock."""
 
     def setUp(self):
         super().setUp()
@@ -389,11 +400,8 @@ class GuardedWriterTests(TempConsumer):
                             load_project(os.path.join(self.root, "prj", "a", "dutchman.toml"))),
                      "opt")
         request = self.request("place")
-        ops = plan_build(request, self.environ)
-        self.assertTrue(all(d.ok for d in ops))
-        os.remove(opt)
-        with self.assertRaises(DutchmanError) as exc:
-            build.execute_build(request, ops, io.StringIO(), self.environ)
+        with before_lock(lambda: os.remove(opt)), self.assertRaises(DutchmanError) as exc:
+            build.build(request, io.StringIO(), self.environ)
         self.assertIn("Refused under the lock", str(exc.exception))
         self.assertFalse(os.path.exists(self.log))
 
@@ -552,46 +560,48 @@ class DecisionRecheckTests(TempConsumer):
         Path(self.ws, "synth").mkdir()
         Path(self.ws, "synth", "synth.dcp").write_bytes(b"synth\n")
         request = parse_command("clean", root=self.root, project="alpha")
-        ops = plan_build(request, {})
-        self.assertNotIn(os.path.join(self.ws, "late.txt"), ops[0].outputs)
-        Path(self.ws, "late.txt").write_bytes(b"arrived after the op\n")
-        before = self.tree()
-        with self.assertRaises(DutchmanError) as exc:
-            build.execute_build(request, ops, io.StringIO(), {})
-        self.assertIn("changed between planning and the lock", str(exc.exception))
+        before = {}
+
+        def change():
+            Path(self.ws, "late.txt").write_bytes(b"late output")
+            before.update(self.tree())
+
+        with before_lock(change), self.assertRaises(DutchmanError) as exc:
+            build.build(request, io.StringIO(), {})
+        self.assertIn("changed before the lock", str(exc.exception))
         self.assertEqual(self.tree(), before)
 
     def test_clean_removes_exactly_the_decided_paths(self):
         Path(self.ws, "synth").mkdir()
         Path(self.ws, "synth", "synth.dcp").write_bytes(b"synth\n")
         request = parse_command("clean", root=self.root, project="alpha")
-        ops = plan_build(request, {})
         out = io.StringIO()
-        self.assertEqual(build.execute_build(request, ops, out, {}), 0)
+        self.assertEqual(build.build(request, out, {}), 0)
         removed = [line.split("removed ", 1)[1] for line in out.getvalue().splitlines()]
-        self.assertEqual(removed, list(ops[0].outputs))
+        self.assertEqual(removed, [os.path.join(self.ws, name) for name in ("scripts", "synth")])
         self.assertEqual(sorted(os.listdir(self.ws)), [".dutchman-workspace", ".lock"])
 
     def test_generate_refuses_when_scripts_change_after_the_decision(self):
         scripts = os.path.join(self.ws, "scripts")
         Path(scripts, "project.tcl").write_bytes(b"stale project\n")
         request = parse_command("generate", root=self.root, project="alpha")
-        ops = plan_build(request, {})
-        self.assertEqual(ops[0].outputs, (os.path.join(scripts, "project.tcl"),))
-        Path(scripts, "synth.tcl").write_bytes(b"edited after the op\n")
-        before = self.tree()
-        with self.assertRaises(DutchmanError) as exc:
-            build.execute_build(request, ops, io.StringIO(), {})
-        self.assertIn("changed between planning and the lock", str(exc.exception))
+        before = {}
+
+        def change():
+            Path(scripts, "synth.tcl").write_bytes(b"edited script")
+            before.update(self.tree())
+
+        with before_lock(change), self.assertRaises(DutchmanError) as exc:
+            build.build(request, io.StringIO(), {})
+        self.assertIn("changed before the lock", str(exc.exception))
         self.assertEqual(self.tree(), before)
 
     def test_generate_writes_exactly_the_decided_scripts(self):
         scripts = os.path.join(self.ws, "scripts")
         Path(scripts, "project.tcl").write_bytes(b"stale project\n")
         request = parse_command("generate", root=self.root, project="alpha")
-        ops = plan_build(request, {})
         out = io.StringIO()
-        self.assertEqual(build.execute_build(request, ops, out, {}), 0)
+        self.assertEqual(build.build(request, out, {}), 0)
         self.assertIn("(1 changed)", out.getvalue())
         self.assertNotEqual(Path(scripts, "project.tcl").read_bytes(), b"stale project\n")
 

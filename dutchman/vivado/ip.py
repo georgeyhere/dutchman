@@ -2,7 +2,7 @@
 
 import os
 
-from .tcl import quote, tcl_list
+from ..shared.tcl import quote, tcl_list
 
 
 def project_ip_dirs(project_dir: str, project_name: str) -> tuple[str, ...]:

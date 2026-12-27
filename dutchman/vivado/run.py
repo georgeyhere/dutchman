@@ -21,24 +21,33 @@ therefore leaves place current, route failed and bit ineligible.
 There is no incremental scheduling here: the caller chooses the stages.
 """
 
-import hashlib
 import os
 import re
-import shlex
-import shutil
 import subprocess
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Optional, Tuple
 
 from .. import __version__
 from ..shared.build_directory import owned_path, remove_owned
 from ..shared.errors import DutchmanError
-from ..shared.results import FAILED, SUCCESS, ResultStore, Run, file_identity, record_problem, store
+from ..shared.git import git_context
+from ..shared.process import replay_command
+from ..shared.results import (
+    FAILED,
+    SUCCESS,
+    ResultStore,
+    Run,
+    file_identity,
+    new_run_id,
+    record_problem,
+    save_run_file,
+    store,
+    text_hash,
+)
 from .generate import StageScript, generate_driver, write_scripts
-from .paths import HW, VivadoPaths, new_run_id, required_products
+from .paths import HW, VivadoPaths, required_products
 from .reports import parse_timing_summary
 
 
@@ -154,36 +163,6 @@ def child_environment(environ: Mapping[str, str] | None = None) -> dict[str, str
     return env
 
 
-def replay_command(cwd, argv):
-    """A shell-safe command line that runs argv from cwd."""
-    return f"cd {shlex.quote(cwd)} && " + " ".join(shlex.quote(a) for a in argv)
-
-
-def git_context(folder):
-    """Git revision and dirty state of the consumer, for diagnosis only."""
-
-    def git(*args):
-        return subprocess.run(
-            ["git", "-C", folder, *args],
-            capture_output=True,
-            text=True,
-            stdin=subprocess.DEVNULL,
-            timeout=30,
-        )
-
-    try:
-        head = git("rev-parse", "HEAD")
-        if head.returncode != 0:
-            return {}
-        dirty = git("status", "--porcelain", "--untracked-files=no")
-        return {
-            "revision": head.stdout.strip(),
-            "dirty": bool(dirty.stdout.strip()) if dirty.returncode == 0 else None,
-        }
-    except (OSError, subprocess.SubprocessError):
-        return {}
-
-
 def run_vivado_session(
     paths,
     ws,
@@ -274,7 +253,7 @@ def _start_stage(paths, script, driver, mode, producer, previous, git, provenanc
     run = results.start(
         effective_inputs={
             "script": script.path,
-            "script_sha256": _text_hash(script.text),
+            "script_sha256": text_hash(script.text),
             "inputs": list(script.inputs),
             "session": mode,
             "driver": driver.path,
@@ -380,12 +359,12 @@ def _finish(session, stage, state):
         ("driver", session.driver.path),
         ("script", sc.path),
     ):
-        _save_run_file(run, name, src, saved_files)
+        save_run_file(run, name, src, saved_files)
     outputs = {}
     metrics = {}
     for kind, path in required_products(session.paths, sc.stage):
         if kind.startswith("report:"):
-            _save_run_file(run, kind.replace(":", "_"), path, saved_files)
+            save_run_file(run, kind.replace(":", "_"), path, saved_files)
         if state == SUCCESS:
             outputs[kind] = file_identity(path)
     if state == SUCCESS and sc.stage == "route":
@@ -394,26 +373,6 @@ def _finish(session, stage, state):
         run, state=state, outputs=outputs, metrics=metrics, evidence_paths=saved_files
     )
     return metrics
-
-
-def _save_run_file(run, name, src, saved_files):
-    """Keep a copy of src in the run's folder.
-
-    A copy, not a hard link: a hand replay may rewrite an active report in
-    place, and that must not alter the recorded history.
-    """
-    if not os.path.isfile(src) or os.path.islink(src):
-        return
-    dest = Path(run.directory) / f"{name}{os.path.splitext(src)[1]}"
-    try:
-        shutil.copyfile(src, dest)
-    except OSError:
-        return
-    saved_files[name] = dest
-
-
-def _text_hash(text):
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
 def _format_slack(value):

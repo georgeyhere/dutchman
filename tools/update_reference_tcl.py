@@ -14,9 +14,9 @@ import sys
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
-from dutchman_core.shared.projects import load_projects  # noqa: E402
-from dutchman_core.vivado.generate import generate_all  # noqa: E402
-from dutchman_core.vivado.paths import VivadoPaths  # noqa: E402
+from dutchman.shared.projects import load_projects  # noqa: E402
+from dutchman.vivado.generate import generate_all  # noqa: E402
+from dutchman.vivado.paths import VivadoPaths  # noqa: E402
 
 DEMO = os.path.join(REPO, "examples", "zybo_demo")
 OUT = os.path.join(DEMO, "reference-tcl")

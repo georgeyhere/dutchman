@@ -15,8 +15,11 @@ import json
 import math
 import os
 import re
+import secrets
+import shutil
 import stat
 import tempfile
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -381,3 +384,28 @@ def _unique_object(pairs):
             raise ValueError(f"Duplicate JSON key {key!r}.")
         result[key] = value
     return result
+
+
+def new_run_id() -> str:
+    """A readable, sortable, random identifier for one invocation's sessions."""
+    return time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(3)
+
+
+def save_run_file(run: Run, name: str, src: str, saved_files: dict[str, Path]) -> None:
+    """Keep a copy of src in the run's folder.
+
+    A copy, not a hard link: a hand replay may rewrite an active report in
+    place, and that must not alter the recorded history.
+    """
+    if not os.path.isfile(src) or os.path.islink(src):
+        return
+    dest = Path(run.directory) / f"{name}{os.path.splitext(src)[1]}"
+    try:
+        shutil.copyfile(src, dest)
+    except OSError:
+        return
+    saved_files[name] = dest
+
+
+def text_hash(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()

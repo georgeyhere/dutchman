@@ -7,11 +7,11 @@ These come from `AGENTS.md` and the {doc}`architecture` page:
 - Python owns config, selection, generation and running. Tcl only runs what
   Python wrote.
 - Each stage is one plain, readable Tcl file. No shared proc library.
-- Config values reach Tcl only through `dutchman_core/vivado/tcl.py`.
-- Keep Vivado behaviour in the responsible module under `dutchman_core/vivado/`.
+- Config values reach Tcl only through `dutchman/shared/tcl.py`.
+- Keep Vivado behaviour in the responsible module under `dutchman/vivado/`.
 - Generic build logic lives here; design logic lives in the consumer.
 - No machine paths, install paths or generated workspaces in version control.
-- Update `docs/plan.md` as phases advance.
+- Update the roadmap ({doc}`roadmap` and `docs/plan.md`) as phases advance.
 
 ## Python conventions
 
@@ -33,16 +33,15 @@ writes and cleanup visible in the calling function.
   repeated behavior or isolate a real variation between tools.
 - Test both success and refusal. For a preview, assert that no subprocess
   starts and no workspace files change. For execution, preserve checks
-  under lock even when the same inputs were checked during planning.
+  under lock even when the same inputs were checked before taking the lock.
 
 ### Vocabulary
 
 - **Parse** a `BuildCommand` with `arguments.parse_command()`.
-- **Plan** with `build.plan_build()` and `build.plan_project()`. Each
-  `BuildStep` records an action, its inputs and outputs, a reason and any
-  blockers. A preview calls `build.show_plan()` and stops.
-- **Execute** the plan with `build.execute_build()`. Recheck the project's
-  plan under lock before writing.
+- **Validate** inputs for every selected project before writing. A preview
+  must use the same checks and stop before acquiring a lock.
+- **Run** the selected command with `build.build()`. Recheck files and
+  hardware inputs under the project lock before writing.
 - **Stage** means one build operation, such as placement or routing.
 - **Vivado session** means one Vivado process. It can execute several stage
   scripts in sequence. A **run** can span several sessions, for example
@@ -57,7 +56,7 @@ Install Ruff in a development environment and run from the repository root.
 
 ```sh
 python3 -m pip install ruff==0.17.8
-ruff check dutchman.py dutchman_core tests tools
+ruff check dutchman.py dutchman tests tools
 ruff format --check path/to/new_file.py
 ```
 
@@ -95,12 +94,20 @@ The suite needs no Xilinx tools:
 
 | File | Covers |
 | --- | --- |
-| `test_config.py` | Schema, validation messages, path resolution |
+| `test_config.py` | Schema, scoped validation, glob expansion, error reporting |
 | `test_discovery.py` | Search paths, exclusions, `PROJECT=` selection |
+| `test_requests.py` | Command parsing, selectors, `ATTEMPT=` refusal, `DRYRUN=1` |
+| `test_ops.py` | Read-only planning (`BuildStep` actions, reasons and blockers) |
+| `test_workspace_guard.py`, `test_workspace_safety.py` | Ownership markers, `flock` locking, symlink escapes, source overlap, guarded `clean` |
+| `test_checkpoints.py` | `DCP=` validation, offline metadata, native guards and TOCTOU rechecks |
+| `test_results.py` | Atomic result history, corruption/schema refusal, provenance fields |
 | `test_tcl.py` | Quoting, with a round trip through real `tclsh` when installed |
-| `test_generate.py` | Script content, determinism, hook order, and running every script under `tests/fake_vivado.tcl` |
-| `test_runner.py` | The runner with a fake `vivado` shell script, the lock, and the CLI and Make targets |
-| `test_tools.py` | Installation validation, version warnings, timing parsing and `setup.env` |
+| `test_generate.py` | Script content, banners, determinism, hooks, `fake_vivado.tcl`, reference Tcl |
+| `test_project_replay.py` | Standalone `.xci`/`.xcix` staging/import isolation and BD replay |
+| `test_runner.py` | Session execution with fake `vivado`, stage markers, timing summary, CLI and Make targets |
+| `test_tools.py` | Installation validation, version warnings, timing report parsing, `setup.env` |
+| `test_make_bootstrap.py`, `test_consumer_commands.py`, `test_example_makefile.py` | GNU Make bootstrap under spaces/apostrophes, consumer command contracts |
+| `test_no_bytecode.py` | Preview runs write no `__pycache__` beside Dutchman sources |
 
 `tests/fake_vivado.tcl` stands in for Vivado under plain `tclsh`. It defines
 every Vivado command the templates use as a proc that prints its arguments, so

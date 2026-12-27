@@ -14,8 +14,8 @@ SIM, TEST, REGRESSION, SEED, SIMULATOR and WAVES. Relative DCP, XSA and
 --build-dir resolve from --caller-dir (default: the current folder).
 ATTEMPT is obsolete and refused with migration guidance.
 
-A dry run prints the planned steps without taking a lock or starting a tool.
-Execution rejects blocked steps and rechecks each project under its lock.
+A dry run shows stages or file changes without taking a lock or starting a tool.
+Execution checks every selected project and rechecks each project under its lock.
 Exit codes are 0 for success, 1 for tool failure and 2 for a refused command.
 """
 
@@ -25,7 +25,7 @@ import sys
 
 from . import checkout_root
 from .arguments import HARDWARE_OPERATIONS, parse_command
-from .build import execute_build, plan_build, show_plan
+from .build import build
 from .shared.build_directory import inspect_workspace
 from .shared.errors import DutchmanError
 from .shared.projects import discover_projects
@@ -49,7 +49,7 @@ def _parser():
     ap.add_argument("--caller-dir", default="", help="folder relative paths resolve from")
     ap.add_argument("--selector", action="append", default=[], metavar="NAME=VALUE")
     ap.add_argument("--attempt", default=None, help=argparse.SUPPRESS)  # obsolete; refused
-    ap.add_argument("--dry-run", action="store_true", help="show steps; change nothing")
+    ap.add_argument("--dry-run", action="store_true", help="preview the command without changing files")
     return ap
 
 
@@ -100,23 +100,7 @@ def _run(args, out, environ):
     if command.target == "check":
         return _check(command, out, environ)
 
-    steps = plan_build(command, environ)
-    blocked = [step for step in steps if step.blocked]
-    if command.dry_run:
-        show_plan(command, steps, out)
-        if blocked:
-            print(
-                f"dutchman: error: {len(blocked)} blocked step(s); the command would be refused.",
-                file=sys.stderr,
-            )
-            return 2
-        return 0
-    if blocked:
-        reasons = []
-        for step in blocked:
-            reasons.extend(r for r in step.blocked if r not in reasons)
-        raise DutchmanError("Nothing was changed.\n" + "\n".join(reasons))
-    return execute_build(command, steps, out, environ)
+    return build(command, out, environ)
 
 
 def _list(command, default, out):

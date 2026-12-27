@@ -1,8 +1,8 @@
 import os
 import unittest
 
-from dutchman_core.shared.config import load_project, read_manifest, validate_manifest_schema
-from dutchman_core.shared.errors import ConfigError
+from dutchman.shared.config import load_project, read_manifest, validate_manifest_schema
+from dutchman.shared.errors import ConfigError
 
 from helpers import EXAMPLES, MINIMAL, TempConsumer
 
