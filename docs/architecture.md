@@ -4,6 +4,18 @@ A hardware recipe contains one linear Tcl script and a list of the products
 expected from each stage. Open `dutchman/vivado/generate.py` to follow the
 build in order. The command text lives in `dutchman/vivado/ops.py`.
 
+## From the XSA to applications
+
+`build.py` selects the hardware and software recipes before taking the
+project lock. It checks both again under that lock. In a combined build,
+Vivado must succeed before Vitis starts. The project stage supplies
+`xsa/early.xsa`. Software-only builds can take an external handoff.
+
+The generated `scripts/build.py` contains the Vitis template and plain
+configuration values. Only the running script imports the vendor API.
+The shared platform and BSP have one result in `build.json`. Each
+`app:<name>` result refers to that platform run. Logs go to `logs/vitis.log`.
+
 ## From Make to Vivado
 
 1. `dutchman.mk` calls `dutchman.py`. Python selects and validates the projects.

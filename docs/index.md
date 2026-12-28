@@ -2,13 +2,13 @@
 
 Dutchman is a headless, modular build flow for Xilinx FPGA and SoC projects.
 You describe a project in one `dutchman.toml`. Python reads it, checks it, and
-writes one `scripts/build.tcl` per project. Run `make generate` to inspect it,
-or `make build` to run the selected stages in one Vivado process. Dutchman
-records results for each stage separately.
+writes `scripts/build.tcl` for Vivado and `scripts/build.py` for Vitis.
+Run `make generate` to inspect the selected recipes or `make build` to run
+them. Choose `FLOW=hw`, `FLOW=sw` or `FLOW=all`.
 
-Linux is supported. The consumer selects Vivado through `PATH`. Use
-`DRYRUN=1` for a preview without Vivado. Automatic skipping of unchanged
-stages, simulation and firmware remain future work. See {doc}`roadmap`.
+Linux is supported. The consumer selects tools through `PATH`. Use
+`DRYRUN=1` to preview without vendor tools. Automatic hardware stage skipping
+and simulation remain future work. See {doc}`roadmap`.
 
 ## Where to start
 

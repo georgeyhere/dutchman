@@ -27,7 +27,7 @@ class RecipeTests(BuildCase):
         self.assertEqual(self.previewed_runs(self.request("build"))[-1], "bitstream")
 
     def test_clean_checkpoint_start_and_other_build_root(self):
-        flags = ["DUTCHMAN_BUILD_DIR=trial"]
+        flags = ["BUILD_DIR=trial"]
         fake_dcp(str(Path(self.caller, "inputs/opt in.dcp")))
         self.run_ok("generate", "START=place", "STOP=route", "DCP=inputs/opt in.dcp", *flags)
         self.run_ok("build", *flags)

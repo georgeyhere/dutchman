@@ -117,7 +117,7 @@ Obsolete keys are refused with migration guidance rather than ignored:
 `[quality]` (including `require_timing_met`), `[attempts]` and `attempt`
 or `attempts` under `[build]`.
 
-## `[platform]` and `[apps.*]` (validated, used from Phase 4)
+## `[platform]` and `[apps.*]`
 
 ```toml
 [platform]
@@ -130,14 +130,14 @@ standalone_stdout = "ps7_uart_1"
 [apps.hello]
 sources = ["sw/hello/*.c"]   # required: .c .h .cpp .cc .hpp .s .S
 include = ["sw/include"]
-cflags = ["-O2"]
 ```
 
-`[apps.*]` need a `[platform]` table. To point firmware at an external hardware
-handoff instead of the local early XSA, prefer the one-call `make sw XSA=<file>`
-override (Phase 4) rather than a persistent `[platform] xsa` entry.
+All apps share the standalone domain and BSP. Paths resolve from the
+manifest folder. Include directories become Vitis user include directories.
+Custom `cflags` are unsupported. Remove any persistent `[platform] xsa` entry
+and use `make build FLOW=sw XSA=<file>` for an external handoff.
 
 ## Tool locations
 
-Put `vivado` on `PATH` before
+Put the selected tools (`vivado` and/or `vitis`) on `PATH` before
 building. See {doc}`getting-started` for setup and migration.

@@ -35,7 +35,7 @@ class ObsoleteConfigTests(TempConsumer):
                 text = str(exc.exception)
                 self.assertIn("is obsolete", text)
                 self.assertIn("one active result per stage", text)
-                self.assertIn("DUTCHMAN_BUILD_DIR", text)
+                self.assertIn("BUILD_DIR", text)
                 self.assertIn("DCP=", text)
 
     def test_list_surfaces_obsolete_keys(self):
@@ -52,12 +52,12 @@ class FlatLayoutTests(RequestCase):
 
     def test_separate_build_roots_hold_independent_outputs(self):
         baseline, explore = self.roots()
-        proc = self.make("hw", f"DUTCHMAN_BUILD_DIR={baseline}", env={"FAKE_TOUCH_ALL": "1"})
+        proc = self.make("hw", f"BUILD_DIR={baseline}", env={"FAKE_TOUCH_ALL": "1"})
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         placed = Path(baseline, "alpha", "place", "place.dcp")
         placed.write_bytes(b"baseline placement\n")
         before = sorted(str(p) for p in Path(baseline).rglob("*"))
-        proc = self.make("hw", f"DUTCHMAN_BUILD_DIR={explore}", env={"FAKE_TOUCH_ALL": "1"})
+        proc = self.make("hw", f"BUILD_DIR={explore}", env={"FAKE_TOUCH_ALL": "1"})
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         for root in (baseline, explore):
             for rel in ("place/place.dcp", "route/route.dcp", "bit/top.bit"):
@@ -66,7 +66,7 @@ class FlatLayoutTests(RequestCase):
         calls = self.vivado_calls()
         self.assertEqual([c.split(os.sep + "alpha" + os.sep)[0] for c in calls], [baseline, explore])
         self.assertEqual([os.path.basename(c) for c in calls], ["build.tcl", "build.tcl"])
-        proc = self.make("clean", f"DUTCHMAN_BUILD_DIR={explore}")
+        proc = self.make("clean", f"BUILD_DIR={explore}")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertFalse(os.path.exists(os.path.join(explore, "alpha", "place")))
         self.assertEqual(sorted(str(p) for p in Path(baseline).rglob("*")), before)
@@ -152,7 +152,7 @@ class DcpInputTests(RequestCase):
     def baseline_opt(self):
         """An opt checkpoint inside a marked Dutchman workspace in another root."""
         baseline = os.path.join(self._tmp, "roots", "baseline")
-        proc = self.make("generate", f"DUTCHMAN_BUILD_DIR={baseline}")
+        proc = self.make("generate", f"BUILD_DIR={baseline}")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return baseline, fake_dcp(os.path.join(baseline, "alpha", "opt", "opt.dcp"), stage="opt")
 
@@ -160,10 +160,10 @@ class DcpInputTests(RequestCase):
         baseline, opt = self.baseline_opt()
         explore = os.path.join(self._tmp, "roots", "explore")
         snapshot = {str(p): p.read_bytes() for p in Path(baseline).rglob("*") if p.is_file()}
-        proc = self.make("place", f"DCP={opt}", f"DUTCHMAN_BUILD_DIR={explore}", "DRYRUN=1")
+        proc = self.make("place", f"DCP={opt}", f"BUILD_DIR={explore}", "DRYRUN=1")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.vivado_calls(), [])
-        proc = self.make("place", f"DCP={opt}", f"DUTCHMAN_BUILD_DIR={explore}",
+        proc = self.make("place", f"DCP={opt}", f"BUILD_DIR={explore}",
                          env={"FAKE_TOUCH_ALL": "1"})
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         script = os.path.join(explore, "alpha", "scripts", "build.tcl")
@@ -179,13 +179,13 @@ class DcpInputTests(RequestCase):
         self.assertEqual({str(p): p.read_bytes() for p in Path(baseline).rglob("*")
                           if p.is_file()}, snapshot)
         # Generating standalone scripts keeps the local predecessor, not DCP=.
-        proc = self.make("generate", f"DUTCHMAN_BUILD_DIR={explore}")
+        proc = self.make("generate", f"BUILD_DIR={explore}")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         standalone = Path(explore, "alpha", "scripts", "build.tcl").read_text()
         self.assertIn(os.path.join(explore, "alpha", "opt", "opt.dcp"), standalone)
         self.assertNotIn(opt, standalone)
         # A later explicit stage in the same root uses the result locally.
-        proc = self.make("route", f"DUTCHMAN_BUILD_DIR={explore}", env={"FAKE_TOUCH_ALL": "1"})
+        proc = self.make("route", f"BUILD_DIR={explore}", env={"FAKE_TOUCH_ALL": "1"})
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertEqual(script_stages(self.vivado_calls()[-1]),
                          ["route"])

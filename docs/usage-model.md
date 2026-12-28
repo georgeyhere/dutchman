@@ -4,6 +4,8 @@
 
 This draft includes historical and proposed behavior. See {doc}`stages`
 for the current single Tcl recipe, active build state and log layout.
+For firmware use `make build FLOW=sw` and `make build FLOW=all` where this
+draft proposes `make sw` and `make all`. See {doc}`getting-started`.
 Automatic archiving is deferred.
 
 A consumer checks in enough source to recreate a design, simulate it, build
@@ -29,10 +31,10 @@ table below says so. For what the code does today see {doc}`getting-started`,
 | --- | --- | --- |
 | Hardware commands | `make project synth opt place phys_opt route bit hw` run guarded, verified stages. `make hw` always runs every enabled stage | Reusing current results and skipping stages (Phase 3) |
 | Preview and scripts | `DRYRUN=1` shows the stages or file changes and writes, locks and launches nothing. `make generate` writes standalone scripts | Reuse decisions and offline status in previews |
-| Results and paths | One active result per stage: `synth/`, `opt/`, `place/`, `phys_opt/`, `route/`, `bit/`. Run-specific `scripts/<run-id>/` and `logs/<run-id>/`. A second root via `DUTCHMAN_BUILD_DIR` | `platform/`, `apps/`, `sim/` folders |
+| Results and paths | One active result per stage: `synth/`, `opt/`, `place/`, `phys_opt/`, `route/`, `bit/`. Run-specific `scripts/<run-id>/` and `logs/<run-id>/`. A second root via `BUILD_DIR` | `platform/`, `apps/`, `sim/` folders |
 | Obsolete settings | `ATTEMPT=`, `[attempts]` and `[quality]` are refused with migration guidance | None |
 | Timing and DRC | WNS and WHS are reported after route. Timing, route status and DRC reports are kept. Negative slack does not block the bitstream. Vivado's fatal DRCs fail it | Status display of slack and handoff provenance |
-| External checkpoints | `DCP=` for `opt`, `place`, `phys_opt`, `route` and `bit` with a native part and state check. Relative `DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR` resolve from make's working folder (or `DUTCHMAN_CALLER_DIR`) | Promoting provenance from another Dutchman root, local ancestry for aggregate builds |
+| External checkpoints | `DCP=` for `opt`, `place`, `phys_opt`, `route` and `bit` with a native part and state check. Relative `DCP=`, `XSA=` and `BUILD_DIR` resolve from make's working folder (or `CALLER_DIR`) | Promoting provenance from another Dutchman root, local ancestry for aggregate builds |
 | Cleanup | `make clean` removes only the owned output of the selected build root, with a preview | Per-stage cleanup selectors |
 | Make include | The space-safe include in the README works through `make -C` and `make -f` | Native Make runs from space-containing paths are not yet qualified |
 | Custom IP and block designs | Hand-written and exported BD scripts and packaged IP repositories qualified on Vivado 2026.2 | GUI copy-back of edited BDs, standalone `.xci` refresh |
@@ -59,8 +61,8 @@ qualified.
 ```make
 # Consumer Makefile
 include $(subst |,\ ,$(dir $(patsubst |%,%,$(subst $() ,|,$(MAKEFILE_LIST)))))dutchman/dutchman.mk
-DUTCHMAN_PROJECTS := prj/*
-DUTCHMAN_DEFAULT_PROJECT := controller
+PROJECTS := prj/*
+DEFAULT_PROJECT := controller
 ```
 
 The controller starts with this `prj/controller/dutchman.toml`. It assumes
@@ -236,7 +238,7 @@ inside the project. Dutchman owns creation of the surrounding project.
    validates and that the wrapper ports and address map match the edit.
 
    ```sh
-   make project PROJECT=controller DUTCHMAN_BUILD_DIR=build/replay
+   make project PROJECT=controller BUILD_DIR=build/replay
    git status --short
    git diff -- prj/controller/bd/system.tcl prj/controller/dutchman.toml
    ```
@@ -510,8 +512,8 @@ Keep the baseline in one build root and run the experiment in another.
 For example, start with the default placement settings.
 
 ```sh
-make hw DUTCHMAN_BUILD_DIR=build/baseline
-make status DUTCHMAN_BUILD_DIR=build/baseline
+make hw BUILD_DIR=build/baseline
+make status BUILD_DIR=build/baseline
 ```
 
 Then change the controller manifest.
@@ -525,18 +527,18 @@ enabled = true
 ```
 
 ```sh
-make hw DUTCHMAN_BUILD_DIR=build/explore
-make status DUTCHMAN_BUILD_DIR=build/explore
+make hw BUILD_DIR=build/explore
+make status BUILD_DIR=build/explore
 ```
 
 To skip repeating synthesis and opt in the experiment, point `place` at
 the baseline's opt checkpoint and continue with explicit stages:
 
 ```sh
-make place DCP=build/baseline/opt/opt.dcp DUTCHMAN_BUILD_DIR=build/explore
-make phys_opt DUTCHMAN_BUILD_DIR=build/explore
-make route DUTCHMAN_BUILD_DIR=build/explore
-make bit DUTCHMAN_BUILD_DIR=build/explore
+make place DCP=build/baseline/opt/opt.dcp BUILD_DIR=build/explore
+make phys_opt BUILD_DIR=build/explore
+make route BUILD_DIR=build/explore
+make bit BUILD_DIR=build/explore
 ```
 
 Do not follow an external-DCP experiment with `make hw` in that same root:
@@ -741,11 +743,11 @@ Use a placed checkpoint for route when phys_opt is disabled and a
 physically optimized checkpoint when enabled. The phys_opt example
 requires that step enabled. Select one project. `DCP=` is rejected on aggregate
 commands, project creation and synthesis. Resolve relative CLI paths
-(`DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR`) from the caller's working
+(`DCP=`, `XSA=` and `BUILD_DIR`) from the caller's working
 directory, or accept absolute paths. For Make this is make's own working
 folder: where make was started, or the `-C` folder under `make -C`, as make
 resolves `-f`. An inherited `PWD` is never used because a launcher can leave
-it stale; `DUTCHMAN_CALLER_DIR=<dir>` overrides the folder. Reject missing inputs and aliases of
+it stale; `CALLER_DIR=<dir>` overrides the folder. Reject missing inputs and aliases of
 outputs before replacement.
 
 Implemented: the generated `scripts/dcp/<stage>.tcl` verifies part match
@@ -870,7 +872,7 @@ or simulators.
   is current, provided its prerequisites are valid.
 * `make test SIM=counter REGRESSION=rollover DRYRUN=1` lists the selected
   tests and simulator.
-* `make clean DUTCHMAN_BUILD_DIR=build/explore DRYRUN=1` lists removals.
+* `make clean BUILD_DIR=build/explore DRYRUN=1` lists removals.
 
 Offline commands identify anything they cannot verify. Compare the tool
 pin and resolved executable identity without a process on a no-op. Probe

@@ -1,26 +1,25 @@
 """Parse and validate the consumer command without reading project configuration."""
 
 import argparse
+import json
 import os
 import shlex
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .shared.errors import DutchmanError
-from .shared.files import resolve_path, validate_file
+from .shared.files import read_text, resolve_path, validate_file
 from .vivado.generate import DCP_STAGES, STAGE_COMMANDS, STAGE_OF
 
 ALIASES = {"bitstream": "bit"}
 WRITERS = ("generate", "build", "hw", "clean") + STAGE_COMMANDS
 COMMANDS = ("list",) + WRITERS
 LATER = {
-    "sw": "Phase 4 (firmware)",
-    "all": "Phase 4 (firmware)",
     "status": "Phase 3 (re-entry and status)",
     "test": "the simulation phase",
 }
 SIM_SELECTORS = ("SIM", "TEST", "REGRESSION", "SEED", "SIMULATOR", "WAVES")
-SELECTORS = ("DCP", "XSA", "START", "STOP") + SIM_SELECTORS
+SELECTORS = ("FLOW", "APP", "DCP", "XSA", "START", "STOP") + SIM_SELECTORS
 
 OBSOLETE = {
     "ATTEMPT": (
@@ -28,7 +27,7 @@ OBSOLETE = {
         "active result per stage, so an attempt name can no longer select or clean a "
         "subset of a build. Remove ATTEMPT= from the command line, the environment and "
         "any Makefile. To keep a second set of results, use a separate build root, for "
-        "example DUTCHMAN_BUILD_DIR=build/<name>; to start from a legacy checkpoint, "
+        "example BUILD_DIR=build/<name>; to start from a legacy checkpoint, "
         "supply it explicitly with DCP=<file> on a single stage. Phase 1 build folders "
         "are not adopted: start with a fresh build root."
     ),
@@ -50,6 +49,8 @@ class Arguments:
     caller_dir: str
     build_root: str
     build_root_given: bool
+    flow: str
+    app: str | None
     start: str
     stop: str
     dcp: str | None
@@ -61,7 +62,7 @@ class Arguments:
         """A shell-safe make command for target with this command's selection."""
         parts = ["make", target, f"PROJECT={project}"]
         if self.build_root_given:
-            parts.append(f"DUTCHMAN_BUILD_DIR={self.build_root}")
+            parts.append(f"BUILD_DIR={self.build_root}")
         return " ".join(shlex.quote(p) for p in parts)
 
 
@@ -98,6 +99,15 @@ def _later(command):
 
 def validate_arguments(command: str, values: dict[str, str], selection: str) -> None:
     """Which selectors each command accepts. Pure: no filesystem access."""
+    flow = values.get("FLOW", "hw")
+    if flow not in ("hw", "sw", "all"):
+        raise DutchmanError("FLOW must be hw, sw or all.")
+    if "FLOW" in values and command not in ("generate", "build", "clean"):
+        raise DutchmanError("FLOW requires generate, build or clean.")
+    if "APP" in values and flow != "sw":
+        raise DutchmanError("APP requires FLOW=sw.")
+    if flow == "sw" and any(key in values for key in ("START", "STOP", "DCP")):
+        raise DutchmanError("START, STOP and DCP select hardware operations.")
     if ("START" in values or "STOP" in values) and command not in ("generate", "build"):
         raise DutchmanError("START and STOP require generate or build.")
     for key in ("START", "STOP"):
@@ -116,11 +126,8 @@ def validate_arguments(command: str, values: dict[str, str], selection: str) -> 
         if selection == "all":
             raise DutchmanError("DCP= applies to one project; it is refused with PROJECT=all.")
     if "XSA" in values:
-        if command != "sw":
-            raise DutchmanError(
-                f"XSA= is a single project's software handoff and is refused on 'make {command}'. "
-                "Use it only with 'make sw'; 'make all' always uses the local early XSA."
-            )
+        if command not in ("generate", "build") or flow != "sw":
+            raise DutchmanError("XSA= requires generate or build with FLOW=sw.")
         if selection == "all":
             raise DutchmanError("XSA= applies to one project; it is refused with PROJECT=all.")
     sim = [n for n in SIM_SELECTORS if n in values]
@@ -150,6 +157,8 @@ def parse_command(
     values = parse_selectors(selectors)
     typed = command
     command = ALIASES.get(command, command)
+    if command in ("sw", "all"):
+        raise DutchmanError(f"Use make build FLOW={command}.")
     if command not in COMMANDS and command not in LATER:
         known = sorted(set(COMMANDS) | set(LATER) | set(ALIASES))
         raise DutchmanError(f"Unknown command '{typed}'. Known: {', '.join(known)}.")
@@ -163,8 +172,8 @@ def parse_command(
     if not os.path.isdir(caller_dir):
         raise DutchmanError(
             f"Caller folder {caller_dir} does not exist; relative DCP=, XSA= "
-            "and DUTCHMAN_BUILD_DIR cannot be resolved. Use absolute paths, "
-            "or set DUTCHMAN_CALLER_DIR."
+            "and BUILD_DIR cannot be resolved. Use absolute paths, "
+            "or set CALLER_DIR."
         )
     build_root = resolve_path(caller_dir, build_dir) if build_dir else os.path.join(root, "build")
     dcp = xsa = None
@@ -177,6 +186,8 @@ def parse_command(
     return Arguments(
         default_project=default_project,
         target=command,
+        flow=values.get("FLOW", ""),
+        app=values.get("APP"),
         start=values.get("START", ""),
         stop=values.get("STOP", ""),
         typed=typed,
@@ -229,4 +240,56 @@ def parse_arguments(
         attempt=args.attempt,
         selectors=args.selector,
         dry_run=args.dry_run,
+    )
+
+
+def resolve_recipe(args: Arguments, path: str) -> Arguments:
+    """A plain build replays the saved selectors. Explicit flags start a new selection."""
+    if args.flow:
+        return args
+    if args.target == "clean":
+        return replace(args, flow="all")
+    if args.target != "build" or args.start or args.stop or args.dcp:
+        return replace(args, flow="hw")
+
+    text = read_text(path)
+    if text is None:
+        return replace(args, flow="hw")
+    try:
+        values = json.loads(text)
+        if not isinstance(values, dict) or not all(
+            isinstance(v, str) and "\0" not in v for v in values.values()
+        ):
+            raise ValueError
+        # Hardware recipes written before FLOW only stored the bounds and DCP.
+        if values.keys() == {"START", "STOP", "DCP"}:
+            values["FLOW"] = "hw"
+        flow = values["FLOW"]
+        if flow not in ("hw", "sw", "all"):
+            raise ValueError
+        if flow == "sw":
+            if values.keys() != {"FLOW", "APP", "XSA"}:
+                raise ValueError
+        elif (
+            values.keys() != {"FLOW", "START", "STOP", "DCP"}
+            or not values["START"]
+            or not values["STOP"]
+        ):
+            raise ValueError
+
+        for key in ("DCP", "XSA"):
+            if values.get(key) and not os.path.isabs(values[key]):
+                raise ValueError
+    except (KeyError, ValueError, RecursionError):
+        raise DutchmanError(f"Invalid recipe {path}. Run make generate again.") from None
+
+    validate_arguments("build", {k: v for k, v in values.items() if v}, args.selection)
+    return replace(
+        args,
+        flow=flow,
+        app=values.get("APP") or None,
+        xsa=values.get("XSA") or None,
+        start=values.get("START", ""),
+        stop=values.get("STOP", ""),
+        dcp=values.get("DCP") or None,
     )

@@ -6,8 +6,8 @@
 - Python 3.11 or newer, or Python 3.10 with the `tomli` package. Dutchman has
   no other Python dependencies.
 - GNU Make, since `dutchman.mk` is the interface you call.
-- For execution, a shell that can run `vivado` by name. Generation and previews
-  work without Vivado. See {doc}`tool-versions`.
+- For execution, put `vivado` on `PATH` for hardware and `vitis` for firmware.
+  Generation and previews work without vendor tools. See {doc}`tool-versions`.
 
 ## Add Dutchman to a repository
 
@@ -21,7 +21,7 @@ For builds from the consumer root or via `make -C <consumer>`, use this
 
 ```make
 include dutchman/dutchman.mk
-DUTCHMAN_PROJECTS := prj/*
+PROJECTS := prj/*
 ```
 
 If you also invoke `make -f <consumer>/Makefile` from another directory,
@@ -36,13 +36,13 @@ folder without an error.
 
 ```make
 include $(subst |,\ ,$(dir $(patsubst |%,%,$(subst $() ,|,$(MAKEFILE_LIST)))))dutchman/dutchman.mk
-DUTCHMAN_PROJECTS := prj/*
+PROJECTS := prj/*
 ```
 
-`DUTCHMAN_PROJECTS` is a space-separated list of folders or globs that are
-searched for `dutchman.toml` files. It defaults to `.`. `DUTCHMAN_ROOT`, the
+`PROJECTS` is a space-separated list of folders or globs that are
+searched for `dutchman.toml` files. It defaults to `.`. `ROOT`, the
 consumer root, defaults to the folder of that Makefile. A Makefile that is
-itself included by another one sets `DUTCHMAN_ROOT` and includes
+itself included by another one sets `ROOT` and includes
 `dutchman.mk` by a path its includer can resolve. The shipped example uses
 the second form.
 
@@ -50,7 +50,7 @@ the second form.
 entry and the top-level Makefile by testing which text names an existing file.
 If an unrelated file makes that ambiguous, for example one whose name spans
 two entries, Make stops with a `dutchman.mk:` error naming the candidates.
-Set `DUTCHMAN_ROOT` to the consumer root, or include `dutchman.mk` by a path
+Set `ROOT` to the consumer root, or include `dutchman.mk` by a path
 that names only one of them. Native Make runs from space-containing paths are not yet qualified
 on Vivado (see {doc}`roadmap`).
 
@@ -102,9 +102,9 @@ Repeat any nondefault project and build root on both commands. A preview
 with `DRYRUN=1` leaves the recipe untouched.
 
 ```sh
-make clean DUTCHMAN_BUILD_DIR=trial
-make build DUTCHMAN_BUILD_DIR=trial STOP=place
-make build DUTCHMAN_BUILD_DIR=other START=route STOP=bit DCP=/data/place.dcp
+make clean BUILD_DIR=trial
+make build BUILD_DIR=trial STOP=place
+make build BUILD_DIR=other START=route STOP=bit DCP=/data/place.dcp
 ```
 
 Clean removes the recipe and local results for the selected project in that root.
@@ -115,39 +115,66 @@ Inspect `build/<project>/scripts/build.tcl` to see the exact commands.
 The old `hw` and single-stage commands remain
 available for compatibility and leave the saved selection alone.
 
+## Standalone firmware
+
+Put `vitis` on `PATH` for software execution. Configure the processor, BSP
+and applications in {doc}`configuration`. For a block design, build through
+project creation to hand the early XSA to Vitis.
+
+```sh
+make build FLOW=all STOP=project
+make generate FLOW=sw APP=hello
+make build
+make clean FLOW=sw APP=hello
+```
+
+`FLOW=all` runs hardware first and stops on failure. Projects without apps
+skip Vitis. `FLOW=sw` runs only Vitis. A plain build reuses the saved flow
+and selection. `FLOW=hw` explicitly selects hardware again.
+
+`BUILD_DIR` controls the root of the entire build including
+`<project>/vitis/`. Use `make build FLOW=sw XSA=/data/design.xsa` to supply
+a handoff from outside this project's workspace. With `make generate` the
+override applies to the next plain build. Subsequent builds return to
+`xsa/early.xsa`. A change in the handoff or shared platform settings replaces
+the Vitis workspace, including previously built apps. Keep original sources
+outside it. Use a fresh build root for older unmanaged Vitis workspaces.
+
+`make clean FLOW=sw` removes the Vitis workspace, script, log and software
+results. `APP=` limits cleanup to one application. `make clean FLOW=hw`
+removes hardware outputs including the early XSA. Unqualified clean removes both.
+
 ## Make targets
 
 | Target | Does |
 | --- | --- |
-| `make list` | Lists the projects found under `DUTCHMAN_PROJECTS`, and any malformed manifests |
-| `make generate` | Saves a recipe and writes one build.tcl without Vivado |
+| `make list` | Lists discovered projects and malformed manifests |
+| `make generate` | Saves the selection and writes the requested scripts without launching tools |
 | `make build` | Generates and runs a new recipe or repeats the saved one |
 | `make help` | Lists the targets, the flags each one accepts and example commands |
 | `make clean` | Removes the Dutchman-owned output of the selected projects. Needs no tools |
-
-`sw`, `all`, `status` and `test` are planned for later phases and are not Make
-targets in `dutchman.mk` yet (so they will not override your own Makefile
-recipes).
 
 The following variables are available on the command line.
 
 | Variable | Meaning |
 | --- | --- |
 | `PROJECT=<name>` or `PROJECT=all` | Which projects to act on. With one project, no name is needed. |
-| `DUTCHMAN_DEFAULT_PROJECT=<name>` | Project used when `PROJECT` is empty and there are several |
-| `DUTCHMAN_BUILD_DIR=<dir>` | Build root (default `<consumer root>/build`). Use a second root to keep a second set of results |
+| `DEFAULT_PROJECT=<name>` | Project used when `PROJECT` is empty and there are several |
+| `BUILD_DIR=<dir>` | Build root (default `<consumer root>/build`). Use a second root to keep a second set of results |
 | `START`, `STOP` | First and last stage, inclusive |
 | `DCP=<file>` | Start one stage (`opt`, `place`, `phys_opt`, `route` or `bit`) of one project from an explicit checkpoint. See {doc}`stages` |
-| `XSA=<file>` | Hardware platform for the later `sw` target. Parsed and path-checked now; `sw` is not built yet |
+| `FLOW=hw`, `sw` or `all` | Select hardware, software or both |
+| `APP=<name>` | Select one app with `FLOW=sw` |
+| `XSA=<file>` | External handoff for one project with `FLOW=sw` |
 | `DRYRUN=1` | Preview the command. Python resolves and validates it, shows the stages or file changes and writes, locks and launches nothing. A blocked preview exits nonzero |
-| `DUTCHMAN_CALLER_DIR=<dir>` | Folder that relative `DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR` resolve from (default: make's working folder) |
-| `DUTCHMAN_PYTHON=<python>` | Python to use (default: the first of `python3.12`, `python3.11`, `python3`) |
+| `CALLER_DIR=<dir>` | Folder that relative `DCP=`, `XSA=` and `BUILD_DIR` resolve from (default: make's working folder) |
+| `PYTHON=<python>` | Python to use (default: the first of `python3.12`, `python3.11`, `python3`) |
 
 `ATTEMPT=` is obsolete. It is refused, even when empty or set in the
 environment, with migration guidance: each build root keeps one active result
-per stage, so use `DUTCHMAN_BUILD_DIR=build/<name>` for a second set.
+per stage, so use `BUILD_DIR=build/<name>` for a second set.
 
-Relative `DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR` paths resolve from make's
+Relative `DCP=`, `XSA=` and `BUILD_DIR` paths resolve from make's
 working folder: where you ran make, or the `-C` folder with `make -C`. Dutchman
 never uses an inherited `PWD`. Absolute paths always work.
 

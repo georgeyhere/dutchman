@@ -5,5 +5,5 @@
 # folder, including paths with spaces. In a real repo Dutchman is a submodule
 # at ./dutchman and the line ends in dutchman/dutchman.mk instead.
 include $(subst |,\ ,$(dir $(patsubst |%,%,$(subst $() ,|,$(MAKEFILE_LIST)))))../../dutchman.mk
-DUTCHMAN_PROJECTS := blinky ps_gpio
-DUTCHMAN_DEFAULT_PROJECT := blinky
+PROJECTS := blinky ps_gpio
+DEFAULT_PROJECT := blinky

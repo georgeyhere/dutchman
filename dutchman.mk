@@ -4,30 +4,31 @@
 # For make in the consumer root or make -C <root>, use:
 #
 #   include dutchman/dutchman.mk
-#   DUTCHMAN_PROJECTS := prj/*
+#   PROJECTS := prj/*
 #
 # If callers also use make -f from other folders, use this instead at the
 # top of the consumer Makefile, including for paths with spaces and apostrophes:
 #
 #   include $(subst |,\ ,$(dir $(patsubst |%,%,$(subst $() ,|,$(MAKEFILE_LIST)))))dutchman/dutchman.mk
-#   DUTCHMAN_PROJECTS := prj/*          # where to look for dutchman.toml (default: .)
+#   PROJECTS := prj/*          # where to look for dutchman.toml (default: .)
 #
 # The include reads the Makefile's own path from MAKEFILE_LIST with spaces
 # encoded as |, since Make's path functions split words on spaces, and
 # escapes them again for include. Settings may sit above or below it. A
-# Makefile that is itself included by another one sets DUTCHMAN_ROOT and
+# Makefile that is itself included by another one sets ROOT and
 # includes dutchman.mk by a path its includer can resolve.
 #
 # Targets:   list generate build clean help
-# Variables: PROJECT=<name>|all  DUTCHMAN_DEFAULT_PROJECT=<name>
-#            DUTCHMAN_ROOT=<dir>  DUTCHMAN_PROJECTS=<patterns>
-#            DUTCHMAN_BUILD_DIR=<dir>  DCP=<file>  XSA=<file>
-#            DRYRUN=1  DUTCHMAN_PYTHON=<python>  DUTCHMAN_CALLER_DIR=<dir>
+# Variables: FLOW=hw|sw|all  APP=<name>
+#            PROJECT=<name>|all  DEFAULT_PROJECT=<name>
+#            ROOT=<dir>  PROJECTS=<patterns>
+#            BUILD_DIR=<dir>  DCP=<file>  XSA=<file>
+#            DRYRUN=1  PYTHON=<python>  CALLER_DIR=<dir>
 #
-# Relative DCP=, XSA= and DUTCHMAN_BUILD_DIR resolve from make's working
+# Relative DCP=, XSA= and BUILD_DIR resolve from make's working
 # folder: where make was started, or the -C folder with make -C (the same
 # rule make uses for -f). PWD is never used. Absolute paths always work, and
-# DUTCHMAN_CALLER_DIR=<dir> overrides the folder.
+# CALLER_DIR=<dir> overrides the folder.
 #
 # DRYRUN=<anything but empty or 0> previews the command: Python resolves and
 # validates it, shows its stages or file changes and writes nothing. ATTEMPT is obsolete and
@@ -39,8 +40,8 @@
 # ---------------------------------------------------------------------------
 # Path resolution
 #
-# DUTCHMAN_DIR is the folder holding this file and dutchman.py. The default
-# DUTCHMAN_ROOT is the folder of the top-level Makefile. Both come from
+# dutchman_dir is the folder holding this file and dutchman.py. The default
+# ROOT is the folder of the top-level Makefile. Both come from
 # MAKEFILE_LIST, so they are read here, before anything else is included.
 #
 # MAKEFILE_LIST joins its entries with single spaces and an entry may itself
@@ -56,7 +57,7 @@
 # A file whose name happens to span two entries is a candidate too, and
 # MAKEFILE_LIST keeps no other record of where entries end. So exactly one
 # candidate must remain: none, or more than one, stops with a diagnostic
-# instead of a guess. The root check runs only if DUTCHMAN_ROOT is not set.
+# instead of a guess. The root check runs only if ROOT is not set.
 # Paths containing | are unsupported and are not always diagnosed.
 # ---------------------------------------------------------------------------
 
@@ -88,10 +89,10 @@ $(if $(word 2,$(dutchman_self)),$(error dutchman.mk: MAKEFILE_LIST does not say 
 	$(call dutchman_show,$(dutchman_self)) is this file. Include dutchman.mk by a path \
 	that names only one of them, such as one without spaces))
 
-DUTCHMAN_DIR := $(call dutchman_absdir,$(dutchman_self))
+dutchman_dir := $(call dutchman_absdir,$(dutchman_self))
 
 # The default root, checked only when it is used.
-dutchman_root_remedy = Set DUTCHMAN_ROOT to the consumer root explicitly
+dutchman_root_remedy = Set ROOT to the consumer root explicitly
 dutchman_default_root = $(if $(word 2,$(dutchman_top)),$(error dutchman.mk: MAKEFILE_LIST \
 	does not say which of $(call dutchman_show,$(dutchman_top)) is the top-level Makefile. \
 	$(dutchman_root_remedy)),$(if $(dutchman_top),$(call dutchman_absdir,$(dutchman_top)),$(error \
@@ -103,16 +104,20 @@ dutchman_default_root = $(if $(word 2,$(dutchman_top)),$(error dutchman.mk: MAKE
 # on the command line.
 # ---------------------------------------------------------------------------
 
-DUTCHMAN_ROOT ?= $(dutchman_default_root)
-DUTCHMAN_PROJECTS ?= .
-DUTCHMAN_PYTHON ?= $(shell command -v python3.12 || command -v python3.11 || command -v python3)
+# Ignore inherited shell settings that could redirect a build or clean.
+# Read these lazily so the consumer can set them after the include.
+dutchman_option = $(if $(filter undefined environment%,$(origin $(1))),$(2),$($(1)))
+dutchman_root = $(or $(call dutchman_option,ROOT),$(dutchman_default_root))
+dutchman_projects = $(call dutchman_option,PROJECTS,.)
+dutchman_default_project = $(call dutchman_option,DEFAULT_PROJECT)
+dutchman_build_dir = $(call dutchman_option,BUILD_DIR)
+
+PYTHON ?= $(shell command -v python3.12 || command -v python3.11 || command -v python3)
 # CURDIR is make's own working folder: where make was started, or the -C
 # folder. It comes from the process's real working folder, so it cannot go
 # stale the way an inherited PWD can.
-DUTCHMAN_CALLER_DIR ?= $(CURDIR)
+dutchman_caller_dir = $(call dutchman_option,CALLER_DIR,$(CURDIR))
 PROJECT ?=
-DUTCHMAN_DEFAULT_PROJECT ?=
-DUTCHMAN_BUILD_DIR ?=
 
 # ---------------------------------------------------------------------------
 # Selectors. A request selector counts only when set on the command line or
@@ -122,8 +127,7 @@ DUTCHMAN_BUILD_DIR ?=
 # ATTEMPT, even empty, is passed on for Python to reject.
 # ---------------------------------------------------------------------------
 
-DUTCHMAN_SELECTORS := START STOP DCP XSA SIM TEST REGRESSION SEED SIMULATOR WAVES
-dutchman_selector = $(if $(filter environment%,$(origin $(1))),,$($(1)))
+dutchman_selectors := FLOW APP START STOP DCP XSA SIM TEST REGRESSION SEED SIMULATOR WAVES
 dutchman_attempt_set = $(if $(filter undefined,$(origin ATTEMPT)),,yes)
 
 # ---------------------------------------------------------------------------
@@ -137,23 +141,27 @@ dutchman_q = '$(subst ','\'',$(1))'
 # preview writes no files, not even __pycache__.
 # ---------------------------------------------------------------------------
 
-DUTCHMAN_TARGETS := list generate build clean
+dutchman_targets := list generate build clean
 # Compatibility for existing consumers.
-DUTCHMAN_LEGACY := project hw synth opt place phys_opt route bit
+dutchman_legacy := project hw synth opt place phys_opt route bit
 
-dutchman_run = PYTHONDONTWRITEBYTECODE=1 $(call dutchman_q,$(DUTCHMAN_PYTHON)) $(call dutchman_q,$(DUTCHMAN_DIR)/dutchman.py) $(1) \
-	--root $(call dutchman_q,$(DUTCHMAN_ROOT)) \
-	--caller-dir $(call dutchman_q,$(DUTCHMAN_CALLER_DIR)) \
-	$(foreach p,$(DUTCHMAN_PROJECTS),--search $(call dutchman_q,$(p))) \
+# Refuse obsolete settings before a clean can fall back to the default workspace.
+dutchman_old_options = $(filter $(addprefix DUTCHMAN_,ROOT PROJECTS DEFAULT_PROJECT BUILD_DIR CALLER_DIR PYTHON),$(.VARIABLES))
+
+dutchman_run = PYTHONDONTWRITEBYTECODE=1 $(call dutchman_q,$(PYTHON)) $(call dutchman_q,$(dutchman_dir)/dutchman.py) $(1) \
+	--root $(call dutchman_q,$(dutchman_root)) \
+	--caller-dir $(call dutchman_q,$(dutchman_caller_dir)) \
+	$(foreach p,$(dutchman_projects),--search $(call dutchman_q,$(p))) \
 	--project $(call dutchman_q,$(PROJECT)) \
-	--default-project $(call dutchman_q,$(DUTCHMAN_DEFAULT_PROJECT)) \
-	$(if $(DUTCHMAN_BUILD_DIR),--build-dir $(call dutchman_q,$(DUTCHMAN_BUILD_DIR))) \
+	--default-project $(call dutchman_q,$(dutchman_default_project)) \
+	$(if $(dutchman_build_dir),--build-dir $(call dutchman_q,$(dutchman_build_dir))) \
 	$(if $(dutchman_attempt_set),--attempt $(call dutchman_q,$(ATTEMPT))) \
-	$(foreach v,$(DUTCHMAN_SELECTORS),$(if $(call dutchman_selector,$(v)),--selector $(call dutchman_q,$(v)=$(call dutchman_selector,$(v))))) \
+	$(foreach v,$(dutchman_selectors),$(if $(call dutchman_option,$(v)),--selector $(call dutchman_q,$(v)=$(call dutchman_option,$(v))))) \
 	$(if $(filter-out 0,$(DRYRUN)),--dry-run)
 
-.PHONY: $(DUTCHMAN_TARGETS) $(DUTCHMAN_LEGACY)
-$(DUTCHMAN_TARGETS) $(DUTCHMAN_LEGACY):
+.PHONY: $(dutchman_targets) $(dutchman_legacy)
+$(dutchman_targets) $(dutchman_legacy):
+	$(if $(dutchman_old_options),$(error Remove the DUTCHMAN_ prefix from $(dutchman_old_options)))
 	@$(call dutchman_run,$@)
 
 # ---------------------------------------------------------------------------
@@ -173,20 +181,22 @@ list
   Examples: make list
 
 generate
-  Save a recipe and write stage scripts without running Vivado.
-  Flags:    PROJECT  DRYRUN  DUTCHMAN_BUILD_DIR  START  STOP  DCP
+  Write the selected Tcl and Python recipes without launching tools.
+  Flags:    PROJECT  DRYRUN  BUILD_DIR  FLOW  APP  START  STOP  DCP  XSA
   Examples: make generate STOP=place
 
 build
-  Run the saved recipe or the full flow by default. Stage flags replace the recipe.
-  Flags:    PROJECT  DRYRUN  DUTCHMAN_BUILD_DIR  START  STOP  DCP
+  Run the saved recipe or default to hardware. FLOW and stage flags replace the selection.
+  Flags:    PROJECT  DRYRUN  BUILD_DIR  FLOW  APP  START  STOP  DCP  XSA
   Examples: make build
+            make build FLOW=all
+            make build FLOW=sw APP=uart_hello
             make build START=route STOP=bit
             make build START=opt DCP=/path/to/synth.dcp
 
 clean
   Remove a project's build output.
-  Flags:    PROJECT  DRYRUN  DUTCHMAN_BUILD_DIR
+  Flags:    PROJECT  DRYRUN  BUILD_DIR  FLOW  APP
   Examples: make clean PROJECT=my_design DRYRUN=1
             make clean PROJECT=my_design
 
@@ -198,7 +208,10 @@ help
 Flags
   PROJECT=<name>|all        Which project. Optional with one project or a default.
   DRYRUN=1                  Show what would happen and change nothing.
-  DUTCHMAN_BUILD_DIR=<dir>  Build somewhere other than ./build, to keep a second result.
+  BUILD_DIR=<dir>           Build root. Defaults to <consumer root>/build.
+  FLOW=hw|sw|all            Hardware, software, or both. Clean defaults to both.
+  APP=<name>                Select one application with FLOW=sw.
+  XSA=<file>                External hardware handoff for FLOW=sw.
   DCP=<file>                Start from this checkpoint instead. One project only.
 endef
 

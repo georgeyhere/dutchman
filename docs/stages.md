@@ -11,7 +11,7 @@ use the open design. The table also lists the legacy single-stage commands.
 flowchart TB
     toml[("dutchman.toml<br/>+ sources")] --> project
     project -->|"project/&lt;name&gt;.xpr"| synth
-    project -.->|"xsa/early.xsa<br/>(block designs only)"| fw["firmware<br/>(Phase 4)"]
+    project -.->|"xsa/early.xsa<br/>(block designs only)"| fw["firmware<br/>(Vitis)"]
     synth -->|"synth/synth.dcp"| opt
     opt -->|"opt/opt.dcp"| place
     place -->|"place.dcp"| phys_opt
@@ -59,7 +59,7 @@ Dutchman reports timing and sets no threshold on it.
 
 Each build root keeps **one active result per stage** per project. A second
 set of results (for example another placement directive) needs a second build
-root, `DUTCHMAN_BUILD_DIR=<dir>`. `ATTEMPT=` and attempt folders no longer
+root, `BUILD_DIR=<dir>`. `ATTEMPT=` and attempt folders no longer
 exist.
 
 ```text

@@ -1,12 +1,12 @@
 """Select a hardware range and render one linear Vivado batch script."""
 
-import json
 import os
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from ..shared.config import Project
 from ..shared.errors import DutchmanError
+from ..shared.files import hard_link_into
 from ..shared.tcl import quote
 from . import ops
 from .paths import VivadoPaths, required_products
@@ -59,46 +59,13 @@ class Recipe:
     stages: tuple[Stage, ...]
     dcp: str | None
 
-    def selection(self) -> str:
-        return (
-            json.dumps(
-                dict(START=self.stages[0].stage, STOP=self.stages[-1].stage, DCP=self.dcp or ""),
-                indent=2,
-            )
-            + "\n"
-        )
-
-
-def _read(path):
-    try:
-        with open(path, encoding="utf-8") as stream:
-            data = json.load(stream)
-    except FileNotFoundError:
-        return {}
-    except (OSError, ValueError, RecursionError) as exc:
-        raise DutchmanError(f"Cannot read recipe {path}: {exc}") from exc
-    if (
-        not isinstance(data, dict)
-        or data.keys() != {"START", "STOP", "DCP"}
-        or not all(isinstance(value, str) and "\0" not in value for value in data.values())
-        or not data["START"]
-        or not data["STOP"]
-        or (data["DCP"] and not os.path.isabs(data["DCP"]))
-    ):
-        raise DutchmanError(f"Invalid recipe {path}. Run make generate again.")
-    return data
-
 
 def resolve_stages(
     paths: VivadoPaths, command: "Arguments"
 ) -> tuple[tuple[str, ...], str | None]:
     if command.target in STAGE_OF:
         return (STAGE_OF[command.target],), command.dcp
-    path = paths.path("scripts", "recipe.json")
     start, stop, dcp = command.start, command.stop, command.dcp
-    if command.target == "build" and not (start or stop or dcp):
-        saved = _read(path)
-        start, stop, dcp = (saved.get(key, "") for key in ("START", "STOP", "DCP"))
     enabled = stages_for(paths.project)
     first = STAGE_OF.get(start, start) if start else enabled[0]
     last = STAGE_OF.get(stop, stop) if stop else enabled[-1]
@@ -132,31 +99,9 @@ def check_input(path: str, paths: VivadoPaths, stage: str) -> None:
         raise DutchmanError(
             f"DCP={path} is inside {paths.project.name}'s own workspace {paths.root}."
         )
-    alias = _hard_link_into(real, paths.root)
+    alias = hard_link_into(real, paths.root)
     if alias:
         raise DutchmanError(f"DCP={path} is a hard link to {alias} inside the workspace.")
-
-
-def _hard_link_into(real, workspace):
-    """A file inside workspace with real's (st_dev, st_ino), if any. Symlinks
-    are not followed; an absent workspace holds nothing."""
-    try:
-        st = os.stat(real)
-    except OSError:
-        return None
-    if st.st_nlink < 2 or not os.path.isdir(workspace):
-        return None
-    key = (st.st_dev, st.st_ino)
-    for top, dirs, files in os.walk(workspace, followlinks=False):
-        for name in files:
-            path = os.path.join(top, name)
-            try:
-                lst = os.lstat(path)
-            except OSError:
-                continue
-            if (lst.st_dev, lst.st_ino) == key:
-                return path
-    return None
 
 
 def resolve_input(paths: VivadoPaths, stage: str) -> str:

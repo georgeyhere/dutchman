@@ -99,6 +99,12 @@ class ConfigTests(TempConsumer):
         probs = self.problems(MINIMAL.replace('rtl = ["rtl/top.v"]\n', ""))
         self.assertIn("[sources]: declares no rtl, ip or block_designs", probs)
 
+    def test_platform_rejects_persistent_xsa_and_unsafe_cpu(self):
+        cfg = MINIMAL + '[platform]\ncpu = "../cpu"\nxsa = "old.xsa"\n'
+        errors = self.problems(cfg)
+        self.assertIn("[platform] xsa: is obsolete. Use FLOW=sw XSA=<file> instead.", errors)
+        self.assertIn("[platform] cpu: must be a processor name", errors)
+
     def test_apps_need_platform(self):
         cfg = MINIMAL + '[apps.hello]\nsources = ["sw/*.c"]\n'
         self.assertIn("apps: need a [platform] table",
@@ -173,7 +179,6 @@ class OperationConfigTests(TempConsumer):
 [phys_opt.hooks]
 pre = ["hooks/*.tcl"]
 [platform]
-xsa = "missing.xsa"
 [apps.console]
 sources = ["src/*.c"]
 include = ["missing-include"]

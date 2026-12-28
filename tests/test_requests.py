@@ -13,7 +13,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from dutchman import arguments, build
+from dutchman import build
 from helpers import cli
 from unittest import mock
 from dutchman.shared.errors import DutchmanError
@@ -105,7 +105,7 @@ class ObsoleteSelectorTests(RequestCase):
         for runner in (self.make_C, self.make):
             proc = runner("clean", "ATTEMPT=old")
             self.assert_unchanged(before, proc, ok=False, needle=MIGRATION)
-            self.assertIn("DUTCHMAN_BUILD_DIR", proc.stderr)
+            self.assertIn("BUILD_DIR", proc.stderr)
 
     def test_attempt_from_environment_is_refused_too(self):
         self.owned_build()
@@ -187,32 +187,38 @@ class ExplicitInputTests(RequestCase):
                 proc = self.make(*args)
                 self.assert_unchanged(before, proc, ok=False, needle="XSA=")
         with self.assertRaisesRegex(DutchmanError, "XSA="):
-            parse_command("all", root=self.root, caller_dir=self.caller,
+            parse_command("build", root=self.root, caller_dir=self.caller,
                           selectors=["XSA=hw.xsa"])
         with self.assertRaisesRegex(DutchmanError, "PROJECT=all"):
-            parse_command("sw", root=self.root, caller_dir=self.caller,
-                          project="all", selectors=["XSA=hw.xsa"])
-        with self.assertRaisesRegex(DutchmanError, "Phase 4"):
-            parse_command("sw", root=self.root, caller_dir=self.caller,
-                          selectors=["XSA=hw.xsa"])
+            parse_command("build", root=self.root, caller_dir=self.caller,
+                          project="all", selectors=["FLOW=sw", "XSA=hw.xsa"])
 
     def test_xsa_resolves_from_caller_folder(self):
         Path(self.caller, "hw.xsa").write_bytes(b"xsa\n")
-        with mock.patch.dict(arguments.LATER, clear=True):
-            with mock.patch.object(arguments, "COMMANDS", arguments.COMMANDS + ("sw",)):
-                request = parse_command(
-                    "sw",
-                    root=self.root,
-                    caller_dir=self.caller,
-                    default_project="alpha",
-                    selectors=["XSA=hw.xsa"],
-                )
+        request = parse_command(
+            "build",
+            root=self.root,
+            caller_dir=self.caller,
+            default_project="alpha",
+            selectors=["FLOW=sw", "XSA=hw.xsa"],
+        )
         self.assertEqual(request.xsa, os.path.join(self.caller, "hw.xsa"))
 
 
 class BuildRootTests(RequestCase):
+    def test_old_build_dir_cannot_clean_the_default_workspace(self):
+        self.owned_build()
+        before = self.snapshot()
+        proc = self.make("clean", "DUTCHMAN_BUILD_DIR=trial")
+        self.assert_unchanged(before, proc, ok=False, needle="Remove the DUTCHMAN_ prefix")
+
+    def test_shell_variables_do_not_redirect_the_build(self):
+        proc = self.make("generate", env={"ROOT": self.caller, "BUILD_DIR": "trial"})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(Path(self.build("alpha"), "scripts/build.tcl").is_file())
+
     def test_relative_build_dir_resolves_from_C_folder_with_make_C(self):
-        proc = self.make_C("generate", "DUTCHMAN_BUILD_DIR=out dir")
+        proc = self.make_C("generate", "BUILD_DIR=out dir")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertTrue(os.path.isfile(os.path.join(self.root, "out dir", "alpha",
                                                     "scripts", "build.tcl")))
@@ -220,22 +226,22 @@ class BuildRootTests(RequestCase):
         self.assertEqual(os.listdir(self.stale_pwd), [])
 
     def test_relative_build_dir_resolves_from_caller_with_external_f(self):
-        proc = self.make("generate", "PROJECT=beta", "DUTCHMAN_BUILD_DIR=out")
+        proc = self.make("generate", "PROJECT=beta", "BUILD_DIR=out")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertTrue(os.path.isfile(os.path.join(self.caller, "out", "beta",
                                                     "scripts", "build.tcl")))
 
     def test_repair_command_names_project_and_build_root(self):
-        proc = self.make("place", "DUTCHMAN_BUILD_DIR=out")
+        proc = self.make("place", "BUILD_DIR=out")
         self.assertNotEqual(proc.returncode, 0)
         root = os.path.join(self.caller, "out")
-        self.assertIn(f"make opt PROJECT=alpha 'DUTCHMAN_BUILD_DIR={root}'", proc.stderr)
+        self.assertIn(f"make opt PROJECT=alpha 'BUILD_DIR={root}'", proc.stderr)
         self.assertFalse(os.path.exists(root))
 
 
 class CommandTests(RequestCase):
     def test_generate_writes_scripts_without_vivado(self):
-        proc = self.make("generate", "DUTCHMAN_BUILD_DIR=b")
+        proc = self.make("generate", "BUILD_DIR=b")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         b = os.path.join(self.caller, "b", "alpha", "scripts")
         names = sorted(os.path.relpath(os.path.join(t, f), b)
@@ -256,7 +262,7 @@ class CommandTests(RequestCase):
                 proc = self.make(target)
                 self.assertNotEqual(proc.returncode, 0)
                 self.assertIn("No rule to make target", proc.stderr)
-        for target in ("sw", "all", "status", "test"):
+        for target in ("status", "test"):
             with self.subTest(cli_target=target):
                 with self.assertRaisesRegex(DutchmanError, "not available yet"):
                     parse_command(target, root=self.root)
@@ -393,7 +399,7 @@ class StalePwdTests(RequestCase):
         # PWD-based clean would empty.
         decoy = os.path.join(self.stale_pwd, "rel", "alpha")
         proc = self.run_make("-f", os.path.join(self.root, "Makefile"), "generate",
-                             "DUTCHMAN_BUILD_DIR=rel", cwd=self.stale_pwd)
+                             "BUILD_DIR=rel", cwd=self.stale_pwd)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue(os.path.isfile(os.path.join(decoy, "scripts", "build.tcl")))
         decoy_before = {os.path.relpath(os.path.join(t, f), decoy)
@@ -402,10 +408,10 @@ class StalePwdTests(RequestCase):
 
         # From the real caller folder, with PWD still naming the stale one.
         real = os.path.join(self.caller, "rel", "alpha")
-        proc = self.make("generate", "DUTCHMAN_BUILD_DIR=rel")
+        proc = self.make("generate", "BUILD_DIR=rel")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue(os.path.isfile(os.path.join(real, "scripts", "build.tcl")))
-        proc = self.make("clean", "DUTCHMAN_BUILD_DIR=rel")
+        proc = self.make("clean", "BUILD_DIR=rel")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn(real, proc.stdout)
         self.assertEqual(sorted(os.listdir(real)), [".dutchman-workspace", ".lock"])
@@ -417,7 +423,7 @@ class StalePwdTests(RequestCase):
         self.assertEqual(Path(decoy, "scripts", "build.tcl").read_bytes(), stale_bytes)
 
     def test_make_C_resolves_from_C_folder_despite_stale_pwd(self):
-        proc = self.make_C("generate", "DUTCHMAN_BUILD_DIR=rel")
+        proc = self.make_C("generate", "BUILD_DIR=rel")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue(os.path.isdir(os.path.join(self.root, "rel", "alpha")))
         self.assertEqual(os.listdir(self.stale_pwd), [])
@@ -426,7 +432,7 @@ class StalePwdTests(RequestCase):
         self.assertEqual(argv[argv.index("--caller-dir") + 1], self.root)
 
     def test_caller_dir_override(self):
-        proc = self.make_C("generate", "DUTCHMAN_BUILD_DIR=rel", f"DUTCHMAN_CALLER_DIR={self.caller}")
+        proc = self.make_C("generate", "BUILD_DIR=rel", f"CALLER_DIR={self.caller}")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertTrue(os.path.isdir(os.path.join(self.caller, "rel", "alpha")))
         self.assertFalse(os.path.exists(os.path.join(self.root, "rel")))

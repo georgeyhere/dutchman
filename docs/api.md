@@ -74,3 +74,16 @@ together.
 ```{eval-rst}
 .. automodule:: dutchman.shared.errors
 ```
+
+## `dutchman.vitis`
+
+```{eval-rst}
+.. automodule:: dutchman.vitis.generate
+   :members: generate, select_apps, resolve_xsa
+
+.. automodule:: dutchman.vitis.template
+   :members: build
+
+.. automodule:: dutchman.vitis.run
+   :members: run
+```

@@ -164,8 +164,6 @@ def project_inputs(project):
     for app in project.apps:
         files += app.sources
         folders += app.include
-    if project.platform is not None and project.platform.xsa:
-        files.append(project.platform.xsa)
 
     def real_paths(paths):
         return tuple(sorted({os.path.realpath(p) for p in paths}))
