@@ -112,7 +112,6 @@ class App:
 class Platform:
     cpu: Optional[str] = None
     os: str = "standalone"
-    xsa: Optional[str] = None
     bsp: Tuple[Tuple[str, object], ...] = ()
 
 
@@ -472,18 +471,17 @@ def _read_steps(top, root, *, stages, full, expand=True):
     return steps
 
 
-def _read_platform(top, root, *, require_cpu, validate_xsa, expand=True):
+def _read_platform(top, *, require_cpu):
     if not top.has("platform"):
         return None
     pt = top.table("platform")
     cpu = pt.string("cpu", required=require_cpu)
+    if cpu and not NAME_RE.fullmatch(cpu):
+        pt.problem("cpu", "must be a processor name")
     os_name = pt.string("os", "standalone")
-    xsa = pt.string("xsa")
-    if xsa:
-        found = resolve_files(
-            pt, "xsa", root, [xsa], {".xsa"}, validate=validate_xsa, expand=expand
-        )
-        xsa = found[0] if found else None
+    if pt.has("xsa"):
+        pt.used.add("xsa")
+        pt.problem("xsa", "is obsolete. Use FLOW=sw XSA=<file> instead.")
     bsp_t = pt.table("bsp")
     bsp = []
     for key, value in bsp_t.data.items():
@@ -492,16 +490,17 @@ def _read_platform(top, root, *, require_cpu, validate_xsa, expand=True):
             bsp_t.problem(key, f"must be a string, integer or true/false, got {_describe(value)}")
         else:
             bsp.append((key, value))
-    pt.finish(["cpu", "os", "xsa", "bsp"])
-    return Platform(cpu=cpu, os=os_name, xsa=xsa, bsp=tuple(sorted(bsp)))
+    pt.finish(["cpu", "os", "bsp"])
+    return Platform(cpu=cpu, os=os_name, bsp=tuple(sorted(bsp)))
 
 
-def _read_apps(apps_t, root, *, validate_inputs, require_nonempty_sources, expand=True):
+def _read_apps(apps_t, root, *, software, full, selected, expand=True):
     apps = []
     for app_name in sorted(apps_t.data):
+        validate_inputs = software and (not selected or selected == app_name)
         apps_t.used.add(app_name)
         at = apps_t.table(app_name)
-        if not NAME_RE.match(app_name):
+        if not NAME_RE.fullmatch(app_name):
             apps_t.problem(app_name, "app names use only letters, digits, '_' and '-'")
         sources = resolve_files(
             at,
@@ -514,7 +513,7 @@ def _read_apps(apps_t, root, *, validate_inputs, require_nonempty_sources, expan
         )
         if validate_inputs and not at.has("sources"):
             at.problem("sources", "is required")
-        elif require_nonempty_sources and at.data.get("sources") == []:
+        elif validate_inputs and not full and at.data.get("sources") == []:
             at.problem("sources", "requires at least one source file")
         include = resolve_dirs(
             at, "include", root, at.strings("include"), validate=validate_inputs
@@ -526,12 +525,19 @@ def _read_apps(apps_t, root, *, validate_inputs, require_nonempty_sources, expan
     return apps
 
 
-def validate_inputs(path: str, data: dict, stages: tuple[str, ...]) -> Project:
+def validate_inputs(
+    path: str,
+    data: dict,
+    stages: tuple[str, ...],
+    *,
+    software: bool = False,
+    app: str | None = None,
+) -> Project:
     """Check the files consumed by the resolved recipe, including saved ranges."""
-    return _parse_project(path, data, "recipe", stages)
+    return _parse_project(path, data, "sw" if software else "recipe", stages, app)
 
 
-def _parse_project(path, data, operation, stages=()):
+def _parse_project(path, data, operation, stages=(), selected=None):
     root = os.path.dirname(path)
     full = operation is None
     if full or operation in {"hw", "build", "all", "generate"}:
@@ -552,7 +558,7 @@ def _parse_project(path, data, operation, stages=()):
 
     tools = top.table("tools")
     vivado = tools.string("vivado")
-    vitis = tools.string("vitis", required=software and not full)
+    vitis = tools.string("vitis")
     tools.finish()
 
     device = top.table("device")
@@ -597,15 +603,14 @@ def _parse_project(path, data, operation, stages=()):
 
     steps = _read_steps(top, root, stages=stages, full=full, expand=expand_existing)
 
-    platform = _read_platform(
-        top, root, require_cpu=software, validate_xsa=full, expand=expand_existing
-    )
+    platform = _read_platform(top, require_cpu=software)
 
     apps = _read_apps(
         top.table("apps"),
         root,
-        validate_inputs=software,
-        require_nonempty_sources=software and not full,
+        software=software,
+        full=full,
+        selected=selected,
         expand=expand_existing,
     )
     if operation == "sw" and not apps:

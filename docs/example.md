@@ -7,7 +7,7 @@ constraints file:
 | Project | What it builds | What it shows |
 | --- | --- | --- |
 | `blinky` | An RTL-only LED counter on the 125 MHz clock | Globs, shared constraints, synth options, directives, a hook, phys_opt, route slack and DRC reports |
-| `ps_gpio` | A block design: Zynq PS7 with UART1 and an AXI GPIO driving the LEDs | Board files, a board part, block designs, early and final XSA, the `[platform]` table for later firmware |
+| `ps_gpio` | A block design: Zynq PS7 with UART1 and an AXI GPIO driving the LEDs | Board files, a board part, block designs, early and final XSA, two standalone apps |
 
 Phase 2 tested both designs on Vivado 2026.2 using the earlier stage scripts.
 The single-script refactor still needs native testing. See {doc}`roadmap`.
@@ -210,8 +210,9 @@ What each part does:
   (metadata only, for firmware to start early), and the bitstream stage
   writes `bit/ps_gpio.xsa` with the bitstream included.
 - **`[platform]`** and **`[platform.bsp]`** describe the firmware platform:
-  the Cortex-A9, standalone OS, stdin and stdout on UART1. They are validated
-  now, and used by the firmware flow in Phase 4.
+  the Cortex-A9, standalone OS, stdin and stdout on UART1. Build both apps with
+  `make build PROJECT=ps_gpio FLOW=all STOP=project`. Rebuild one with
+  `make build PROJECT=ps_gpio FLOW=sw APP=uart_hello`.
 
 The PS7 board preset gives four critical warnings (PSU-1 to PSU-4, about DDR
 DQS skew). They are expected for this board. Dutchman does not gate on warnings.

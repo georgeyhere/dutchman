@@ -135,6 +135,16 @@ make -C examples/zybo_demo build BUILD_DIR=build/alt PROJECT=blinky
 Use `START` and `STOP` to select a range, for example `make build STOP=synth`.
 A plain build repeats the saved selection. Each build runs a single session.
 
+### 5. Build standalone firmware for `ps_gpio`
+
+Follow the [Vitis example](ps_gpio/sw/README.md) to build a UART greeting
+and an LED chaser from the same early XSA. Run from this directory with Vivado and Vitis on `PATH`.
+
+```sh
+make build PROJECT=ps_gpio FLOW=all STOP=project
+make build PROJECT=ps_gpio FLOW=sw APP=led_chase
+```
+
 ## Outputs
 
 Each project writes under `build/<project>/` (relative to the caller directory

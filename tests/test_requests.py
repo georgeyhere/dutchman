@@ -13,7 +13,7 @@ import sys
 import unittest
 from pathlib import Path
 
-from dutchman import arguments, build
+from dutchman import build
 from helpers import cli
 from unittest import mock
 from dutchman.shared.errors import DutchmanError
@@ -187,26 +187,21 @@ class ExplicitInputTests(RequestCase):
                 proc = self.make(*args)
                 self.assert_unchanged(before, proc, ok=False, needle="XSA=")
         with self.assertRaisesRegex(DutchmanError, "XSA="):
-            parse_command("all", root=self.root, caller_dir=self.caller,
+            parse_command("build", root=self.root, caller_dir=self.caller,
                           selectors=["XSA=hw.xsa"])
         with self.assertRaisesRegex(DutchmanError, "PROJECT=all"):
-            parse_command("sw", root=self.root, caller_dir=self.caller,
-                          project="all", selectors=["XSA=hw.xsa"])
-        with self.assertRaisesRegex(DutchmanError, "Phase 4"):
-            parse_command("sw", root=self.root, caller_dir=self.caller,
-                          selectors=["XSA=hw.xsa"])
+            parse_command("build", root=self.root, caller_dir=self.caller,
+                          project="all", selectors=["FLOW=sw", "XSA=hw.xsa"])
 
     def test_xsa_resolves_from_caller_folder(self):
         Path(self.caller, "hw.xsa").write_bytes(b"xsa\n")
-        with mock.patch.dict(arguments.LATER, clear=True):
-            with mock.patch.object(arguments, "COMMANDS", arguments.COMMANDS + ("sw",)):
-                request = parse_command(
-                    "sw",
-                    root=self.root,
-                    caller_dir=self.caller,
-                    default_project="alpha",
-                    selectors=["XSA=hw.xsa"],
-                )
+        request = parse_command(
+            "build",
+            root=self.root,
+            caller_dir=self.caller,
+            default_project="alpha",
+            selectors=["FLOW=sw", "XSA=hw.xsa"],
+        )
         self.assertEqual(request.xsa, os.path.join(self.caller, "hw.xsa"))
 
 
@@ -267,7 +262,7 @@ class CommandTests(RequestCase):
                 proc = self.make(target)
                 self.assertNotEqual(proc.returncode, 0)
                 self.assertIn("No rule to make target", proc.stderr)
-        for target in ("sw", "all", "status", "test"):
+        for target in ("status", "test"):
             with self.subTest(cli_target=target):
                 with self.assertRaisesRegex(DutchmanError, "not available yet"):
                     parse_command(target, root=self.root)

@@ -11,7 +11,7 @@ use the open design. The table also lists the legacy single-stage commands.
 flowchart TB
     toml[("dutchman.toml<br/>+ sources")] --> project
     project -->|"project/&lt;name&gt;.xpr"| synth
-    project -.->|"xsa/early.xsa<br/>(block designs only)"| fw["firmware<br/>(Phase 4)"]
+    project -.->|"xsa/early.xsa<br/>(block designs only)"| fw["firmware<br/>(Vitis)"]
     synth -->|"synth/synth.dcp"| opt
     opt -->|"opt/opt.dcp"| place
     place -->|"place.dcp"| phys_opt

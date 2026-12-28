@@ -19,7 +19,7 @@ the Zybo Z7-20 example designs and a tool-free unit test suite.
 | **Phase 2 — Safe commands & verified results** | Workspace ownership markers and locking, `DRYRUN=1` previews, scoped validation, flat stage paths, explicit `DCP=` entry, standalone `.xci`/`.xcix` isolation, atomic per-stage result records, timing reporting without Dutchman gates | Complete |
 | **Phase 3 — Re-entry & inspection** | Content- and producer-based incremental reuse, partial single-session chains, hook indirect-input tracking, BD-referenced RTL tracking, offline `make status` | Planned |
 | **Simulation** | Named simulation sets and regressions, simulator selection (`SIMULATOR=`), qualified Icarus RTL and XSim project backends | Planned |
-| **Phase 4 — Firmware & combined builds** | Vitis 2026.2 Python API for platform, BSP and applications, one-call `make sw XSA=`, combined `make all` | Planned |
+| **Phase 4 — Firmware & combined builds** | Vitis 2026.2 Python API for platform, BSP and applications, `FLOW=sw XSA=`, combined `FLOW=all` | In progress |
 
 ## Phase 2 qualification baseline
 
@@ -65,7 +65,7 @@ WHS 0.098 ns):
 - Content and producer evidence to explain every rebuild and achieve zero
   vendor launches (including version probes) on unchanged repeats.
 - Partial single-session chains starting from the first stale or missing stage.
-- Aggregate `make hw` / `make all` requiring verified local ancestry even after
+- Aggregate `make hw` / `make build FLOW=all` requiring verified local ancestry even after
   an explicit `DCP=` run.
 - Hook indirect-input declarations and BD-referenced RTL tracking at the
   project boundary.
@@ -82,12 +82,12 @@ WHS 0.098 ns):
 
 ### Phase 4 — firmware and combined builds
 
-- Vitis 2026.2 Python API integration tracking platform, BSP and each
+- Vitis 2026.2 Python API integration tracking the shared platform with its BSP and each
   application independently, removing stale ELFs before compiling and checking
   `app.build()` return values explicitly.
-- Local `early.xsa` handoff for `make sw` and `make all`, plus one-call
-  `make sw XSA=<file>` for external hardware handoffs.
-- Hardware-first fail-fast execution in `make all`, with no Vitis required for
+- Local `early.xsa` handoff for `make build FLOW=sw` and `make build FLOW=all`, plus one-call
+  `make build FLOW=sw XSA=<file>` for external hardware handoffs.
+- Hardware-first fail-fast execution in `make build FLOW=all`, with no Vitis required for
   RTL-only projects.
 
 ## Deferred beyond core phases

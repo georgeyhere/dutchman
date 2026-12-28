@@ -48,3 +48,25 @@ def validate_file(name: str, path: str, extension: str) -> str:
     if os.path.splitext(path)[1].lower() != extension:
         raise DutchmanError(f"{name}={path} must be a {extension} file.")
     return path
+
+
+def hard_link_into(real: str, workspace: str) -> str | None:
+    """A file inside workspace with real's (st_dev, st_ino), if any. Symlinks
+    are not followed; an absent workspace holds nothing."""
+    try:
+        st = os.stat(real)
+    except OSError:
+        return None
+    if st.st_nlink < 2 or not os.path.isdir(workspace):
+        return None
+    key = (st.st_dev, st.st_ino)
+    for top, dirs, files in os.walk(workspace, followlinks=False):
+        for name in files:
+            path = os.path.join(top, name)
+            try:
+                lst = os.lstat(path)
+            except OSError:
+                continue
+            if (lst.st_dev, lst.st_ino) == key:
+                return path
+    return None

@@ -422,7 +422,7 @@ class SelectorArgvTests(ArgvCase):
         )
 
     def test_command_line_dcp_wins_over_inherited_dcp(self):
-        env = {"DCP": "inherited.dcp"}
+        env = {"DCP": "inherited.dcp", "FLOW": "sw", "APP": "hello"}
         expected = self.expected("place", self.root, self.caller, "--selector", "DCP=cli it's.dcp")
         for pre in ((), ("-e",)):
             with self.subTest(flags=pre):

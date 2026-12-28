@@ -152,15 +152,19 @@ fallback. Keep hardware evidence intact.
 
 ## Phase 4 — firmware and combined builds
 
-Qualify the Vitis 2026.2 Python API against success and failure with an
-old ELF present. Track platform, BSP and applications separately. Follow
-the [handoff rules](usage-model.md#choose-the-software-handoff). Verify
-that a one-call `make sw XSA=...` uses an existing external archive and
-the next invocation defaults to the local early XSA. Rebuild affected
-software on content changes. Check compiler dependency files against
-local and shared header edits before choosing a tracking mechanism.
-Run hardware first in `all` and stop on failure. Hardware-only projects
-need no Vitis. Tests remain independent.
+**In progress.** Dutchman renders a standalone Vitis Python recipe from
+the manifest. The [Zybo PS GPIO example](../examples/zybo_demo/ps_gpio/sw/README.md)
+passed a combined `FLOW=all STOP=project` build with Vivado and Vitis 2026.2.
+Both Cortex-A9 apps built against one early XSA. Cleaning and rebuilding
+`uart_hello` preserved the BSP library and `led_chase` sizes and timestamps.
+A separate `generate FLOW=sw XSA=...` followed by a plain build also produced
+both executables. The external override cleared after that invocation.
+
+The tool-free suite covers hardware failure, missing products, application
+failure, XSA changes and targeted cleanup. The platform and BSP share a
+result. Each selected app runs its Vitis build and must produce a fresh ELF.
+Native header dependency checks, broader release qualification and board
+testing remain open.
 
 **Exit.** Pass the release scenarios below and document migration from
 legacy workspaces, timing configuration and persistent XSA settings.

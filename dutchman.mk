@@ -19,7 +19,8 @@
 # includes dutchman.mk by a path its includer can resolve.
 #
 # Targets:   list generate build clean help
-# Variables: PROJECT=<name>|all  DEFAULT_PROJECT=<name>
+# Variables: FLOW=hw|sw|all  APP=<name>
+#            PROJECT=<name>|all  DEFAULT_PROJECT=<name>
 #            ROOT=<dir>  PROJECTS=<patterns>
 #            BUILD_DIR=<dir>  DCP=<file>  XSA=<file>
 #            DRYRUN=1  PYTHON=<python>  CALLER_DIR=<dir>
@@ -126,7 +127,7 @@ PROJECT ?=
 # ATTEMPT, even empty, is passed on for Python to reject.
 # ---------------------------------------------------------------------------
 
-dutchman_selectors := START STOP DCP XSA SIM TEST REGRESSION SEED SIMULATOR WAVES
+dutchman_selectors := FLOW APP START STOP DCP XSA SIM TEST REGRESSION SEED SIMULATOR WAVES
 dutchman_attempt_set = $(if $(filter undefined,$(origin ATTEMPT)),,yes)
 
 # ---------------------------------------------------------------------------
@@ -180,20 +181,22 @@ list
   Examples: make list
 
 generate
-  Save a recipe and write build.tcl without running Vivado.
-  Flags:    PROJECT  DRYRUN  BUILD_DIR  START  STOP  DCP
+  Write the selected Tcl and Python recipes without launching tools.
+  Flags:    PROJECT  DRYRUN  BUILD_DIR  FLOW  APP  START  STOP  DCP  XSA
   Examples: make generate STOP=place
 
 build
-  Run the saved recipe or the full flow by default. Stage flags replace the recipe.
-  Flags:    PROJECT  DRYRUN  BUILD_DIR  START  STOP  DCP
+  Run the saved recipe or default to hardware. FLOW and stage flags replace the selection.
+  Flags:    PROJECT  DRYRUN  BUILD_DIR  FLOW  APP  START  STOP  DCP  XSA
   Examples: make build
+            make build FLOW=all
+            make build FLOW=sw APP=uart_hello
             make build START=route STOP=bit
             make build START=opt DCP=/path/to/synth.dcp
 
 clean
   Remove a project's build output.
-  Flags:    PROJECT  DRYRUN  BUILD_DIR
+  Flags:    PROJECT  DRYRUN  BUILD_DIR  FLOW  APP
   Examples: make clean PROJECT=my_design DRYRUN=1
             make clean PROJECT=my_design
 
@@ -206,6 +209,9 @@ Flags
   PROJECT=<name>|all        Which project. Optional with one project or a default.
   DRYRUN=1                  Show what would happen and change nothing.
   BUILD_DIR=<dir>           Build root. Defaults to <consumer root>/build.
+  FLOW=hw|sw|all            Hardware, software, or both. Clean defaults to both.
+  APP=<name>                Select one application with FLOW=sw.
+  XSA=<file>                External hardware handoff for FLOW=sw.
   DCP=<file>                Start from this checkpoint instead. One project only.
 endef
 

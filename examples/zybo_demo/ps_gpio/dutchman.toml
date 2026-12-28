@@ -33,3 +33,9 @@ os = "standalone"
 [platform.bsp]
 standalone_stdout = "ps7_uart_1"
 standalone_stdin = "ps7_uart_1"
+
+[apps.uart_hello]
+sources = ["sw/uart_hello/main.c"]
+
+[apps.led_chase]
+sources = ["sw/led_chase/main.c"]

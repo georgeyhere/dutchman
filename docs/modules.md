@@ -133,3 +133,14 @@ list of problems, one per line.
 Only `generate.py` and `ops.py` produce Tcl. Use `quote()`, `tcl_list()` and
 `quote_message()` from `shared/tcl.py` for configuration values. See
 {doc}`customizing-tcl` for an example.
+
+## `vitis/`
+
+- `paths.py` names the workspace, script, log, platform, BSP and ELF files.
+- `generate.py` selects apps, resolves the XSA and appends the configuration
+  to the template as Python literals.
+- `template.py` contains the Vitis operations. It checks the XSA digest and
+  platform settings before reusing a workspace. It imports sources by
+  reference and removes the previous ELF before each app build.
+- `run.py` launches `vitis -s`, streams the log and verifies completion
+  messages and products before recording success.

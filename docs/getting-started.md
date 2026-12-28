@@ -6,8 +6,8 @@
 - Python 3.11 or newer, or Python 3.10 with the `tomli` package. Dutchman has
   no other Python dependencies.
 - GNU Make, since `dutchman.mk` is the interface you call.
-- For execution, a shell that can run `vivado` by name. Generation and previews
-  work without Vivado. See {doc}`tool-versions`.
+- For execution, put `vivado` on `PATH` for hardware and `vitis` for firmware.
+  Generation and previews work without vendor tools. See {doc}`tool-versions`.
 
 ## Add Dutchman to a repository
 
@@ -115,19 +115,44 @@ Inspect `build/<project>/scripts/build.tcl` to see the exact commands.
 The old `hw` and single-stage commands remain
 available for compatibility and leave the saved selection alone.
 
+## Standalone firmware
+
+Put `vitis` on `PATH` for software execution. Configure the processor, BSP
+and applications in {doc}`configuration`. For a block design, build through
+project creation to hand the early XSA to Vitis.
+
+```sh
+make build FLOW=all STOP=project
+make generate FLOW=sw APP=hello
+make build
+make clean FLOW=sw APP=hello
+```
+
+`FLOW=all` runs hardware first and stops on failure. Projects without apps
+skip Vitis. `FLOW=sw` runs only Vitis. A plain build reuses the saved flow
+and selection. `FLOW=hw` explicitly selects hardware again.
+
+`BUILD_DIR` controls the root of the entire build including
+`<project>/vitis/`. Use `make build FLOW=sw XSA=/data/design.xsa` to supply
+a handoff from outside this project's workspace. With `make generate` the
+override applies to the next plain build. Subsequent builds return to
+`xsa/early.xsa`. A change in the handoff or shared platform settings replaces
+the Vitis workspace, including previously built apps. Keep original sources
+outside it. Use a fresh build root for older unmanaged Vitis workspaces.
+
+`make clean FLOW=sw` removes the Vitis workspace, script, log and software
+results. `APP=` limits cleanup to one application. `make clean FLOW=hw`
+removes hardware outputs including the early XSA. Unqualified clean removes both.
+
 ## Make targets
 
 | Target | Does |
 | --- | --- |
-| `make list` | Lists the projects found under `PROJECTS`, and any malformed manifests |
-| `make generate` | Saves a recipe and writes one build.tcl without Vivado |
+| `make list` | Lists discovered projects and malformed manifests |
+| `make generate` | Saves the selection and writes the requested scripts without launching tools |
 | `make build` | Generates and runs a new recipe or repeats the saved one |
 | `make help` | Lists the targets, the flags each one accepts and example commands |
 | `make clean` | Removes the Dutchman-owned output of the selected projects. Needs no tools |
-
-`sw`, `all`, `status` and `test` are planned for later phases and are not Make
-targets in `dutchman.mk` yet (so they will not override your own Makefile
-recipes).
 
 The following variables are available on the command line.
 
@@ -138,7 +163,9 @@ The following variables are available on the command line.
 | `BUILD_DIR=<dir>` | Build root (default `<consumer root>/build`). Use a second root to keep a second set of results |
 | `START`, `STOP` | First and last stage, inclusive |
 | `DCP=<file>` | Start one stage (`opt`, `place`, `phys_opt`, `route` or `bit`) of one project from an explicit checkpoint. See {doc}`stages` |
-| `XSA=<file>` | Hardware platform for the later `sw` target. Parsed and path-checked now; `sw` is not built yet |
+| `FLOW=hw`, `sw` or `all` | Select hardware, software or both |
+| `APP=<name>` | Select one app with `FLOW=sw` |
+| `XSA=<file>` | External handoff for one project with `FLOW=sw` |
 | `DRYRUN=1` | Preview the command. Python resolves and validates it, shows the stages or file changes and writes, locks and launches nothing. A blocked preview exits nonzero |
 | `CALLER_DIR=<dir>` | Folder that relative `DCP=`, `XSA=` and `BUILD_DIR` resolve from (default: make's working folder) |
 | `PYTHON=<python>` | Python to use (default: the first of `python3.12`, `python3.11`, `python3`) |

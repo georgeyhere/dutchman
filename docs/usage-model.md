@@ -4,6 +4,8 @@
 
 This draft includes historical and proposed behavior. See {doc}`stages`
 for the current single Tcl recipe, active build state and log layout.
+For firmware use `make build FLOW=sw` and `make build FLOW=all` where this
+draft proposes `make sw` and `make all`. See {doc}`getting-started`.
 Automatic archiving is deferred.
 
 A consumer checks in enough source to recreate a design, simulate it, build
