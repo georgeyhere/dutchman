@@ -1,29 +1,36 @@
 # The Zybo demo example
 
 `examples/zybo_demo/` is laid out exactly like a consumer repository. It holds
-two projects for the Digilent Zybo Z7-20 (`xc7z020clg400-1`) that share one
+three projects for the Digilent Zybo Z7-20 (`xc7z020clg400-1`) that share one
 constraints file:
 
 | Project | What it builds | What it shows |
 | --- | --- | --- |
 | `blinky` | An RTL-only LED counter on the 125 MHz clock | Globs, shared constraints, synth options, directives, a hook, phys_opt, route slack and DRC reports |
+| `rtl_ip` | Two Clocking Wizards and AXI GPIO in SystemVerilog | Standalone IP customizations created by Tcl scripts |
 | `ps_gpio` | A block design: Zynq PS7 with UART1 and an AXI GPIO driving the LEDs | Board files, a board part, block designs, early and final XSA, two standalone apps |
 
-Phase 2 tested both designs on Vivado 2026.2 using the earlier stage scripts.
-The single-script refactor still needs native testing. See {doc}`roadmap`.
+All three designs have produced bitstreams with Vivado 2026.2.
+See {doc}`roadmap` for the scope of the native checks.
 
 ## Layout
 
 ```text
 examples/zybo_demo/
   Makefile                       the consumer Makefile
-  common/constr/zybo_leds.xdc    LED pins, used by both projects
+  common/constr/zybo_leds.xdc    LED pins, used by all three projects
   deps/vivado-boards/            Digilent board files (you provide; git-ignored)
   blinky/
     dutchman.toml
     rtl/blinky.sv
     constr/clock.xdc
     timing/report_before_place.tcl
+  rtl_ip/
+    dutchman.toml
+    rtl/                         top, reset synchronizer, heartbeat and AXI writer
+    ip/                          clk_wiz_0.tcl, clk_wiz_1.tcl and axi_gpio_0.tcl
+    constr/top.xdc
+    sim/axi_lite_master_tb.sv
   ps_gpio/
     dutchman.toml
     bd/system.tcl
@@ -35,7 +42,7 @@ examples/zybo_demo/
 
 ```make
 include $(subst |,\ ,$(dir $(patsubst |%,%,$(subst $() ,|,$(MAKEFILE_LIST)))))../../dutchman.mk
-PROJECTS := blinky ps_gpio
+PROJECTS := blinky ps_gpio rtl_ip
 DEFAULT_PROJECT := blinky
 ```
 
@@ -48,9 +55,9 @@ real repository Dutchman would be a submodule and the line would end in
 `dutchman/dutchman.mk`. Here the example sits inside the Dutchman repository,
 so it includes `../../dutchman.mk`.
 
-`PROJECTS` lists the two project folders. Dutchman searches each for
+`PROJECTS` lists the three project folders. Dutchman searches each for
 a `dutchman.toml`. `DEFAULT_PROJECT` makes plain `make build` build
-blinky. Use `PROJECT=ps_gpio` or `PROJECT=all` for the others.
+blinky. Use `PROJECT=rtl_ip` or `PROJECT=ps_gpio` to select another demo.
 
 The project names come from each `dutchman.toml`'s `name`, not from the folder.
 
@@ -65,6 +72,7 @@ make -C examples/zybo_demo build DRYRUN=1            # preview without Vivado
 
 # Put vivado on PATH before executing
 make -C examples/zybo_demo build                     # blinky, the default
+make -C examples/zybo_demo build PROJECT=rtl_ip
 make -C examples/zybo_demo build PROJECT=ps_gpio
 # A second set of results needs its own build root (ATTEMPT= is refused):
 make -C examples/zybo_demo build BUILD_DIR=build/explore
@@ -81,8 +89,8 @@ git clone https://github.com/Digilent/vivado-boards examples/zybo_demo/deps/viva
 ```
 
 Without them, `make list` still succeeds (discovery reads manifest
-identities and schema without checking external folders) and blinky
-commands work normally. ps_gpio and `PROJECT=all` commands that validate
+identities and schema without checking external folders) and both `blinky` and `rtl_ip`
+work normally. ps_gpio and `PROJECT=all` commands that validate
 inputs stop with `[repositories] boards: folder not found:
 ../deps/vivado-boards/new/board_files`.
 
@@ -144,6 +152,16 @@ What each part does:
 
 `make generate PROJECT=blinky` writes `build/blinky/scripts/build.tcl`.
 A build logs to `logs/vivado.log` in the workspace.
+
+## Standalone IP in `rtl_ip`
+
+The `[sources] ip` list names three Tcl scripts. Vivado creates one IP
+per script, then generates the output products in the project workspace.
+The RTL top instantiates each module directly. Two Clocking Wizards share
+the buffered 125 MHz input. The 50 MHz domain generates a heartbeat every
+250 ms. The 100 MHz domain synchronizes the heartbeat and writes a rotating
+LED pattern to the four-bit AXI GPIO port. This project uses no block
+design and produces no XSA.
 
 ## ps_gpio: a Zynq block design
 

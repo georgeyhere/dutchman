@@ -3,8 +3,9 @@
 The Phase 2 qualification below describes the earlier stage-script implementation.
 The current flow renders `scripts/build.tcl` from `vivado/template.tcl`
 and launches one Vivado process. Active stage results live in `build.json`.
-Vivado 2026.2 built both Zybo bitstreams with the template and exported the
-early and final XSAs for `ps_gpio`. The Tcl harness checks all 49 contiguous
+Vivado 2026.2 built all three Zybo bitstreams with the template, including
+the Tcl-created standalone cores in `rtl_ip`. It also exported the early
+and final XSAs for `ps_gpio`. The Tcl harness checks all 49 contiguous
 ranges across the two physical optimization settings.
 See [Getting started](getting-started.md).
 

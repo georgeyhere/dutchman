@@ -36,6 +36,19 @@ make -C examples/zybo_demo build            # builds the blinky demo
 
 The generated script is `examples/zybo_demo/build/blinky/scripts/build.tcl`.
 
+### Build standalone IP in RTL (`rtl_ip`)
+
+The [standalone IP demo](examples/zybo_demo/rtl_ip/README.md) uses two
+Clocking Wizards and AXI GPIO to drive the LEDs. Each IP has its own Tcl
+script under `rtl_ip/ip/`. The SystemVerilog top instantiates all three
+cores directly. This example needs only Vivado and the FPGA part.
+
+```sh
+make -C examples/zybo_demo build PROJECT=rtl_ip
+```
+
+The bitstream is `examples/zybo_demo/build/rtl_ip/bit/top.bit`.
+
 ### Build the Zynq PS and AXI GPIO demo (`ps_gpio`)
 
 The block design uses the Digilent Zybo Z7-20 board definition. If you

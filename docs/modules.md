@@ -89,7 +89,7 @@ files that those stages require. Both use `_Table`, which
 `resolve_files()` resolves file lists by expanding globs relative to the
 config's folder, requiring each validated pattern to match a file, and checking
 extensions (`.v .sv .vh .svh .vhd .vhdl` for RTL, `.xdc .tcl` for constraints,
-`.xci .xcix` for IP, `.tcl` for hooks and block designs). `resolve_dirs()` handles directory lists.
+`.tcl .xci .xcix` for IP, `.tcl` for hooks and block designs). `resolve_dirs()` handles directory lists.
 
 A few rules worth knowing:
 

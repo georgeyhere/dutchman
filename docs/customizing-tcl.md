@@ -31,4 +31,4 @@ Both paths execute the same placement command between the hooks.
 
 Exercise new commands in `tests/fake_vivado.tcl` and `tests/test_generate.py`.
 Check the recorded command order for the affected stages. Run
-`python3 tools/update_reference_tcl.py` and review both demo scripts.
+`python3 tools/update_reference_tcl.py` and review the three demo scripts.

@@ -386,7 +386,7 @@ def _read_sources(src, root, *, validate_inputs, require_top=None, expand=True):
         "ip",
         root,
         src.strings("ip"),
-        {".xci", ".xcix"},
+        {".xci", ".xcix", ".tcl"},
         validate=validate_inputs,
         expand=expand,
     )

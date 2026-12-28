@@ -1,11 +1,12 @@
 # Zybo Z7-20 Demos
 
 `examples/zybo_demo/` is laid out like a consumer repository for the Digilent
-Zybo Z7-20 (`xc7z020clg400-1`) with two demos:
+Zybo Z7-20 (`xc7z020clg400-1`) with three demos.
 
 | Project | Sources | Board files | Stages | Outputs |
 | --- | --- | --- | --- | --- |
 | `blinky` (default) | RTL counter (`blinky/rtl/blinky.sv`), clock XDC, shared LED XDC, place pre-hook | Not required | 7 (`phys_opt` enabled) | `bit/blinky.bit` |
+| [`rtl_ip`](rtl_ip/README.md) | SystemVerilog, two Clocking Wizards and AXI GPIO created from Tcl | Not required | 6 (`phys_opt` off) | `bit/top.bit` |
 | `ps_gpio` | Authored Zynq PS7 + AXI GPIO block design (`ps_gpio/bd/system.tcl`), shared LED XDC | Required | 6 (`phys_opt` off) | `xsa/early.xsa`, `bit/system_wrapper.bit`, `bit/ps_gpio.xsa` |
 
 ## Directory conventions
@@ -43,7 +44,7 @@ The shell selects `vivado` through `PATH`. Only execution requires it.
 
 ## Provisioning board files for `ps_gpio`
 
-`blinky` uses only `[device] part = "xc7z020clg400-1"` and needs no board
+`blinky` and `rtl_ip` use only `[device] part = "xc7z020clg400-1"` and need no board
 files.
 
 `ps_gpio` uses `board_part = "digilentinc.com:zybo-z7-20:part0:1.2"` and
@@ -62,7 +63,7 @@ Without `examples/zybo_demo/deps/vivado-boards`:
 
 - `make -C examples/zybo_demo list` still succeeds (discovery reads manifest
   identities and schema without checking external folders).
-- `blinky` commands (`generate`, `hw`, single-stage targets,
+- `blinky` and `rtl_ip` commands (`generate`, `hw`, single-stage targets,
   and `clean`) work normally.
 - `ps_gpio` and `PROJECT=all` commands that validate inputs fail with:
   `[repositories] boards: folder not found: ../deps/vivado-boards/new/board_files`.
@@ -88,6 +89,7 @@ Expected output:
 ```text
 blinky               blinky/dutchman.toml  (default)
 ps_gpio              ps_gpio/dutchman.toml
+rtl_ip               rtl_ip/dutchman.toml
 ```
 
 ### 2. Preview and generate Tcl (no Vivado needed)
@@ -124,6 +126,9 @@ make -C examples/zybo_demo build DRYRUN=1 PROJECT=ps_gpio
 ```sh
 # blinky (default), single Vivado session
 make -C examples/zybo_demo build
+
+# Standalone IP instantiated in RTL
+make -C examples/zybo_demo build PROJECT=rtl_ip
 
 # ps_gpio (requires deps/vivado-boards and Vivado 2026.2)
 make -C examples/zybo_demo build PROJECT=ps_gpio
@@ -165,6 +170,7 @@ build/<project>/
   route/route.dcp                    plus timing, utilization, route_status, drc reports
   xsa/early.xsa                      ps_gpio only (metadata-only XSA)
   bit/blinky.bit                     blinky final bitstream
+  bit/top.bit                        rtl_ip final bitstream
   bit/system_wrapper.bit             ps_gpio final bitstream
   bit/ps_gpio.xsa                    ps_gpio bit-inclusive XSA
 ```
@@ -180,7 +186,7 @@ make -C examples/zybo_demo clean PROJECT=blinky
 
 `clean` removes only Dutchman-owned output directories (such as `scripts/` or
 stage outputs) and keeps `.dutchman-workspace` and `.lock` in place so the
-workspace marker remains valid. Pass `PROJECT=all` to clean both projects, or
+workspace marker remains valid. Pass `PROJECT=all` to clean all three projects, or
 `BUILD_DIR=<dir>` to target an alternate build root.
 
 ## Preserving reference Tcl snapshots
