@@ -42,11 +42,8 @@ together.
 .. automodule:: dutchman.vivado.generate
    :members: generate, resolve_stages, resolve_input, Recipe, Stage
 
-.. automodule:: dutchman.vivado.ops
-   :members:
-
 .. automodule:: dutchman.vivado.paths
-   :members: VivadoPaths, required_products
+   :members: VivadoPaths, required_products, project_ip_dirs, standalone_ip_staging_dir
 
 .. automodule:: dutchman.vivado.reports
    :members: parse_timing_summary

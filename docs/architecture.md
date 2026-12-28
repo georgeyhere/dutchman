@@ -1,8 +1,9 @@
 # Architecture
 
-A hardware recipe contains one linear Tcl script and a list of the products
-expected from each stage. Open `dutchman/vivado/generate.py` to follow the
-build in order. The command text lives in `dutchman/vivado/ops.py`.
+A hardware recipe contains one standalone Tcl script and a list of the
+products expected from each stage. Python resolves the stage order and
+inputs in `dutchman/vivado/generate.py`. The `::dutchman::build` procedure
+in `dutchman/vivado/template.tcl` runs those stages in order.
 
 ## From the XSA to applications
 
@@ -21,7 +22,7 @@ The shared platform and BSP have one result in `build.json`. Each
 1. `dutchman.mk` calls `dutchman.py`. Python selects and validates the projects.
 2. `resolve_stages()` expands the inclusive bounds. A plain build reads the
    workspace’s saved selection when present. Explicit bounds replace it.
-3. `generate()` chooses the first input and emits only the requested operations.
+3. `generate()` fills the template with settings for the selected range.
    Hooks and block design sources remain consumer files. Config values enter
    Tcl through `shared/tcl.py`.
 4. `build.py` checks every selected project before writing. A preview ends

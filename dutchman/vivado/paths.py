@@ -108,3 +108,25 @@ class VivadoPaths:
     @property
     def final_xsa(self):
         return os.path.join(self.stage_dir("bitstream"), f"{self.project.name}.xsa")
+
+
+def project_ip_dirs(project_dir: str, project_name: str) -> tuple[str, ...]:
+    """Workspace folders holding imported standalone IP copies and products."""
+    # Vivado 2020.2+ splits imported IP sources (.srcs) from generated output
+    # products (.gen); clear both so changed consumer IPs re-import cleanly.
+    return (
+        os.path.join(project_dir, f"{project_name}.srcs", "sources_1", "ip"),
+        os.path.join(project_dir, f"{project_name}.gen", "sources_1", "ip"),
+    )
+
+
+def standalone_ip_staging_dir(project_dir: str) -> str:
+    """Workspace folder holding staged copies of declared standalone IP files.
+
+    import_ip reads the staged copy, never the consumer file: Vivado 2026.2
+    takes a lock in a .Xil folder beside the file it imports (and leaves
+    the folder behind), so importing in place would change the consumer's
+    directory. The staged copy, its lock folder and the path the project
+    records as the import source all stay inside the workspace.
+    """
+    return os.path.join(project_dir, "ip_staging")

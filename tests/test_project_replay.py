@@ -30,8 +30,7 @@ from dutchman.shared.config import load_project
 from dutchman.shared.errors import ConfigError
 from dutchman.vivado.generate import generate, stages_for
 from dutchman.shared.files import write_if_changed
-from dutchman.vivado.ops import project_ip_dirs, standalone_ip_staging_dir
-from dutchman.vivado.paths import VivadoPaths
+from dutchman.vivado.paths import VivadoPaths, project_ip_dirs, standalone_ip_staging_dir
 
 from helpers import EXAMPLES, REPO, TempConsumer
 
@@ -767,22 +766,13 @@ class ProjectReplayTests(_ReplayBase):
         self.assertEqual(rc, 0, calls)
         self.assertEqual(snapshot_tree(self.root), before)
 
-        # Generated Tcl must clear stale workspace IP dirs before project.pre, then import after.
-        lines = sc.text.splitlines()
-        del_idxs = [i for i, ln in enumerate(lines) if ln.startswith("file delete -force ")]
-        hook_idx = next(i for i, ln in enumerate(lines) if ln.startswith("source ") and "pre_ip.tcl" in ln)
-        import_idx = next(i for i, ln in enumerate(lines) if "import_ip -srcset sources_1" in ln)
-        self.assertEqual(len(del_idxs), 3)
-        self.assertIn("ip_staging", lines[del_idxs[-1]])
-        self.assertLess(del_idxs[-1], hook_idx, sc.text)
-        self.assertLess(hook_idx, import_idx, sc.text)
-
-        # Runtime trace must also execute cleanup -> project.pre hook -> declared import_ip.
+        # Cleanup must precede both the project hook and the declared import.
         cmds = [c for c in calls if c[0] == "CALL"]
         call_dels = [i for i, c in enumerate(cmds) if c[1:3] == ["file", "delete"]]
         call_hook = next(i for i, c in enumerate(cmds) if c[1] == "source" and c[-1] == hook_script)
         call_imports = [i for i, c in enumerate(cmds) if c[1] == "import_ip"]
         self.assertEqual(len(call_dels), 3)
+        self.assertEqual(cmds[call_dels[-1]][-1], standalone_ip_staging_dir(layout.project_dir))
         self.assertLess(call_dels[-1], call_hook)
         self.assertEqual(len(call_imports), 2)
         self.assertLess(call_hook, call_imports[0])
@@ -841,7 +831,7 @@ class StandaloneIpIsolationTests(TempConsumer):
                          ("/b/project/demo.srcs/sources_1/ip",
                           "/b/project/demo.gen/sources_1/ip"))
 
-    def test_generated_project_tcl_has_no_procs_and_is_deterministic(self):
+    def test_generated_project_tcl_is_self_contained_and_deterministic(self):
         cfg = self.project(
             config=textwrap.dedent("""\
                 name = "demo"
@@ -860,9 +850,9 @@ class StandaloneIpIsolationTests(TempConsumer):
         first = generate(VivadoPaths("/b", p), ("project",)).text
         second = generate(VivadoPaths("/b", p), ("project",)).text
         self.assertEqual(first, second)
-        self.assertNotIn("proc ", first)
+        self.assertIn("proc ::dutchman::import_project_ip", first)
         self.assertIn("import_ip -srcset sources_1", first)
-        self.assertNotIn("add_files -norecurse -fileset sources_1 [list {", first.split("import_ip")[1])
+        self.assertNotIn("# @CONFIG@", first)
 
     def test_blinky_reference_project_tcl_unchanged(self):
         p = load_project(os.path.join(EXAMPLES, "blinky", "dutchman.toml"))

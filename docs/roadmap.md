@@ -1,10 +1,12 @@
 # Roadmap
 
 The Phase 2 qualification below describes the earlier stage-script implementation.
-The current flow generates one `scripts/build.tcl`, launches `vivado` on `PATH`
-and checks external checkpoint contents in Vivado. Active stage results live
-in `build.json`. Logs are replaced on each invocation. Native qualification of
-this refactor is pending. See [Getting started](getting-started.md).
+The current flow renders `scripts/build.tcl` from `vivado/template.tcl`
+and launches one Vivado process. Active stage results live in `build.json`.
+Vivado 2026.2 built both Zybo bitstreams with the template and exported the
+early and final XSAs for `ps_gpio`. The Tcl harness checks all 49 contiguous
+ranges across the two physical optimization settings.
+See [Getting started](getting-started.md).
 
 Dutchman is built in phases, each backed by native hardware qualification on
 the Zybo Z7-20 example designs and a tool-free unit test suite.

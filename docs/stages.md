@@ -1,7 +1,9 @@
 # Stages and generated Tcl
 
 `make generate` writes a single `scripts/build.tcl` for the selected range.
-Use `make build START=place STOP=route` to run placement through routing.
+The script contains all Vivado operations. Its `::dutchman::cfg(stages)`
+list controls which ones execute. Use `make build START=place STOP=route`
+to run placement through routing.
 The first stage opens its input from disk. Subsequent implementation stages
 use the open design. The table also lists the legacy single-stage commands.
 
@@ -65,7 +67,7 @@ exist.
 ```text
 build/<project>/
   .dutchman-workspace, .lock                    ownership marker and writer lock
-  scripts/build.tcl                             selected Vivado commands
+  scripts/build.tcl                             standalone Vivado recipe
   scripts/recipe.json                           saved bounds and optional DCP path
   logs/vivado.log, logs/vivado.stdout            active batch log and console output
   build.json                                    current stage results

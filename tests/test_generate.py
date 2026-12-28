@@ -3,12 +3,12 @@ import shutil
 import subprocess
 import sys
 import unittest
+from dataclasses import replace
 
 from dutchman.shared.config import load_project
 from dutchman.vivado.generate import generate, stages_for
 from dutchman.shared.files import write_if_changed
 from dutchman.vivado.paths import VivadoPaths, required_products
-from dutchman.shared.tcl import quote
 
 from helpers import EXAMPLES, MINIMAL, REPO, TempConsumer
 
@@ -52,13 +52,18 @@ class GenerateTests(TempConsumer):
     def hw(self):
         return generate(self.layout, tuple(stages_for(self.p)))
 
-    def run_fake(self, stage, bd_result="", env=None):
+    def run_fake(self, stage, bd_result="", env=None, follow=""):
         sc = self.hw() if stage == "hw" else generate(self.layout, (stage,))
         write_if_changed(sc.path, sc.text)
-        follow = ""
-        env = dict(FAKE_DCP_PART=self.p.part, FAKE_DCP_ROUTED="1", FAKE_DCP_PLACED="1", **(env or {}))
-        proc = subprocess.run([TCLSH, HARNESS, sc.path, bd_result, follow],
-                              capture_output=True, text=True, env={**os.environ, **(env or {})})
+        env = dict(
+            FAKE_DCP_PART=self.p.part, FAKE_DCP_ROUTED="1", FAKE_DCP_PLACED="1", **(env or {})
+        )
+        proc = subprocess.run(
+            [TCLSH, HARNESS, sc.path, bd_result, follow],
+            capture_output=True,
+            text=True,
+            env={**os.environ, **(env or {})},
+        )
         calls = [self._parse(line) for line in proc.stdout.splitlines()]
         return proc.returncode, calls
 
@@ -72,6 +77,7 @@ class GenerateTests(TempConsumer):
         self.assertEqual(stages_for(self.p),
                          ["project", "synth", "opt", "place", "phys_opt", "route", "bitstream"])
 
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
     def test_project_and_bitstream_hooks(self):
         # Add hooks to both ends of the Vivado flow
         config = FULL + """
@@ -93,17 +99,22 @@ post = ["hooks/bit_post.tcl"]
         stages = tuple(stages_for(project))
         self.assertEqual(tuple(project.steps), stages)
 
-        # Project hooks surround source setup and run before the early XSA
-        script = generate(paths, stages).text
-        hooks = project.step("project").hooks
-        self.assertLess(script.index(quote(hooks.pre[0])), script.index("add_files"))
-        self.assertLess(script.index("update_compile_order"), script.index(quote(hooks.post[0])))
-        self.assertLess(script.index(quote(hooks.post[0])), script.index("write_hw_platform"))
+        self.layout = paths
+        calls = self.commands("hw")
+        ordered = [call[1] if call[0] == "source" else call[0] for call in calls]
+        project_hooks = project.step("project").hooks
+        bit_hooks = project.step("bitstream").hooks
+        self.assertLess(ordered.index(project_hooks.pre[0]), ordered.index("add_files"))
+        self.assertLess(ordered.index("update_compile_order"), ordered.index(project_hooks.post[0]))
+        self.assertLess(ordered.index(project_hooks.post[0]), ordered.index("write_hw_platform"))
+        self.assertLess(ordered.index(bit_hooks.pre[0]), ordered.index("write_bitstream"))
+        self.assertLess(ordered.index("write_bitstream"), ordered.index(bit_hooks.post[0]))
+        self.assertEqual(calls[ordered.index(bit_hooks.post[0]) - 1][0], "write_hw_platform")
 
-        # Bitstream hooks surround both the bitstream and final XSA
-        hooks = project.step("bitstream").hooks
-        self.assertLess(script.index(quote(hooks.pre[0])), script.index("write_bitstream"))
-        self.assertLess(script.index("-include_bit"), script.index(quote(hooks.post[0])))
+    def commands(self, stage):
+        rc, calls = self.run_fake(stage)
+        self.assertEqual(rc, 0, calls[-1:])
+        return [call[1:] for call in calls if call[0] == "CALL"]
 
     def test_deterministic(self):
         self.assertEqual(self.hw(), self.hw())
@@ -113,22 +124,80 @@ post = ["hooks/bit_post.tcl"]
         self.assertTrue(write_if_changed(recipe.path, recipe.text))
         self.assertFalse(write_if_changed(recipe.path, recipe.text))
 
-    def test_scripts_name_the_vivado_commands(self):
-        place = self.text("place")
-        self.assertIn("place_design -directive ExtraNetDelay_high", place)
-        self.assertIn("open_checkpoint", place)
-        self.assertIn("write_checkpoint -force", place)
-        self.assertNotIn("proc ", place)
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
+    def test_max_threads_clamped(self):
+        for jobs, expected in [(1, 1), (16, 8)]:
+            self.layout = VivadoPaths(self.root, replace(self.p, jobs=jobs))
+            self.assertIn(
+                ["set_param", "general.maxThreads", str(expected)], self.commands("project")
+            )
 
-    def test_one_linear_script(self):
-        text = self.hw().text
-        self.assertEqual(text.count("open_checkpoint "), 1)
-        self.assertEqual(text.count("set_param general.maxThreads"), 1)
-        self.assertNotIn("source -notrace", text)
-        self.assertNotIn("dutchman_chain", text)
-        self.assertNotIn("proc ", text)
-        for stage in stages_for(self.p):
-            self.assertEqual(text.count(f"$dutchman_run {stage} complete"), 1)
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
+    def test_hook_scope_and_failure_stop_the_stage(self):
+        self.write("prj/demo/hooks/pre place.tcl", "set hook_value 42")
+        self.write("prj/demo/hooks/post.tcl", 'error "post hook saw $hook_value"')
+        rc, calls = self.run_fake("place", follow=os.path.join(self.p.root, "hooks"))
+        self.assertEqual(rc, 1)
+        self.assertEqual(calls[-1], ["ERROR", "post hook saw 42"])
+        self.assertNotIn("write_checkpoint", [c[1] for c in calls])
+        self.assertFalse(any(c[-1] == "complete" for c in calls))
+
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
+    def test_place_directive(self):
+        self.assertIn(["place_design", "-directive", "ExtraNetDelay_high"], self.commands("place"))
+
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
+    def test_every_range_emits_only_selected_markers_and_commands(self):
+        for enabled in (True, False):
+            steps = self.p.steps.copy()
+            steps["phys_opt"] = replace(steps["phys_opt"], enabled=enabled)
+            layout = VivadoPaths(self.root, replace(self.p, steps=steps))
+            stages = stages_for(layout.project)
+            for first in range(len(stages)):
+                for end in range(first + 1, len(stages) + 1):
+                    selected = tuple(stages[first:end])
+                    with self.subTest(phys_opt=enabled, selected=selected):
+                        self.check_range(layout, selected)
+
+    def check_range(self, layout, selected):
+        commands = {
+            "project": "create_project",
+            "synth": "launch_runs",
+            "opt": "opt_design",
+            "place": "place_design",
+            "phys_opt": "phys_opt_design",
+            "route": "route_design",
+            "bitstream": "write_bitstream",
+        }
+        env = dict(
+            os.environ,
+            FAKE_DCP_PART=self.p.part,
+            FAKE_DCP_ROUTED="1",
+            FAKE_DCP_PLACED="1",
+            DUTCHMAN_RUN_ID=RUN_ID,
+        )
+        recipe = generate(layout, selected)
+        write_if_changed(recipe.path, recipe.text)
+        lines = subprocess.check_output(
+            [TCLSH, HARNESS, recipe.path, "", ""], env=env, text=True
+        ).splitlines()
+        events = [line for line in lines if line.startswith("DUTCHMAN:")]
+        self.assertEqual(
+            events,
+            [
+                f"DUTCHMAN: {RUN_ID} {stage} {event}"
+                for stage in selected
+                for event in ("starting", "complete")
+            ],
+        )
+        names = [line.split()[1] for line in lines if line.startswith("CALL ")]
+        self.assertEqual(
+            [name for name in names if name in commands.values()],
+            [commands[stage] for stage in selected],
+        )
+        opens_dcp = selected[0] not in ("project", "synth") or "opt" in selected
+        self.assertEqual(names.count("open_checkpoint"), int(opens_dcp))
+        self.assertEqual(names.count("open_project"), int(selected[0] == "synth"))
 
     def test_route_reads_phys_opt_when_enabled(self):
         self.assertIn(self.layout.checkpoint("phys_opt"), generate(self.layout, ("route",)).stages[0].inputs)
@@ -141,10 +210,21 @@ post = ["hooks/bit_post.tcl"]
         self.assertEqual(self.layout.bitstream, os.path.join(root, "bit", "top.bit"))
         self.assertEqual(self.layout.script, os.path.join(root,"scripts","build.tcl"))
 
-    def test_synth_writes_linked_checkpoint_after_open_run(self):
-        t = self.text("synth")
-        self.assertLess(t.index("open_run synth_1"), t.index("write_checkpoint"))
-        self.assertLess(t.index("set_param board.repoPaths"), t.index("open_project"))
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
+    def test_synthesis_setup_and_linked_checkpoint_order(self):
+        calls = self.commands("synth")
+        names = [call[0] for call in calls]
+        board = next(call for call in calls if call[:2] == ["set_param", "board.repoPaths"])
+        self.assertLess(calls.index(board), names.index("open_project"))
+        ordered = [
+            "open_project",
+            "update_compile_order",
+            "launch_runs",
+            "open_run",
+            "write_checkpoint",
+            "close_project",
+        ]
+        self.assertEqual([name for name in names if name in ordered], ordered)
 
     def test_required_products_on_the_flat_layout(self):
         L, root = self.layout, self.layout.root
@@ -164,41 +244,49 @@ post = ["hooks/bit_post.tcl"]
             ("bitstream", os.path.join(root, "bit", "top.bit")),
             ("final_xsa", os.path.join(root, "bit", "demo.xsa"))))
 
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
     def test_early_and_final_exports_stay_separate(self):
-        early = dict(required_products(self.layout, "project"))["early_xsa"]
-        final = dict(required_products(self.layout, "bitstream"))["final_xsa"]
+        early = self.layout.early_xsa
+        final = self.layout.final_xsa
         self.assertNotEqual(early, final)
-        self.assertIn("write_hw_platform -fixed -force -file", self.text("project"))
-        self.assertNotIn("-include_bit", self.text("project"))
-        self.assertNotIn(quote(early), self.text("bitstream"))
-        bit = self.text("bitstream")
-        self.assertIn(f"write_hw_platform -fixed -include_bit -force -file {quote(final)}", bit)
-        self.assertLess(bit.index("write_bitstream"), bit.index("-include_bit"))
-        self.assertNotIn(quote(final), self.text("project"))
+        project = self.commands("project")
+        bit = self.commands("bitstream")
+        self.assertEqual(
+            [c for c in project if c[0] == "write_hw_platform"],
+            [["write_hw_platform", "-fixed", "-force", "-file", early]],
+        )
+        self.assertEqual(
+            [c for c in bit if c[0] == "write_hw_platform"],
+            [["write_hw_platform", "-fixed", "-include_bit", "-force", "-file", final]],
+        )
+        self.assertLess(
+            [c[0] for c in bit].index("write_bitstream"),
+            [c[0] for c in bit].index("write_hw_platform"),
+        )
 
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
     def test_plain_rtl_project_has_no_xsa(self):
         p = load_project(self.project(config=MINIMAL, files=()))
-        layout = VivadoPaths(os.path.join(self.root, "plain"), p)
-        self.assertEqual([k for k, _ in required_products(layout, "project")], ["project"])
-        self.assertEqual([k for k, _ in required_products(layout, "bitstream")], ["bitstream"])
+        self.layout = VivadoPaths(os.path.join(self.root, "plain"), p)
         for stage in ("project", "bitstream"):
-            self.assertNotIn("write_hw_platform", generate(layout, (stage,)).text)
+            self.assertEqual([k for k, _ in required_products(self.layout, stage)], [stage])
+            self.assertNotIn("write_hw_platform", [c[0] for c in self.commands(stage)])
 
     def test_declared_outputs_are_the_required_products(self):
         for stage in self.hw().stages:
             self.assertEqual(stage.outputs,tuple(p for _,p in required_products(self.layout,stage.stage)))
 
-    def test_every_report_is_written_and_checked_by_its_producer(self):
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
+    def test_every_report_is_written_by_its_producer(self):
         for stage in ("synth", "opt", "place", "phys_opt", "route"):
-            t = self.text(stage)
-            for kind, path in required_products(self.layout, stage):
-                if kind.startswith("report:"):
-                    self.assertIn(f"-file {quote(path)}", t, (stage, kind))
-            self.assertIn("Required report was not written", t, stage)
-            self.assertLess(t.index("Required report was not written"), t.rindex("DUTCHMAN: "))
-        self.assertIn("report_route_status -file", self.text("route"))
-        self.assertIn("report_drc -file", self.text("route"))
-        self.assertNotIn("report_drc", self.text("place"))
+            calls = self.commands(stage)
+            reports = [c[-1] for c in calls if c[0].startswith("report_") and "-file" in c]
+            expected = [
+                path
+                for kind, path in required_products(self.layout, stage)
+                if kind.startswith("report:")
+            ]
+            self.assertEqual(reports, expected)
 
     @unittest.skipUnless(TCLSH, "tclsh not installed")
     def test_missing_report_fails_the_producing_stage(self):
@@ -224,20 +312,11 @@ post = ["hooks/bit_post.tcl"]
                 if kind.startswith("report:"):
                     self.assertTrue(os.path.isfile(path), path)
 
-    def test_synth_refreshes_compile_order_before_launching(self):
-        t = self.text("synth")
-        self.assertLess(t.index("open_project"), t.index("update_compile_order -fileset sources_1"))
-        self.assertLess(t.index("update_compile_order -fileset sources_1"), t.index("launch_runs"))
-        self.assertLess(t.index("open_run synth_1"), t.index("write_checkpoint"))
-
-    def test_opt_always_reopens_the_linked_checkpoint(self):
-        t = self.text("opt")
-        line = f"open_checkpoint {quote(self.layout.checkpoint('synth'))}"
-        self.assertIn(line, t)
-        self.assertNotIn("dutchman_chain", t.split(line)[0].splitlines()[-1])  # unguarded
-        # The chained design is closed by synth, so no later guard can skip the reopen.
-        self.assertIn("\nclose_project\n", self.text("synth"))
-        self.assertNotIn("close_project", t)
+    @unittest.skipUnless(TCLSH, "tclsh not installed")
+    def test_opt_reopens_the_linked_checkpoint(self):
+        calls = self.commands("opt")
+        self.assertIn(["open_checkpoint", self.layout.checkpoint("synth")], calls)
+        self.assertNotIn(["close_project"], calls)
 
     def test_predecessors_follow_enabled_stages(self):
         L = self.layout

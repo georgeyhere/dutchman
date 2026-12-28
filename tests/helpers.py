@@ -125,20 +125,21 @@ def record_chain(layout, last):
 def script_stages(script):
     """Stage order in a generated batch script."""
     with open(script, encoding="utf-8") as stream:
-        return [line.split()[3] for line in stream if line.endswith(' starting"\n')]
+        prefix = "set ::dutchman::cfg(stages) [list "
+        line = next(line for line in stream if line.startswith(prefix))
+        return line[len(prefix) :].rstrip().removesuffix("]").split()
 
 
-# Shell lines a fake vivado uses to copy a run driver's markers into its -log,
-# as real Vivado logs the driver's puts output. FAKE_STOP_AT=<stage> stops
-# after that stage's starting marker, as a crash would; FAKE_NO_MARKERS=1
-# leaves the log without any.
+# The shell fake simulates the selected stage events. The Tcl harness tests
+# the real template markers, including order and early failure.
 FAKE_MARKERS = r"""
 if [ -n "$log" ] && [ -z "$FAKE_NO_MARKERS" ]; then
   : > "$log"
-  sed -n 's/^puts "DUTCHMAN: [$]dutchman_run \(.*\)"$/\1/p' "$script" | while IFS= read -r event; do
-    line="DUTCHMAN: $DUTCHMAN_RUN_ID $event"
-    printf '%s\n' "$line" >> "$log"
-    case "$line" in *" $FAKE_STOP_AT starting") break ;; esac
+  stages=$(sed -n 's/^set ::dutchman::cfg(stages) \[list \(.*\)\]$/\1/p' "$script")
+  for stage in $stages; do
+    printf 'DUTCHMAN: %s %s starting\n' "$DUTCHMAN_RUN_ID" "$stage" >> "$log"
+    if [ "$stage" = "$FAKE_STOP_AT" ]; then break; fi
+    printf 'DUTCHMAN: %s %s complete\n' "$DUTCHMAN_RUN_ID" "$stage" >> "$log"
   done
 fi
 """
