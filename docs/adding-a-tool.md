@@ -1,8 +1,7 @@
 # Adding a new simulator or synthesis tool
 
 Dutchman keeps tool-independent logic under `dutchman/shared/` (manifests,
-source globs, workspace locking, atomic result records and `BuildStep`
-planning) and isolates each vendor or open-source tool in its own package
+source globs, workspace locking, active build state) and isolates each vendor or open-source tool in its own package
 under `dutchman/<tool>/`.
 
 This guide outlines how to add a new tool backend—for example, an RTL
@@ -18,30 +17,25 @@ modules mirroring `dutchman/vivado/`:
 ```text
 dutchman/<tool>/
   __init__.py         package docstring (no eager subprocess or build imports)
-  installation.py     locate and verify the executable without launching it
   paths.py            output layout under build/<project>/<tool>/
-  build.py            plan() -> list[BuildStep] and execute under lock
+  generate.py         render a recipe for the requested operations
   run.py              launch the subprocess, capture logs, verify outputs/verdict
 ```
 
 Reuse the shared infrastructure instead of reimplementing it:
 
-- **`dutchman/shared/config.py` and `sources.py`:** manifest parsing, type
+- **`dutchman/shared/config.py`:** manifest parsing, type
   checking, unknown-key hints, and path/glob resolution.
 - **`dutchman/shared/build_directory.py`:** `inspect_workspace()`,
   `workspace_writer()`, `owned_path()` and `remove_owned()`.
-- **`dutchman/shared/results.py`:** `ResultStore`, `store()`, `file_identity()`
-  and `record_problem()` for atomic per-run records.
-- **`dutchman/shared/files.py`, `git.py`, `process.py` and `tcl.py`:** atomic
-  text-file writes, consumer Git context, shell-safe replay commands and Tcl
-  quoting (when a tool uses Tcl).
-- **`dutchman/build.py`:** `BuildStep` for uniform `DRYRUN=1` previews and
-  locked rechecks.
+- `shared/results.py` reads and saves the active build state atomically.
+- `shared/files.py` publishes generated files. Use `shared/tcl.py` for Tcl quoting.
+- `build.py` prepares and previews each build and rechecks it under the lock.
 
 ## Step 1: design the TOML config schema
 
 Add the new table or keys in `dutchman/shared/config.py` using `_Table` and
-`sources.resolve_files()` / `resolve_dirs()`.
+`resolve_files()` / `resolve_dirs()`.
 
 For example, a simulation set for Icarus Verilog:
 
@@ -80,23 +74,14 @@ In `dutchman/<tool>/paths.py`:
   simulation runs, or `build/<project>/yosys/` for synthesis) so independent
   tools never overwrite each other's checkpoints, logs or evidence.
 
-## Step 3: implement read-only `plan()` and locked execution
+## Step 3. Separate preparation and execution
 
-In `dutchman/<tool>/build.py`:
-
-1. **`plan(command, project, refused, new_workspace, environ) -> list[BuildStep]`**
-   must be strictly read-only:
-   - Never create directories, locks, scripts or subprocesses.
-   - Populate `BuildStep` with `scope`, `result`, `action`, `reason`, `inputs`,
-     `outputs`, `tool` and `blocked`.
-   - When `refused` is non-empty, return blocked steps without reading through
-     the workspace.
-2. **`run.py`** executes under `workspace_writer()` held by `dutchman/build.py`:
-   - Verify every output path with `owned_path(ws, path)` and check
-     `record_problem()` before modifying anything.
-   - Start a `ResultStore` run record, remove stale outputs for that step,
-     invoke the tool with `subprocess.run(..., stdin=subprocess.DEVNULL)`, and
-     record a `SUCCESS` or `FAILED` terminal state.
+1. Generate the recipe in memory. Include all inputs and outputs for previews.
+   Keep preparation free of writes, locks and subprocesses.
+2. Run the recipe under the workspace lock held by `dutchman/build.py`.
+   - Verify every output path with `owned_path(ws, path)`.
+   - Save the running state before removing stale outputs. Invoke the tool
+     with standard input closed and record success or failure.
    - For simulators, require clean compile/elaboration, exit status 0, an
      explicit pass verdict from this run, and no timeout; print the seed, log
      path and shell-safe replay command on failure.
@@ -106,13 +91,11 @@ In `dutchman/<tool>/build.py`:
 ## Step 4: wire top-level CLI, dispatch and `dutchman.mk`
 
 1. **`dutchman/arguments.py`:** register the command, check any selectors in
-   `_check_applicability()`, and move the command out of `LATER` once
+   `validate_arguments()`, and move the command out of `LATER` once
    implemented.
 2. Keep tool-specific behavior inside the adapter.
-3. **`dutchman/build.py`:** route `plan_project()` and `execute_build()` to
-   `dutchman.<tool>.build` based on `command.target` (keeping `workspace_writer`
-   and `_recheck()` at the boundary so the plan is always revalidated under
-   lock).
+3. Dispatch from `prepare_build()` and `execute_build()` in `dutchman/build.py`.
+   Revalidate the prepared build under the lock.
 4. **`dutchman.mk`:** add the Make target to `DUTCHMAN_TARGETS` **only when
    the backend is implemented**. Do not add placeholder targets ahead of time,
    because they would override existing recipes in consumer Makefiles.

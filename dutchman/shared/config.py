@@ -6,14 +6,23 @@ that holds the dutchman.toml.
 """
 
 import difflib
+import glob
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Dict, Optional, Tuple
+from typing import Collection, Iterable, Dict, Optional, Tuple
 
-from . import toml
 from .errors import ConfigError
-from .sources import resolve_dirs, resolve_files
+
+try:
+    import tomllib as _toml
+except ModuleNotFoundError:  # Python 3.10
+    try:
+        import tomli as _toml
+    except ModuleNotFoundError as exc:
+        raise SystemExit(
+            "Dutchman needs Python 3.11+, or the 'tomli' package on Python 3.10."
+        ) from exc
 
 CONFIG_NAME = "dutchman.toml"
 NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
@@ -249,22 +258,101 @@ def manifest_name(path, data):
     return name
 
 
-def read_manifest(path):
+def _glob_matches(root, pattern):
+    """Expand pattern relative to root without treating glob characters in root as magic."""
+    return sorted(
+        path
+        for match in glob.glob(pattern, root_dir=root, recursive=True)
+        if os.path.isfile(path := os.path.normpath(os.path.join(root, match)))
+    )
+
+
+def resolve_files(
+    table: "_Table",
+    key: str,
+    root: str,
+    patterns: Iterable[str],
+    kinds: Collection[str] | None = None,
+    *,
+    validate: bool = True,
+    expand: bool = True,
+) -> list[str]:
+    """Normalize paths, expanding and checking globs for active inputs.
+
+    When validate is False and expand is True, existing glob matches are still
+    expanded best-effort without failing on missing files or extensions so
+    workspace overlap checks see the real consumer files on disk.
+    """
+    if not expand:
+        return [os.path.normpath(os.path.join(root, pattern)) for pattern in patterns]
+    out = []
+    for pattern in patterns:
+        full = os.path.normpath(os.path.join(root, pattern))
+        if os.path.isfile(full):
+            matches = [full]
+        elif glob.has_magic(pattern):
+            matches = _glob_matches(root, pattern)
+            if not matches and validate:
+                table.problem(key, f"'{pattern}' matches no files")
+        else:
+            matches = []
+            if validate:
+                table.problem(key, f"file not found: {pattern}")
+        if not matches and not validate:
+            matches = [full]
+        for m in matches:
+            if validate and kinds and os.path.splitext(m)[1].lower() not in kinds:
+                table.problem(
+                    key,
+                    f"'{os.path.relpath(m, root)}' has an unsupported extension "
+                    f"(expected one of {', '.join(sorted(kinds))})",
+                )
+            elif m not in out:
+                out.append(m)
+    return out
+
+
+def resolve_dirs(
+    table: "_Table", key: str, root: str, paths: Iterable[str], *, validate: bool = True
+) -> list[str]:
+    """Resolve declared directories and report missing ones for active inputs."""
+    out = []
+    for p in paths:
+        full = os.path.normpath(os.path.join(root, p))
+        if validate and not os.path.isdir(full):
+            table.problem(key, f"folder not found: {p}")
+        else:
+            out.append(full)
+    return out
+
+
+def read_manifest(path: str) -> dict:
+    """Read a TOML file and return its table, raising ConfigError on bad syntax."""
     try:
-        return toml.load(path)
+        with open(path, "rb") as f:
+            return _toml.load(f)
+    except _toml.TOMLDecodeError as exc:
+        raise ConfigError(path, [f"invalid TOML: {exc}"]) from None
     except UnicodeDecodeError:
         raise ConfigError(path, ["manifest must be UTF-8"]) from None
+    except OSError as exc:
+        raise ConfigError(path, [f"cannot read file: {exc.strerror}"]) from None
 
 
-def load_project(path, *, operation=None):
+def load_project(path: str, *, operation: str | None = None) -> Project:
     """Validate a project's schema and the inputs required by the operation.
 
-    With no operation, retain full Phase 1 validation for existing callers.
+    With no operation, check all declared inputs.
     Scoped results carry unresolved declarations for inactive stages; generate
     and execute only the stages covered by the operation.
     """
     path = os.path.abspath(path)
     return _parse_project(path, read_manifest(path), operation)
+
+
+def load_config(path: str, data: dict) -> Project:
+    """Expand all declared paths for workspace protection before choosing stages."""
+    return _parse_project(path, data, "config")
 
 
 def validate_manifest_schema(path, data):
@@ -330,12 +418,12 @@ def _read_sources(src, root, *, validate_inputs, require_top=None, expand=True):
     return top_name, rtl, constraints, ip, bds
 
 
-def _read_steps(top, root, *, operation, full, aggregate_hw, project_inputs, expand=True):
+def _read_steps(top, root, *, stages, full, expand=True):
     steps = {}
 
     # Project setup
     project_table = top.table("project")
-    hooks = _hooks(project_table, root, project_inputs, expand=expand)
+    hooks = _hooks(project_table, root, "project" in stages, expand=expand)
     project_table.finish(["hooks"])
     steps["project"] = Step(hooks=hooks)
 
@@ -352,7 +440,7 @@ def _read_steps(top, root, *, operation, full, aggregate_hw, project_inputs, exp
                 )
             else:
                 args.append((SYNTH_ARGS[key], value))
-    hooks = _hooks(synth, root, full or aggregate_hw or operation == "synth", expand=expand)
+    hooks = _hooks(synth, root, "synth" in stages, expand=expand)
     synth.finish(list(SYNTH_ARGS) + ["hooks"])
     directive = dict(args).get("DIRECTIVE")
     steps["synth"] = Step(directive=directive, hooks=hooks, args=tuple(sorted(args)))
@@ -366,17 +454,17 @@ def _read_steps(top, root, *, operation, full, aggregate_hw, project_inputs, exp
             t.problem("enabled", f"is only allowed for phys_opt; {step_name} always runs")
             enabled = True
         hooks = _hooks(
-            t, root, full or (enabled and (aggregate_hw or operation == step_name)), expand=expand
+            t, root, full or (enabled and step_name in stages), expand=expand
         )
         t.finish(["directive", "hooks"] + (["enabled"] if step_name == "phys_opt" else []))
-        if operation == step_name and not enabled:
+        if not full and step_name in stages and not enabled:
             t.problem("enabled", f"stage '{step_name}' is disabled in the config")
         steps[step_name] = Step(directive=directive, hooks=hooks, enabled=enabled)
 
     # Bitstream generation
     bit = top.table("bitstream")
     hooks = _hooks(
-        bit, root, full or aggregate_hw or operation in {"bit", "bitstream"}, expand=expand
+        bit, root, "bitstream" in stages, expand=expand
     )
     bit.finish(["hooks"])
     steps["bitstream"] = Step(hooks=hooks)
@@ -438,12 +526,23 @@ def _read_apps(apps_t, root, *, validate_inputs, require_nonempty_sources, expan
     return apps
 
 
-def _parse_project(path, data, operation):
+def validate_inputs(path: str, data: dict, stages: tuple[str, ...]) -> Project:
+    """Check the files consumed by the resolved recipe, including saved ranges."""
+    return _parse_project(path, data, "recipe", stages)
+
+
+def _parse_project(path, data, operation, stages=()):
     root = os.path.dirname(path)
     full = operation is None
-    aggregate_hw = operation in {"hw", "build", "all", "generate"}
-    project_inputs = full or aggregate_hw or operation == "project"
-    hardware = project_inputs or operation in {"synth", "bit", "bitstream", *CHECKPOINT_STEPS}
+    if full or operation in {"hw", "build", "all", "generate"}:
+        stages = ("project", "synth", *CHECKPOINT_STEPS, "bitstream")
+        phys_opt = data.get("phys_opt")
+        if not full and not (isinstance(phys_opt, dict) and phys_opt.get("enabled")):
+            stages = tuple(stage for stage in stages if stage != "phys_opt")
+    elif operation in {"project", "synth", *CHECKPOINT_STEPS, "bitstream", "bit"}:
+        stages = ("bitstream" if operation == "bit" else operation,)
+
+    project_inputs = "project" in stages
     software = full or operation == "sw" or (operation == "all" and bool(data.get("apps")))
     problems = []
     top = _Table(data, "", problems)
@@ -457,7 +556,7 @@ def _parse_project(path, data, operation):
     tools.finish()
 
     device = top.table("device")
-    part = device.string("part", required=hardware and operation != "synth")
+    part = device.string("part", required=bool(set(stages) - {"synth"}))
     board_part = device.string("board_part")
     device.finish()
 
@@ -471,12 +570,12 @@ def _parse_project(path, data, operation):
         top.table("sources"),
         root,
         validate_inputs=project_inputs,
-        require_top=project_inputs or operation in {"bit", "bitstream"},
+        require_top=project_inputs or "bitstream" in stages,
         expand=expand_existing,
     )
 
     uses_boards = bool(board_part or bds)
-    check_boards = full or (uses_boards and (project_inputs or operation == "synth"))
+    check_boards = full or (uses_boards and (project_inputs or "synth" in stages))
     board_repos = resolve_dirs(repos, "boards", root, board_paths, validate=check_boards)
     if not full and not uses_boards:
         board_repos = []
@@ -496,15 +595,7 @@ def _parse_project(path, data, operation):
         hw_session = "single"
     build.finish()
 
-    steps = _read_steps(
-        top,
-        root,
-        operation=operation,
-        full=full,
-        aggregate_hw=aggregate_hw,
-        project_inputs=project_inputs,
-        expand=expand_existing,
-    )
+    steps = _read_steps(top, root, stages=stages, full=full, expand=expand_existing)
 
     platform = _read_platform(
         top, root, require_cpu=software, validate_xsa=full, expand=expand_existing

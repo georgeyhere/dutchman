@@ -6,20 +6,20 @@ import secrets
 from .errors import DutchmanError
 
 
-def differs(path: str, text: str) -> bool:
+def read_text(path: str) -> str | None:
     """Read an existing file without creating it or its parent directories."""
     try:
         with open(path, encoding="utf-8") as stream:
-            return stream.read() != text
+            return stream.read()
     except FileNotFoundError:
-        return True
+        return None
     except (OSError, UnicodeError) as exc:
         raise DutchmanError(f"Cannot compare generated file {path}: {exc}") from exc
 
 
 def write_if_changed(path: str, text: str) -> bool:
     """Publish a complete file alongside its destination only when its text changed."""
-    if not differs(path, text):
+    if read_text(path) == text:
         return False
     folder = os.path.dirname(path) or "."
     os.makedirs(folder, exist_ok=True)
@@ -34,3 +34,17 @@ def write_if_changed(path: str, text: str) -> bool:
         os.unlink(temporary)
         raise
     return True
+
+
+def resolve_path(base: str, path: str) -> str:
+    return os.path.normpath(path if os.path.isabs(path) else os.path.join(base, path))
+
+
+def validate_file(name: str, path: str, extension: str) -> str:
+    if not os.path.lexists(path):
+        raise DutchmanError(f"{name}={path} does not exist.")
+    if not os.path.isfile(path):
+        raise DutchmanError(f"{name}={path} is not a regular file.")
+    if os.path.splitext(path)[1].lower() != extension:
+        raise DutchmanError(f"{name}={path} must be a {extension} file.")
+    return path

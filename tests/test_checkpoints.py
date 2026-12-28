@@ -7,7 +7,7 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from dutchman import cli, build
+from helpers import cli
 
 from dutchman.vivado.generate import check_input
 from dutchman.shared.config import load_project
@@ -203,7 +203,7 @@ class DcpInputTests(RequestCase):
         """A DCP= hard-linked to a file the run would truncate (the stage's
         console log) is refused before any tool launch; both names keep their bytes."""
         self.owned_build()
-        log = os.path.join(self.build("alpha"), "logs", "place.log.stdout")
+        log = os.path.join(self.build("alpha"), "logs", "vivado.stdout")
         os.makedirs(os.path.dirname(log))
         Path(log).write_bytes(b"previous console\n")
         alias = os.path.join(self.caller, "inputs", "alias.dcp")
@@ -224,7 +224,7 @@ class DcpInputTests(RequestCase):
         os.unlink(log)
         os.link(path, log)
         with self.assertRaises(DutchmanError) as exc:
-            build.build(request, io.StringIO(), self.environ())
+            cli.run_command(request, io.StringIO(), self.environ())
         self.assertIn("hard link", str(exc.exception))
         self.assertEqual(self.vivado_calls(), [])
         # An unrelated hard link outside the workspace is accepted.

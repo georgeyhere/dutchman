@@ -1,12 +1,13 @@
+import io
 import os
 import unittest
 
 from dutchman.shared.projects import (discover_projects, find_configs,
-                                                   load_projects, select, select_manifests,
-                                                   validate_selection)
+    load_projects, select, select_projects)
 from dutchman.shared.errors import DutchmanError
 
-from helpers import MINIMAL, TempConsumer
+from dutchman.arguments import parse_command
+from helpers import cli, MINIMAL, TempConsumer
 
 
 class DiscoveryTests(TempConsumer):
@@ -113,12 +114,12 @@ class ScopedDiscoveryTests(TempConsumer):
         self.assertIn("invalid TOML", errors[bad_toml])
         self.assertIn("reserved", errors[reserved])
         self.assertIn("UTF-8", errors[encoding])
-        chosen = select_manifests(discovery, "demo")
-        self.assertEqual(validate_selection(chosen, "hw")[0].config_path, good)
+        chosen = select_projects(discovery, "demo")
+        self.assertEqual(chosen[0].config_path, good)
         with self.assertRaisesRegex(DutchmanError, "bogus"):
-            validate_selection(select_manifests(discovery, "other"), "hw")
+            cli.run_command(parse_command("hw", root=self.root, project="other"), io.StringIO())
         with self.assertRaisesRegex(DutchmanError, "invalid TOML"):
-            select_manifests(discovery, "all")
+            select_projects(discovery, "all")
 
     def test_duplicate_is_listed_and_cannot_be_selected(self):
         first = self.project("first")
@@ -129,17 +130,17 @@ class ScopedDiscoveryTests(TempConsumer):
         self.assertIn(second, str(diagnostic))
         for name in ("demo", "all"):
             with self.subTest(name=name), self.assertRaisesRegex(DutchmanError, "both named"):
-                select_manifests(discovery, name)
+                select_projects(discovery, name)
 
     def test_explicit_selection_overrides_default_and_bad_defaults_fail(self):
         self.project()
         discovery = self.discover()
-        self.assertEqual(select_manifests(discovery, "", None)[0].name, "demo")
-        self.assertEqual(select_manifests(discovery, "demo", "missing")[0].name, "demo")
+        self.assertEqual(select_projects(discovery, "", None)[0].name, "demo")
+        self.assertEqual(select_projects(discovery, "demo", "missing")[0].name, "demo")
         with self.assertRaisesRegex(DutchmanError, "No project named 'missing'"):
-            select_manifests(discovery, "", "missing")
+            select_projects(discovery, "", "missing")
         with self.assertRaisesRegex(DutchmanError, "reserved"):
-            select_manifests(discovery, "", "all")
+            select_projects(discovery, "", "all")
 
     def test_preflight_collects_selected_input_failures_in_name_order(self):
         self.project("a-zeta", MINIMAL.replace('"demo"', '"zeta"'), files=())
@@ -147,12 +148,12 @@ class ScopedDiscoveryTests(TempConsumer):
         self.project("good", MINIMAL.replace('"demo"', '"good"'))
         discovery = self.discover()
         self.assertEqual(discovery.diagnostics, ())
-        self.assertEqual(validate_selection(select_manifests(discovery, "good"), "hw")[0].name,
+        self.assertEqual(select_projects(discovery, "good")[0].name,
                          "good")
-        selected = select_manifests(discovery, "all")
+        selected = select_projects(discovery, "all")
         self.assertEqual([p.name for p in selected], ["alpha", "good", "zeta"])
         with self.assertRaises(DutchmanError) as exc:
-            validate_selection(reversed(selected), "hw")
+            cli.run_command(parse_command("hw", root=self.root, project="all"), io.StringIO())
         message = str(exc.exception)
         self.assertIn("file not found", message)
         self.assertLess(message.index("z-alpha"), message.index("a-zeta"))

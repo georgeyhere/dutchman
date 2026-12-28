@@ -2,6 +2,10 @@
 
 **Review draft 3**
 
+This draft includes historical and proposed behavior. See {doc}`stages`
+for the current single Tcl recipe, active build state and log layout.
+Automatic archiving is deferred.
+
 A consumer checks in enough source to recreate a design, simulate it, build
 hardware and compile applications from a fresh checkout. An engineer can also
 run just the operation needed for the next edit.

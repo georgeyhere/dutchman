@@ -6,7 +6,8 @@ import os
 from pathlib import Path
 from unittest import mock
 
-from dutchman import cli, build
+from dutchman import build
+from helpers import cli
 
 from dutchman.shared.config import load_project
 from dutchman.shared.errors import DutchmanError
@@ -42,7 +43,7 @@ class BuildCase(RequestCase):
 
     def preview(self, request):
         out = io.StringIO()
-        build.build(dataclasses.replace(request, dry_run=True), out, self.environ())
+        cli.run_command(dataclasses.replace(request, dry_run=True), out, self.environ())
         return out.getvalue()
 
     def previewed_runs(self, request):
@@ -97,7 +98,7 @@ class ParityTests(BuildCase):
     def test_single_session_preview_matches_execution(self):
         request = self.request("hw")
         previewed = self.previewed_runs(request)
-        self.assertEqual(build.build(request, io.StringIO(), self.environ(FAKE_TOUCH_ALL="1")), 0)
+        self.assertEqual(cli.run_command(request, io.StringIO(), self.environ(FAKE_TOUCH_ALL="1")), 0)
         calls = self.vivado_calls()
         self.assertEqual(len(calls), 1)
         self.assertEqual(os.path.basename(calls[0]), "build.tcl")
@@ -107,7 +108,7 @@ class ParityTests(BuildCase):
         self.owned_build()
         request = self.request("place")  # alpha runs hw in one session
         self.assertEqual(self.previewed_runs(request), ["place"])
-        self.assertEqual(build.build(request, io.StringIO(), self.environ(FAKE_TOUCH_ALL="1")), 0)
+        self.assertEqual(cli.run_command(request, io.StringIO(), self.environ(FAKE_TOUCH_ALL="1")), 0)
         self.assertEqual(
             [script_stages(c) for c in self.vivado_calls()],
             [["place"]],
@@ -152,7 +153,7 @@ class RefusedWorkspaceTests(BuildCase):
         self.write("build/alpha/notes.txt", "foreign\n")
 
     def test_hardware_preview_stops_at_workspace_refusal(self):
-        with mock.patch.object(build, "_prepare") as check:
+        with mock.patch.object(build, "resolve_stages") as check:
             self.assertIn("does not own it", self.refusal("hw"))
             check.assert_not_called()
 
@@ -167,7 +168,7 @@ class RefusedWorkspaceTests(BuildCase):
                 out = io.StringIO()
                 request = dataclasses.replace(self.request(target), dry_run=True)
                 with self.assertRaisesRegex(DutchmanError, "does not own it"):
-                    build.build(request, out, self.environ())
+                    cli.run_command(request, out, self.environ())
                 self.assertNotIn("output:", out.getvalue())
                 self.assertNotIn("remove:", out.getvalue())
 
@@ -176,17 +177,11 @@ class RefusedWorkspaceTests(BuildCase):
         for command in ("hw", "place", "generate", "clean"):
             with self.subTest(command=command):
                 with self.assertRaises(DutchmanError) as exc:
-                    cli._run(_args(self, command), io.StringIO(), self.environ())
+                    cli.run_command(self.request(command), io.StringIO(), self.environ())
                 self.assertIn("Nothing was changed.", str(exc.exception))
                 self.assertIn("does not own it", str(exc.exception))
                 self.assertEqual(self.snapshot(), before)
                 self.assertEqual(self.vivado_calls(), [])
-
-
-def _args(case, command):
-    return cli._parser().parse_args(
-        [command, "--root", case.root, "--search", "prj/*", "--project", "alpha"]
-    )
 
 
 class LockTests(BuildCase):
@@ -203,7 +198,7 @@ class LockTests(BuildCase):
         command = self.request("place", selectors=[f"DCP={path}"])
         with before_lock(lambda: os.unlink(path)):
             with self.assertRaisesRegex(DutchmanError, "under the lock"):
-                build.build(command, io.StringIO(), self.environ())
+                cli.run_command(command, io.StringIO(), self.environ())
         self.assertEqual(self.vivado_calls(), [])
         self.assertFalse(os.path.exists(self.build("alpha")))
 
@@ -212,5 +207,5 @@ class LockTests(BuildCase):
         command = self.request("place")
         with before_lock(lambda: record_chain(self.layout(), "opt")):
             with self.assertRaisesRegex(DutchmanError, "changed before the lock"):
-                build.build(command, io.StringIO(), self.environ())
+                cli.run_command(command, io.StringIO(), self.environ())
         self.assertEqual(self.vivado_calls(), [])

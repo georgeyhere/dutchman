@@ -3,6 +3,7 @@
 import glob
 import os
 from dataclasses import dataclass
+from typing import TextIO
 
 from .config import (
     CONFIG_NAME,
@@ -69,14 +70,14 @@ def load_projects(consumer_root, search_paths, exclude=()):
 
 
 @dataclass(frozen=True)
-class Manifest:
+class ProjectInfo:
     name: str
     config_path: str
 
 
 @dataclass(frozen=True)
 class Discovery:
-    manifests: tuple[Manifest, ...]
+    manifests: tuple[ProjectInfo, ...]
     diagnostics: tuple[ConfigError, ...]
     unidentified: tuple[ConfigError, ...]
 
@@ -92,7 +93,7 @@ def discover_projects(consumer_root, search_paths, exclude=()):
             diagnostics.append(exc)
             unidentified.append(exc)
             continue
-        manifests.append(Manifest(name, path))
+        manifests.append(ProjectInfo(name, path))
         try:
             validate_manifest_schema(path, data)
         except ConfigError as exc:
@@ -114,33 +115,19 @@ def _duplicates(projects):
     return errors
 
 
-def select_manifests(discovery, requested, default=None):
+def select_projects(
+    discovery: Discovery, requested: str, default: str | None = None
+) -> list[ProjectInfo]:
     """Resolve selection independently of the requested operation's inputs."""
     requested = (requested or "").strip()
     default = (default or "").strip()
     if not requested and default == "all":
-        raise DutchmanError("The default project must be a name; 'all' is reserved for explicit selection.")
-    if requested == "all" and discovery.unidentified:
-        raise DutchmanError("\n".join(map(str, discovery.unidentified)))
-    if not discovery.manifests and discovery.unidentified:
+        raise DutchmanError(
+            "The default project must be a name; 'all' is reserved for explicit selection."
+        )
+    if discovery.unidentified and (requested == "all" or not discovery.manifests):
         raise DutchmanError("\n".join(map(str, discovery.unidentified)))
     return select(discovery.manifests, requested, default)
-
-
-def validate_selection(manifests, operation):
-    """Preflight every selected manifest in name order before returning projects."""
-    projects, errors = [], []
-    for manifest in sorted(manifests, key=lambda p: p.name):
-        try:
-            project = load_project(manifest.config_path, operation=operation)
-            if project.name != manifest.name:
-                raise ConfigError(manifest.config_path, ["project name changed since discovery"])
-            projects.append(project)
-        except ConfigError as exc:
-            errors.append(str(exc))
-    if errors:
-        raise DutchmanError("\n".join(errors))
-    return projects
 
 
 def select(projects, requested, default=None):
@@ -157,8 +144,10 @@ def select(projects, requested, default=None):
         if not name and len(projects) == 1:
             return projects
         if not name:
-            raise DutchmanError("Several projects found; choose one with PROJECT=<name> "
-                                "(or PROJECT=all):\n" + listing)
+            raise DutchmanError(
+                "Several projects found; choose one with PROJECT=<name> "
+                "(or PROJECT=all):\n" + listing
+            )
         chosen = [p for p in projects if p.name == name]
         if not chosen:
             raise DutchmanError(f"No project named '{name}'. Projects found:\n" + listing)
@@ -166,3 +155,17 @@ def select(projects, requested, default=None):
     if errors:
         raise DutchmanError("\n".join(map(str, errors)))
     return chosen
+
+
+def list_projects(discovery: Discovery, root: str, default: str, out: TextIO) -> None:
+    single = len(discovery.manifests) == 1 and not default
+    for m in discovery.manifests:
+        mark = "  (default)" if m.name == default or single else ""
+        print(f"{m.name:<20} {os.path.relpath(m.config_path, root)}{mark}", file=out)
+    if discovery.diagnostics:
+        print("problems:", file=out)
+        for step in discovery.diagnostics:
+            for line in str(step).splitlines():
+                print(f"  {line}", file=out)
+    if not discovery.manifests and not discovery.diagnostics:
+        print("No dutchman.toml found under the project search path.", file=out)

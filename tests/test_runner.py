@@ -1,9 +1,10 @@
-"""Sessions, stage evidence and explicit-stage prerequisites, with a fake Vivado.
+"""Sessions, build state and explicit-stage prerequisites, with a fake Vivado.
 
 Every case runs in a throwaway consumer whose path has spaces and a dollar
 sign, and needs no Xilinx tools.
 """
 
+from dataclasses import asdict
 import io
 import os
 import shlex
@@ -14,13 +15,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from dutchman import cli
+from helpers import cli
 from dutchman.vivado import run as runner
 from dutchman.shared.config import load_project
 from dutchman.vivado.run import (CURRENT, FAILED_STATUS, MISSING, RUNNING_STATUS,
                                              STALE, stage_status)
 from dutchman.vivado.paths import VivadoPaths, required_products
-from dutchman.shared.results import FAILED, SUCCESS, store
+from dutchman.shared.results import FAILED, RUNNING, SUCCESS, Result, load_build_state, save_build_state
 from dutchman.shared.build_directory import ProjectLock
 from dutchman.vivado.run import session_progress
 
@@ -108,7 +109,14 @@ class SessionCase(TempConsumer):
         return stage_status(self.layout, stage)
 
     def latest(self, stage):
-        return store(self.layout, stage).read().latest
+        return asdict(load_build_state(self.layout.root)[stage])
+
+    def set_state(self, stage, status):
+        state = load_build_state(self.layout.root)
+        record = Result(status, "test-run", state[stage].upstream)
+        state[stage] = record
+        save_build_state(self.layout.root, state)
+        return record
 
     def snapshot(self):
         return {str(p): (p.read_bytes() if p.is_file() else None)
@@ -144,8 +152,8 @@ class ExplicitStageTests(SessionCase):
         self.assertEqual((place.status, place.run_id), (CURRENT, ids["place"]))
         route = self.latest("route")
         self.assertEqual(route["state"], SUCCESS)
-        self.assertEqual(route["upstream_run_ids"], {"place": ids["place"]})
-        self.assertFalse(route["effective_inputs"]["external"])
+        self.assertEqual(route["upstream"], {"place": ids["place"]})
+        self.assertIsNotNone(route["upstream"])
         self.assertEqual(self.status("route").status, CURRENT)
         # The old bitstream consumed the previous route run: no longer eligible.
         bit = self.status("bitstream")
@@ -159,7 +167,7 @@ class ExplicitStageTests(SessionCase):
         ids = record_chain(self.layout, "phys_opt")
         rc, out, err = self.main("route", touch=self.products("route"))
         self.assertEqual(rc, 0, out + err)
-        self.assertEqual(self.latest("route")["upstream_run_ids"], {"phys_opt": ids["phys_opt"]})
+        self.assertEqual(self.latest("route")["upstream"], {"phys_opt": ids["phys_opt"]})
         # A place rerun makes phys_opt, and so route, ineligible.
         record_success(self.layout, "place", content=b"new place\n")
         rc, out, err = self.main("route", "--dry-run")
@@ -172,31 +180,22 @@ class ExplicitStageTests(SessionCase):
             Path(self.layout.checkpoint("place")).write_bytes(b"replaced by hand\n")
 
         def failed_place():
-            results = store(self.layout, "place")
-            run = results.start(effective_inputs={}, producer={"tool": "test"},
-                                upstream_run_ids={"opt": self.latest("opt")["run_id"]}, git={})
-            results.finish(run, state=FAILED, outputs={}, metrics={}, evidence_paths={})
+            self.set_state("place", FAILED)
 
         def interrupted_place():
-            store(self.layout, "place").start(
-                effective_inputs={}, producer={"tool": "test"},
-                upstream_run_ids={"opt": self.latest("opt")["run_id"]}, git={})
+            self.set_state("place", RUNNING)
 
         def opt_rerun():
             record_success(self.layout, "opt", content=b"new opt\n")
 
-        def corrupt_place():
-            Path(store(self.layout, "place").path).write_text("{not json")
-
         def unrecorded_place():
-            os.remove(store(self.layout, "place").path)
+            os.remove(self.layout.path("build.json"))
 
         cases = {"changed checkpoint": (changed_place, STALE, "changed since the run"),
                  "failed rerun": (failed_place, FAILED_STATUS, "failed"),
                  "interrupted rerun": (interrupted_place, RUNNING_STATUS, "interrupted"),
                  "upstream rerun": (opt_rerun, STALE, "has since been rerun"),
-                 "no evidence": (unrecorded_place, MISSING, "no recorded result"),
-                 "corrupt evidence": (corrupt_place, STALE, "result record is corrupt")}
+                 "no state": (unrecorded_place, MISSING, "no recorded result")}
         for name, (spoil, status, reason) in cases.items():
             with self.subTest(name):
                 record_chain(self.layout, "bitstream")
@@ -223,9 +222,7 @@ class ExplicitStageTests(SessionCase):
         self.assertEqual(self.status("bitstream").status, STALE)
         # The failed route's checkpoint is there for diagnosis only.
         self.assertTrue(os.path.isfile(self.layout.checkpoint("route")))
-        history = store(self.layout, "route").read()
-        self.assertEqual([r["state"] for r in history.records], [SUCCESS, FAILED])
-        self.assertEqual(history.last_success["run_id"], ids["route"])
+        self.assertNotEqual(self.latest("route")["run_id"], ids["route"])
         # The failure names the stage, its log, its script and a replay.
         self.assertIn("route FAILED (the session stopped during route (exit status 1))", out)
         log = next(row.split("log:", 1)[1].strip() for row in out.splitlines()
@@ -312,7 +309,7 @@ class ExplicitStageTests(SessionCase):
         rc, out, err = self.main("project", touch=self.products("project"))
         self.assertEqual(rc, 0, out + err)
         self.assertIn("INFO: a line\n", out)
-        console = Path(self.latest("project")["evidence_paths"]["console"]).read_text()
+        console = Path(self.layout.path("logs", "vivado.stdout")).read_text()
         self.assertEqual(console, "INFO: a line\n")
 
     def test_vivado_launch_error_reports_remedy_and_fails_prepared_stages(self):
@@ -334,18 +331,14 @@ class ExplicitStageTests(SessionCase):
     def test_hard_kill_leaves_running_record_that_is_never_current(self):
         record_chain(self.layout, "route")
         # A writer killed outright never finishes its record.
-        store(self.layout, "route").start(
-            effective_inputs={}, producer={"tool": "test"},
-            upstream_run_ids={"place": self.latest("place")["run_id"]}, git={})
+        self.set_state("route", RUNNING)
         self.assertEqual(self.status("route").status, RUNNING_STATUS)
         rc, _, err = self.main("bit")
         self.assertEqual(rc, 2)
         self.assertIn("interrupted", err)
-        # The next route run retires the abandoned record as failed.
         rc, out, err = self.main("route", touch=self.products("route"))
         self.assertEqual(rc, 0, out + err)
-        self.assertEqual([r["state"] for r in store(self.layout, "route").read().records],
-                         [SUCCESS, FAILED, SUCCESS])
+        self.assertEqual(self.latest("route")["state"], SUCCESS)
 
     def test_stale_or_foreign_markers_never_certify_a_stage(self):
         record_chain(self.layout, "place")
@@ -382,41 +375,20 @@ class ExplicitStageTests(SessionCase):
         self.assertEqual(rc, 2)
         self.assertIn("changed since the run", err)
 
-    def test_repeated_script_has_unique_logs(self):
+    def test_repeated_script_replaces_active_logs_without_archiving(self):
         record_chain(self.layout, "place")
-        logs = []
-        for _ in range(2):
-            rc, out, err = self.main("route", touch=self.products("route"))
+        for tag in ("first invocation", "second invocation"):
+            rc, out, err = self.main("route", touch=self.products("route"), log_text=tag)
             self.assertEqual(rc, 0, out + err)
-            logs.append(next(row.split("log:", 1)[1].strip() for row in out.splitlines()
-                             if row.strip().startswith("log:")))
-        self.assertNotEqual(logs[0], logs[1])
-        self.assertNotEqual(os.path.dirname(logs[0]), os.path.dirname(logs[1]))
-        first = Path(logs[0]).read_text()
-        self.assertIn(os.path.basename(os.path.dirname(logs[0])), first)
-        self.assertNotIn(os.path.basename(os.path.dirname(logs[1])), first)
-        calls = self.vivado_calls()
-        self.assertEqual(calls, [self.layout.script] * 2)
-
-    def test_success_record_keeps_logs_reports_and_identities(self):
-        ids = record_chain(self.layout, "place")
-        rc, out, err = self.main("route", touch=self.products("route"))
-        self.assertEqual(rc, 0, out + err)
-        record = self.latest("route")
-        self.assertEqual(set(record["outputs"]),
-                         {k for k, _ in required_products(self.layout, "route")})
-        self.assertEqual(record["producer"]["tool"], "vivado")
-        self.assertNotIn("adapter", record["producer"])
-        self.assertEqual(record["upstream_run_ids"], {"place": ids["place"]})
-        for name in ("log", "script", "report_timing", "report_drc"):
-            path = record["evidence_paths"][name]
-            self.assertTrue(path.startswith(str(store(self.layout, "route").path.parent)), name)
-            self.assertTrue(os.path.isfile(path), name)
-        self.assertIn(record["run_id"], record["evidence_paths"]["log"])
+            self.assertIn(tag, Path(self.layout.log).read_text())
+        self.assertNotIn("first invocation", Path(self.layout.log).read_text())
+        self.assertFalse(Path(self.layout.root, "evidence").exists())
+        self.assertEqual(sorted(os.listdir(self.layout.log_dir)), ["vivado.log", "vivado.stdout"])
+        self.assertEqual(self.vivado_calls(), [self.layout.script] * 2)
 
 
 class SingleSessionTests(SessionCase):
-    def test_preparation_failure_finalizes_only_records_already_started(self):
+    def test_preparation_failure_invalidates_selected_stages(self):
         prior = record_chain(self.layout, "bitstream")
         blocked = self.layout.checkpoint("synth")
         remove_owned = runner.remove_owned
@@ -437,19 +409,12 @@ class SingleSessionTests(SessionCase):
             self.assertNotEqual(record["run_id"], prior[stage])
             self.assertEqual(record["state"], FAILED)
             self.assertEqual(record["outputs"], {})
-            evidence = record["evidence_paths"]
-            self.assertIn("script", evidence)
-            self.assertNotIn("log", evidence)
-            self.assertNotIn("console", evidence)
-        for kind in ("report_utilization", "report_timing"):
-            evidence_path = self.latest("synth")["evidence_paths"][kind]
-            self.assertEqual(Path(evidence_path).read_bytes(), b"product\n")
         for path in self.products("project"):
             self.assertFalse(os.path.exists(path), path)
         self.assertEqual(Path(blocked).read_bytes(), b"product\n")
         for stage in ("opt", "place", "route", "bitstream"):
-            self.assertEqual(self.latest(stage)["run_id"], prior[stage])
-            self.assertEqual(self.latest(stage)["state"], SUCCESS)
+            self.assertNotEqual(self.latest(stage)["run_id"], prior[stage])
+            self.assertEqual(self.latest(stage)["state"], FAILED)
             for path in self.products(stage):
                 self.assertEqual(Path(path).read_bytes(), b"product\n")
 
@@ -486,7 +451,7 @@ class SingleSessionTests(SessionCase):
         bit = self.latest("bitstream")
         self.assertNotEqual(bit["run_id"], prior["bitstream"])
         self.assertEqual(bit["outputs"], {})
-        self.assertIn("log", bit["evidence_paths"])
+        self.assertTrue(Path(self.layout.log).is_file())
         for path in self.products("bitstream"):
             self.assertFalse(os.path.exists(path), path)
         rc, _, err = self.main("bit")
@@ -496,7 +461,7 @@ class SingleSessionTests(SessionCase):
         rc, out, err = self.main("route", touch=self.products("route"))
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(script_stages(self.vivado_calls()[0]), ["route"])
-        self.assertEqual(self.latest("route")["upstream_run_ids"],
+        self.assertEqual(self.latest("route")["upstream"],
                          {"place": ids["place"].run_id})
 
     def test_successful_chain_links_every_stage_to_its_predecessor(self):
@@ -507,12 +472,11 @@ class SingleSessionTests(SessionCase):
         for st in stages:
             record = self.latest(st)
             self.assertEqual(record["state"], SUCCESS, st)
-            self.assertEqual(record["effective_inputs"]["script"], self.layout.script)
-            self.assertEqual(record["upstream_run_ids"], {previous: self.latest(previous)["run_id"]}
+            self.assertEqual(record["upstream"], {previous: self.latest(previous)["run_id"]}
                              if previous else {})
             self.assertEqual(self.status(st).status, CURRENT, st)
             previous = st
-        logs = {self.latest(st)["effective_inputs"]["script"] for st in stages}
+        logs = {self.latest(st)["run_id"] for st in stages}
         self.assertEqual(len(logs), 1)
 
     def test_exit_failure_after_every_marker_fails_only_the_last_stage(self):
@@ -544,7 +508,7 @@ class TimingReportingTests(SessionCase):
         Path(path).write_text(text, encoding="utf-8")
         return path
 
-    def test_negative_slack_records_metrics_retains_reports_and_reaches_bitstream_in_both_modes(self):
+    def test_negative_slack_prints_metrics_retains_reports_and_reaches_bitstream_in_both_modes(self):
         rpt = self.write_timing(_timing_report("-0.327", "0.248", tns="-4.120", failing="3"))
         stages = ("project", "synth", "opt", "place", "route", "bitstream")
         for mode in ("single", "per_stage"):
@@ -558,10 +522,8 @@ class TimingReportingTests(SessionCase):
                 rc, out, err = self.main("hw", "--build-dir", os.path.join(self.root, f"build-{mode}"),
                                          touch=self.products(*stages), timing_report=rpt)
                 self.assertEqual(rc, 0, out + err)
-                route = self.latest("route")
-                self.assertEqual(route["metrics"], {"wns": -0.327, "whs": 0.248})
-                for key in ("report_timing", "report_route_status", "report_drc"):
-                    self.assertTrue(os.path.isfile(route["evidence_paths"][key]), (mode, key))
+                for key in ("timing", "route_status", "drc"):
+                    self.assertTrue(Path(self.layout.report("route", key)).is_file())
                 self.assertEqual(self.status("bitstream").status, CURRENT)
                 self.assertIn("timing: WNS -0.327 ns, WHS 0.248 ns", out)
                 for kind in ("timing", "route_status", "drc"):
@@ -586,7 +548,6 @@ class TimingReportingTests(SessionCase):
                                          log_text="ERROR: [DRC NSTD-1] Unspecified I/O Standard", **kw)
                 self.assertEqual(rc, 1, out + err)
                 self.assertEqual(self.status("route").status, CURRENT)
-                self.assertEqual(self.latest("route")["metrics"], {"wns": -0.327, "whs": 0.248})
                 self.assertEqual(self.status("bitstream").status, FAILED_STATUS)
                 self.assertIn("bitstream", out)
                 self.assertIn("timing: WNS -0.327 ns, WHS 0.248 ns", out)
@@ -596,54 +557,43 @@ class TimingReportingTests(SessionCase):
         record_chain(self.layout, "place")
         rc, out, err = self.main("route", touch=self.products("route"), timing_report=rpt)
         self.assertEqual(rc, 0, out + err)
-        self.assertEqual(self.latest("route")["metrics"], {})
         self.assertIn("timing: WNS unavailable, WHS unavailable", out)
 
 
 class TargetRecordTests(SessionCase):
-    """A stage that would run must have records that can accept a new run."""
+    def test_legacy_evidence_is_ignored_and_preserved_until_clean(self):
+        record_chain(self.layout, "place")
+        active = Path(self.layout.root, "build.json")
+        old = Path(self.layout.root, "evidence/place/result/history.json")
+        old.parent.mkdir(parents=True)
+        active.rename(old)
+        before = old.read_bytes()
+        rc, _, err = self.main("route")
+        self.assertEqual(rc, 2)
+        self.assertIn("no recorded result", err)
+        self.assertFalse(active.exists())
+        rc, out, err = self.main("project", touch=self.products("project"))
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(old.read_bytes(), before)
+        self.assertEqual(self.main("clean")[0], 0)
+        self.assertFalse(old.exists())
 
-    SPOIL = {"corrupt": ("{not json", "evidence", "is corrupt"),
-             "unknown_schema": ('{"schema": 99}\n', "evidence", "is unknown schema")}
-
-    def spoil(self, stage, kind):
-        Path(store(self.layout, stage).path).write_text(self.SPOIL[kind][0])
-
-    def test_corrupt_or_unknown_target_records_block_preview_and_execution(self):
-        stages = ("project", "synth", "opt", "place", "route", "bitstream")
-        for form in (("route",), ("hw",)):
-            for kind in self.SPOIL:
-                with self.subTest(form=form, kind=kind):
-                    record_chain(self.layout, "bitstream")
-                    self.spoil("route", kind)
-                    before = self.snapshot()
-                    for dry in (("--dry-run",), ()):
-                        rc, out, err = self.main(*form, *dry, touch=self.products(*stages))
-                        self.assertEqual(rc, 2, out + err)
-                        self.assertIn(f"route result record {store(self.layout, 'route').path} "
-                                      f"{self.SPOIL[kind][2]}", out + err)
-                        self.assertIn("fresh build root", out + err)
-                        self.assertEqual(self.snapshot(), before)
-                        self.assertEqual(self.vivado_calls(), [])
-                    os.remove(store(self.layout, "route").path)
-
-    def test_runner_refuses_spoiled_records_before_any_write(self):
-        from dutchman.vivado.generate import generate, stages_for
-        from dutchman.shared.build_directory import workspace_writer
-        for kind in self.SPOIL:
-            with self.subTest(kind):
-                record_chain(self.layout, "bitstream")
-                self.spoil("route", kind)
-                before = self.snapshot()
-                with workspace_writer(os.path.dirname(self.layout.root), self.p) as ws:
-                    with self.assertRaisesRegex(runner.DutchmanError, "Nothing was run"):
-                        runner.run(self.layout,ws,generate(self.layout,tuple(stages_for(self.p))),{},io.StringIO())
+    def test_invalid_build_state_blocks_launch_but_allows_clean(self):
+        for text in ("{bad", '{"schema":99}'):
+            record_chain(self.layout, "route")
+            Path(self.layout.path("build.json")).write_text(text)
+            before = self.snapshot()
+            for target in ("hw", "route"):
+                rc, out, err = self.main(target)
+                self.assertEqual(rc, 2)
+                self.assertIn("Invalid build state", err)
                 self.assertEqual(self.snapshot(), before)
                 self.assertEqual(self.vivado_calls(), [])
-                os.remove(store(self.layout, "route").path)
+            self.assertEqual(self.main("clean")[0], 0)
 
     def test_empty_products_are_never_current_even_when_mutable(self):
-        record_success(self.layout, "project", content=b"")
+        record_success(self.layout, "project")
+        Path(self.layout.xpr).write_bytes(b"")
         status = self.status("project")
         self.assertEqual(status.status, STALE)
         self.assertIn("is empty", status.reason)
@@ -653,10 +603,7 @@ class TargetRecordTests(SessionCase):
 
     def test_missing_input_still_explains_the_predecessor_record(self):
         record_chain(self.layout, "place")
-        results = store(self.layout, "place")
-        run = results.start(effective_inputs={}, producer={"tool": "test"},
-                            upstream_run_ids={"opt": self.latest("opt")["run_id"]}, git={})
-        results.finish(run, state=FAILED, outputs={}, metrics={}, evidence_paths={})
+        run = self.set_state("place", FAILED)
         os.remove(self.layout.checkpoint("place"))
         before = self.snapshot()
         rc, out, err = self.main("route")
@@ -705,7 +652,7 @@ class LockTests(SessionCase):
         record_chain(self.layout, "place")
         rc, out, err = self.main("route", touch=self.products("route"))
         self.assertEqual(rc, 0, out + err)
-        self.assertIn("display=unset", Path(self.latest("route")["evidence_paths"]["log"]).read_text())
+        self.assertIn("display=unset", Path(self.layout.log).read_text())
 
 
 class CliTests(TempConsumer):

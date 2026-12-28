@@ -408,16 +408,18 @@ def clean_workspace(build_root, project, dry_run=False):
     if ws.state != OWNED:
         return []
     if dry_run:
-        return _removable(ws)
+        return removable_outputs(ws)
     with workspace_writer(build_root, project, create=False) as held:
         if held is None:
             return []
-        doomed = _removable(held)
+        doomed = removable_outputs(held)
         for path in doomed:
             remove_owned(held, path)
         return doomed
 
 
-def _removable(ws):
+def removable_outputs(ws: Workspace) -> list[str]:
+    if ws.state != OWNED:
+        return []
     return sorted(os.path.join(ws.root, e) for e in os.listdir(ws.root)
                   if e not in RESERVED and not e.startswith(MARKER + ".tmp"))

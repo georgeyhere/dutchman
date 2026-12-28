@@ -1,3 +1,4 @@
+import importlib.util
 import os
 import shutil
 import tempfile
@@ -6,6 +7,11 @@ import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXAMPLES = os.path.join(REPO, "examples", "zybo_demo")
+
+# The Make entry point shares its filename with the package.
+spec = importlib.util.spec_from_file_location("dutchman_entry", os.path.join(REPO, "dutchman.py"))
+cli = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cli)
 
 MINIMAL = """\
 name = "demo"
@@ -81,42 +87,28 @@ def fake_dcp(path, part="xc7z020clg400-1", stage="opt", top="top", design_state=
     return path
 
 
-def record_success(layout, stage, content=b"product\n", upstream=None):
-    """Write a stage's required products and a success record, as a verified run would.
-
-    upstream defaults to the predecessor's latest run id, when it has one.
-    Returns the new result run id.
-    """
-    from dutchman.shared.results import file_identity, store
-    from dutchman.vivado.paths import required_products
-    from dutchman.shared.results import SUCCESS
+def record_success(layout, stage, content=b"product\n"):
+    """Write the current products and result of a simulated local stage."""
+    import secrets
     from dutchman.shared.build_directory import workspace_writer
+    from dutchman.shared.results import Result, SUCCESS, load_build_state, save_build_state
+    from dutchman.vivado.generate import previous_stage
+    from dutchman.vivado.paths import required_products
+
     with workspace_writer(os.path.dirname(layout.root), layout.project):
-        return _record(layout, stage, content, upstream, file_identity, store,
-                       required_products, SUCCESS)
-
-
-def _record(layout, stage, content, upstream, file_identity, store, required_products, SUCCESS):
-    if upstream is None:
-        from dutchman.vivado.generate import previous_stage
+        state = load_build_state(layout.root)
         pred = previous_stage(layout.project, stage)
-        upstream = {}
-        if pred is not None:
-            latest = store(layout, pred).read().latest
-            if latest is not None:
-                upstream = {pred: latest["run_id"]}
-    outputs = {}
-    for kind, path in required_products(layout, stage):
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "wb") as f:
-            f.write(content)
-    results = store(layout, stage)
-    run = results.start(effective_inputs={}, producer={"tool": "test"},
-                        upstream_run_ids=upstream, git={})
-    for kind, path in required_products(layout, stage):
-        outputs[kind] = file_identity(path)
-    results.finish(run, state=SUCCESS, outputs=outputs, metrics={}, evidence_paths={})
-    return run.run_id
+        upstream = {pred: state[pred].run_id} if pred in state else {}
+        outputs = {}
+        for kind, path in required_products(layout, stage):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "wb") as stream:
+                stream.write(content)
+            outputs[kind] = len(content)
+        run_id = secrets.token_hex(12)
+        state[stage] = Result(SUCCESS, run_id, upstream, outputs)
+        save_build_state(layout.root, state)
+        return run_id
 
 
 def record_chain(layout, last):

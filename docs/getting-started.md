@@ -158,7 +158,8 @@ writer of the same project.
 ## When a stage fails
 
 Dutchman prints the failing stage, any earlier verified stages and the path
-to `logs/<run-id>/vivado.log`. The replay command executes the entire selected
+to `logs/vivado.log`. The next invocation replaces the log and console output.
+The replay command executes the entire selected
 range. It can overwrite products and does not record a successful build.
 Use `make build START=route STOP=route` to rerun routing alone.
 

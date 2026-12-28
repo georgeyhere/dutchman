@@ -16,15 +16,15 @@ build in order. The command text lives in `dutchman/vivado/ops.py`.
    here. Writers take a per-project lock and repeat the checks.
 5. `make generate` publishes `scripts/build.tcl` and `scripts/recipe.json`.
    `make build` also runs the script using `vivado` on the consumer’s `PATH`.
-6. `run.py` creates a fresh log directory, starts each stage record, removes
-   its old products and launches one process. Matching ordered markers,
+6. `run.py` marks selected stages as running in `build.json`, replaces
+   the active logs and products and launches one process. Matching ordered markers,
    product checks and the exit status determine each stage’s outcome.
    A failure during routing can leave placement available for another run.
 
 ## Re-entry
 
 A later start requires a current local predecessor or an explicit external
-checkpoint. Local results retain output identities and upstream run IDs.
+checkpoint. Local results retain output sizes and upstream run IDs.
 An external start has no local predecessor. Dutchman checks readability and
 workspace safety before launch. Vivado checks the open design’s device and
 required physical state. Dutchman does not inspect external checkpoint

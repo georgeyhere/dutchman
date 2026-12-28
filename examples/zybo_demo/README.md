@@ -145,8 +145,8 @@ build/<project>/
   .dutchman-workspace, .lock         ownership marker and writer lock
   scripts/build.tcl                  generated batch script
   scripts/recipe.json                saved stage bounds and optional DCP
-  logs/<run-id>/vivado.log           batch log
-  evidence/<stage>/result/           result records, logs, and reports
+  logs/vivado.log, logs/vivado.stdout  active log and console output
+  build.json                         active stage results
   project/<project>.xpr              Vivado project
   synth/synth.dcp                    plus synth_timing.rpt, synth_utilization.rpt
   opt/opt.dcp                        plus opt_timing.rpt, opt_utilization.rpt

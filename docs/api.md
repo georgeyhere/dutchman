@@ -3,37 +3,27 @@
 Generated from the docstrings. The {doc}`modules` page explains how these fit
 together.
 
-## `dutchman.cli`
-
-```{eval-rst}
-.. automodule:: dutchman.cli
-   :members: main
-```
-
 ## `dutchman.shared.projects`
 
 ```{eval-rst}
 .. automodule:: dutchman.shared.projects
 ```
 
-## `dutchman.shared.config` and `dutchman.shared.sources`
+## `dutchman.shared.config`
 
 ```{eval-rst}
 .. automodule:: dutchman.shared.config
-   :members: load_project, Project, Step, Hooks, BlockDesign, Platform, App
-
-.. automodule:: dutchman.shared.sources
-   :members: resolve_files, resolve_dirs
+   :members: load_config, validate_inputs, load_project, Project, Step, Hooks, BlockDesign, Platform, App, resolve_files, resolve_dirs
 ```
 
 ## `dutchman.arguments` and `dutchman.build`
 
 ```{eval-rst}
 .. automodule:: dutchman.arguments
-   :members: BuildCommand, parse_command
+   :members: Arguments, parse_arguments, validate_arguments, parse_command
 
 .. automodule:: dutchman.build
-   :members: build
+   :members: Build, prepare_build, preview_build, generate_build, execute_build, clean_build
 ```
 
 ## `dutchman.shared.build_directory` and `dutchman.shared.results`
@@ -43,7 +33,7 @@ together.
    :members: inspect_workspace, workspace_writer, clean_workspace
 
 .. automodule:: dutchman.shared.results
-   :members: ResultStore, store
+   :members: Result, load_build_state, save_build_state
 ```
 
 ## Vivado generation and reports
@@ -62,20 +52,14 @@ together.
    :members: parse_timing_summary
 ```
 
-## Shared Tcl, file and process helpers
+## Shared Tcl and file helpers
 
 ```{eval-rst}
 .. automodule:: dutchman.shared.tcl
    :members: quote, quote_message, tcl_list
 
 .. automodule:: dutchman.shared.files
-   :members: differs, write_if_changed
-
-.. automodule:: dutchman.shared.git
-   :members: git_context
-
-.. automodule:: dutchman.shared.process
-   :members: replay_command
+   :members: read_text, write_if_changed, resolve_path, validate_file
 ```
 
 ## `dutchman.vivado.run`

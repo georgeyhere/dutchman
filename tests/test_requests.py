@@ -1,6 +1,6 @@
 """Phase 2E: request resolution, guarded writers and dry runs through real Make.
 
-Every command resolves one BuildCommand (command, projects, build root, explicit
+Every command resolves one Arguments object (command, project selection, build root, explicit
 inputs, simulation selectors, dry-run) before anything is written. These
 tests drive dutchman.mk with a recording Python and a fake Vivado, under a
 consumer path with spaces, and check that refusals and previews leave the
@@ -13,7 +13,8 @@ import sys
 import unittest
 from pathlib import Path
 
-from dutchman import arguments, build, cli
+from dutchman import arguments, build
+from helpers import cli
 from unittest import mock
 from dutchman.shared.errors import DutchmanError
 from dutchman.arguments import OBSOLETE, parse_command
@@ -187,13 +188,13 @@ class ExplicitInputTests(RequestCase):
                 self.assert_unchanged(before, proc, ok=False, needle="XSA=")
         with self.assertRaisesRegex(DutchmanError, "XSA="):
             parse_command("all", root=self.root, caller_dir=self.caller,
-                          selectors=["XSA=hw.xsa"], discover=False)
+                          selectors=["XSA=hw.xsa"])
         with self.assertRaisesRegex(DutchmanError, "PROJECT=all"):
             parse_command("sw", root=self.root, caller_dir=self.caller,
-                          project="all", selectors=["XSA=hw.xsa"], discover=False)
+                          project="all", selectors=["XSA=hw.xsa"])
         with self.assertRaisesRegex(DutchmanError, "Phase 4"):
             parse_command("sw", root=self.root, caller_dir=self.caller,
-                          selectors=["XSA=hw.xsa"], discover=False)
+                          selectors=["XSA=hw.xsa"])
 
     def test_xsa_resolves_from_caller_folder(self):
         Path(self.caller, "hw.xsa").write_bytes(b"xsa\n")
@@ -205,7 +206,6 @@ class ExplicitInputTests(RequestCase):
                     caller_dir=self.caller,
                     default_project="alpha",
                     selectors=["XSA=hw.xsa"],
-                    discover=False,
                 )
         self.assertEqual(request.xsa, os.path.join(self.caller, "hw.xsa"))
 
@@ -259,7 +259,7 @@ class CommandTests(RequestCase):
         for target in ("sw", "all", "status", "test"):
             with self.subTest(cli_target=target):
                 with self.assertRaisesRegex(DutchmanError, "not available yet"):
-                    parse_command(target, root=self.root, discover=False)
+                    parse_command(target, root=self.root)
         self.assertFalse(os.path.exists(os.path.join(self.root, "build")))
 
 
@@ -358,7 +358,7 @@ class GuardedWriterTests(TempConsumer):
                      "opt")
         request = self.request("place")
         with before_lock(lambda: os.remove(opt)), self.assertRaises(DutchmanError) as exc:
-            build.build(request, io.StringIO(), self.environ)
+            cli.run_command(request, io.StringIO(), self.environ)
         self.assertIn("Refused under the lock", str(exc.exception))
         self.assertFalse(os.path.exists(self.log))
 
@@ -379,7 +379,7 @@ class GuardedWriterTests(TempConsumer):
                           caller_dir=self.root, dry_run=True)
         self.assertEqual(request.target, "bit")
         self.assertEqual(request.build_root, os.path.join(self.root, "b"))
-        self.assertEqual([p.name for p in request.projects], ["alpha"])
+        self.assertEqual(request.selection, "alpha")
         self.assertTrue(request.dry_run)
         self.assertIsNone(request.dcp)
         self.assertEqual(request.sim, ())
@@ -524,16 +524,40 @@ class DecisionRecheckTests(TempConsumer):
             before.update(self.tree())
 
         with before_lock(change), self.assertRaises(DutchmanError) as exc:
-            build.build(request, io.StringIO(), {})
+            cli.run_command(request, io.StringIO(), {})
         self.assertIn("changed before the lock", str(exc.exception))
         self.assertEqual(self.tree(), before)
+
+    def test_clean_rechecks_newly_declared_inputs_under_lock(self):
+        hook = Path(self.ws, "scripts", "user.tcl")
+        hook.write_text("puts user")
+        manifest = Path(self.root, "prj/a/dutchman.toml")
+        request = parse_command("clean", root=self.root, project="alpha")
+
+        def change():
+            with manifest.open("a") as stream:
+                stream.write('\n[route.hooks]\npre = ["../../build/alpha/scripts/user*.tcl"]\n')
+
+        before = self.tree()
+        with before_lock(change), self.assertRaisesRegex(DutchmanError, "contains the input"):
+            cli.run_command(request, io.StringIO(), {})
+        self.assertEqual(self.tree(), before)
+
+    def test_generate_refuses_a_second_edit_to_an_outdated_script(self):
+        script = Path(self.ws, "scripts", "build.tcl")
+        script.write_text("first edit")
+        request = parse_command("generate", root=self.root, project="alpha")
+        with before_lock(lambda: script.write_text("second edit")):
+            with self.assertRaisesRegex(DutchmanError, "changed before the lock"):
+                cli.run_command(request, io.StringIO(), {})
+        self.assertEqual(script.read_text(), "second edit")
 
     def test_clean_removes_exactly_the_decided_paths(self):
         Path(self.ws, "synth").mkdir()
         Path(self.ws, "synth", "synth.dcp").write_bytes(b"synth\n")
         request = parse_command("clean", root=self.root, project="alpha")
         out = io.StringIO()
-        self.assertEqual(build.build(request, out, {}), 0)
+        self.assertEqual(cli.run_command(request, out, {}), 0)
         removed = [line.split("removed ", 1)[1] for line in out.getvalue().splitlines()]
         self.assertEqual(removed, [os.path.join(self.ws, name) for name in ("scripts", "synth")])
         self.assertEqual(sorted(os.listdir(self.ws)), [".dutchman-workspace", ".lock"])
@@ -549,7 +573,7 @@ class DecisionRecheckTests(TempConsumer):
             before.update(self.tree())
 
         with before_lock(change), self.assertRaises(DutchmanError) as exc:
-            build.build(request, io.StringIO(), {})
+            cli.run_command(request, io.StringIO(), {})
         self.assertIn("changed before the lock", str(exc.exception))
         self.assertEqual(self.tree(), before)
 
@@ -558,7 +582,7 @@ class DecisionRecheckTests(TempConsumer):
         Path(scripts, "build.tcl").write_bytes(b"stale project\n")
         request = parse_command("generate", root=self.root, project="alpha")
         out = io.StringIO()
-        self.assertEqual(build.build(request, out, {}), 0)
+        self.assertEqual(cli.run_command(request, out, {}), 0)
         self.assertIn("wrote", out.getvalue())
         self.assertNotEqual(Path(scripts, "build.tcl").read_bytes(), b"stale project\n")
 
