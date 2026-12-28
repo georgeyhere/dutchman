@@ -132,12 +132,8 @@ class ResultStore:
             return ResultHistory("corrupt")
         return ResultHistory("valid", tuple(records))
 
-    def start(self, *, effective_inputs, producer, upstream_run_ids, git, provenance=None):
-        """Start after preflight. A prior unfinished run is retained as failed.
-
-        checkpoint_input.sha256 records the bytes hashed during preflight.
-        Certifying the bytes the tool consumed requires a verified handoff.
-        """
+    def start(self, *, effective_inputs, producer, upstream_run_ids, git):
+        """Start after preflight. Preserve legacy checkpoint records on read."""
         history = self._writable_history()
         run_id = uuid.uuid4().hex
         run = Run(run_id, self.path.parent / run_id)
@@ -151,7 +147,7 @@ class ResultStore:
             outputs={},
             metrics={},
             evidence_paths={},
-            checkpoint_input=provenance.record() if provenance is not None else None,
+            checkpoint_input=None,
         )
         if history and history[-1]["state"] == RUNNING:
             history[-1] = dict(history[-1], state=FAILED)
@@ -258,6 +254,9 @@ class ResultStore:
                 or "\0" in path
             ):
                 return False
+        external = record["effective_inputs"].get("external", False)
+        if not isinstance(external, bool) or (external and record["upstream_run_ids"]):
+            return False
         checkpoint = record["checkpoint_input"]
         return checkpoint is None or (
             not record["upstream_run_ids"] and _valid_checkpoint_input(checkpoint)

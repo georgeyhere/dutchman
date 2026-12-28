@@ -39,10 +39,14 @@ class ConfigTests(TempConsumer):
 
     def test_all_problems_reported_together(self):
         cfg = MINIMAL.replace('part = "xc7z020clg400-1"', "part = 7") + "[build]\njobs = 0\n"
+
         probs = self.problems(cfg.replace('vivado = "2026.2"\n', ""))
-        self.assertIn("[tools] vivado: is required", probs)
         self.assertIn("[device] part: must be a string, got an integer", probs)
         self.assertIn("[build] jobs: must be at least 1", probs)
+
+    def test_vivado_release_is_optional(self):
+        path = self.project(config=MINIMAL.replace('vivado = "2026.2"',''))
+        self.assertEqual(load_project(path).name, "demo")
 
     def test_hw_session_must_be_known(self):
         self.assertIn("[build] hw_session: must be one of 'single', 'per_stage'",
@@ -262,7 +266,7 @@ cpu = "ps7_cortexa9_0"
 sources = ["main.c"]
 """, files=("main.c",))
         self.assertEqual(load_project(path, operation="sw").apps[0].name, "console")
-        with self.assertRaisesRegex(ConfigError, "vivado: is required"):
+        with self.assertRaisesRegex(ConfigError, "part: is required"):
             load_project(path, operation="all")
 
 

@@ -1,25 +1,4 @@
-"""Where everything goes inside a project's build folder.
-
-Each project keeps one active result per stage in the selected build root.
-A second set of results needs a second build root (DUTCHMAN_BUILD_DIR).
-
-build/<project>/
-  .dutchman-workspace, .lock         ownership marker and writer lock (shared/build_directory.py)
-  scripts/<stage>.tcl                standalone stage scripts
-  scripts/dcp/<stage>.tcl            a stage run from an explicit DCP= checkpoint
-  scripts/<run-id>/hw.tcl            run-specific driver for one single-session run
-  scripts/<run-id>/<stage>.tcl       run-specific driver for one stage process
-  logs/<run-id>/hw.log, <stage>.log  the log of each session in that run
-  evidence/<stage>/result/           result records and per-run logs and reports
-  project/<project>.xpr              the Vivado project
-  xsa/early.xsa                      metadata-only XSA
-  synth/synth.dcp                    linked design
-  opt/opt.dcp
-  place/place.dcp
-  phys_opt/phys_opt.dcp              when enabled
-  route/route.dcp                    reports alongside each checkpoint
-  bit/<top>.bit, bit/<project>.xsa   bitstream and bit-inclusive handoff
-"""
+"""Workspace paths and required products for one Vivado build."""
 
 import os
 
@@ -35,7 +14,7 @@ STAGE_DIRS = {
     "route": "route",
     "bitstream": "bit",
 }
-# The name of the single-session driver and its log.
+# Label for failures in a multi-stage build.
 HW = "hw"
 
 # Reports each stage must write beside its checkpoint. A missing one fails the
@@ -53,8 +32,7 @@ REPORT_KINDS = {
 def required_products(paths, stage):
     """Every file a successful `stage` must leave, as ordered (kind, path) pairs.
 
-    One source of truth for the stage scripts, their declared outputs and the
-    chained hw script. The early XSA (project stage) and the bit-inclusive
+    The early XSA (project stage) and the bit-inclusive
     final XSA (bitstream stage) are separate products in separate folders.
     """
     project = paths.project
@@ -111,24 +89,13 @@ class VivadoPaths:
     def report(self, stage, kind):
         return os.path.join(self.stage_dir(stage), f"{stage}_{kind}.rpt")
 
-    def script(self, stage, external=False):
-        """A stage's script. external: the variant that opens a DCP= checkpoint,
-        kept apart so `make generate` and the standalone scripts are not affected."""
-        if external:
-            return self.path("scripts", "dcp", f"{stage}.tcl")
-        return self.path("scripts", f"{stage}.tcl")
-
-    def run_scripts(self, run_id):
-        """Folder of one run's drivers; never shared with another run."""
-        return self.path("scripts", run_id)
+    @property
+    def script(self) -> str:
+        return self.path("scripts", "build.tcl")
 
     def run_logs(self, run_id):
         """Folder of one run's session logs; never shared with another run."""
         return self.path("logs", run_id)
-
-    def driver(self, run_id, name):
-        """A run-specific driver: name is "hw" (one session) or a stage."""
-        return os.path.join(self.run_scripts(run_id), f"{name}.tcl")
 
     def session_log(self, run_id, name):
         return os.path.join(self.run_logs(run_id), f"{name}.log")

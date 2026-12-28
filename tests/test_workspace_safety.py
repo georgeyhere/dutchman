@@ -84,7 +84,7 @@ class WorkspaceSafetyTests(TempConsumer):
     def generate_workspace(self):
         result = self.cli("generate", self.build)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertTrue((self.workspace / "scripts" / "project.tcl").is_file())
+        self.assertTrue((self.workspace / "scripts" / "build.tcl").is_file())
         self.assertEqual(self.calls.read_bytes(), b"")
 
     def test_clean_refuses_build_root_equal_to_source_parent(self):
@@ -103,7 +103,7 @@ class WorkspaceSafetyTests(TempConsumer):
         self.generate_workspace()
         outside = self.fixture / "outside-build"
         outside.mkdir()
-        (outside / "project.tcl").write_bytes(b"external sentinel\n")
+        (outside / "build.tcl").write_bytes(b"external sentinel\n")
         scripts = self.workspace / "scripts"
         shutil.rmtree(scripts)
         scripts.symlink_to(outside, target_is_directory=True)
@@ -113,7 +113,7 @@ class WorkspaceSafetyTests(TempConsumer):
     def test_generate_refuses_while_project_lock_is_held(self):
         self.generate_workspace()
         # Force a write if generation bypasses the held lock.
-        (self.workspace / "scripts" / "project.tcl").write_bytes(b"held sentinel\n")
+        (self.workspace / "scripts" / "build.tcl").write_bytes(b"held sentinel\n")
         with ProjectLock(str(self.workspace / ".lock"), "demo"):
             before = self.snapshot()
             self.assert_preserved(before, self.cli("generate", self.build), refused=True)

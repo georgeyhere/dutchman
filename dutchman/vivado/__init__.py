@@ -1,1 +1,1 @@
-"""Vivado installation checks, Tcl generation, execution and build results."""
+"""Vivado recipe generation, execution and reporting."""

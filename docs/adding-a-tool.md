@@ -68,14 +68,8 @@ build (`operation = "hw"`) must not fail if a simulator testbench is missing.
 
 ## Step 2: implement `installation.py` and `paths.py`
 
-In `dutchman/<tool>/installation.py`:
-
-- Validate the tool executable cleanly (via explicit environment root or
-  `shutil.which`, matching the tool's conventions) and raise `DutchmanError`
-  with actionable setup guidance when unavailable.
-- Keep `DRYRUN=1` previews free of unexpected writes. If the
-  tool is outside the qualified version set, emit one warning via
-  `sys.stderr` rather than guessing or silently falling back to another tool.
+Let the consumer select the executable through `PATH`. Keep previews free
+of tool launches and filesystem changes.
 
 In `dutchman/<tool>/paths.py`:
 
@@ -114,8 +108,7 @@ In `dutchman/<tool>/build.py`:
 1. **`dutchman/arguments.py`:** register the command, check any selectors in
    `_check_applicability()`, and move the command out of `LATER` once
    implemented.
-2. **`dutchman/cli.py`:** include the new tool in `_selected_tools()` so
-   unqualified-version warnings cover it automatically.
+2. Keep tool-specific behavior inside the adapter.
 3. **`dutchman/build.py`:** route `plan_project()` and `execute_build()` to
    `dutchman.<tool>.build` based on `command.target` (keeping `workspace_writer`
    and `_recheck()` at the boundary so the plan is always revalidated under

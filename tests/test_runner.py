@@ -17,7 +17,7 @@ from unittest import mock
 from dutchman import cli
 from dutchman.vivado import run as runner
 from dutchman.shared.config import load_project
-from dutchman.vivado.result_checks import (CURRENT, FAILED_STATUS, MISSING, RUNNING_STATUS,
+from dutchman.vivado.run import (CURRENT, FAILED_STATUS, MISSING, RUNNING_STATUS,
                                              STALE, stage_status)
 from dutchman.vivado.paths import VivadoPaths, required_products
 from dutchman.shared.results import FAILED, SUCCESS, store
@@ -25,7 +25,7 @@ from dutchman.shared.build_directory import ProjectLock
 from dutchman.vivado.run import session_progress
 
 from helpers import vendor_root
-from helpers import (EXAMPLES, FAKE_MARKERS, MINIMAL, REPO, TempConsumer, driver_sources,
+from helpers import (EXAMPLES, FAKE_MARKERS, MINIMAL, REPO, TempConsumer, script_stages,
                      record_chain, record_success)
 
 # A fake vivado. It records the driver it ran, copies the driver's markers to
@@ -82,7 +82,7 @@ class SessionCase(TempConsumer):
         return path
 
     def main(self, *args, touch=(), empty=(), **fake):
-        environ = dict(os.environ, XILINX_VIVADO=vendor_root(self.exe), FAKE_CALLS=self.calls,
+        environ = dict(os.environ, PATH=os.path.dirname(self.exe) + ":" + os.defpath, FAKE_CALLS=self.calls,
                        DISPLAY=":0")
         environ.pop("FAKE_STOP_AT", None)
         if touch:
@@ -119,8 +119,8 @@ class SessionCase(TempConsumer):
         argv = shlex.split(line.split("replay:", 1)[1])
         self.assertEqual(argv[0], "cd")
         self.assertEqual(argv[2], "&&")
-        self.assertEqual(argv[3], self.exe)
-        self.assertEqual(argv[argv.index("-source") + 1], self.layout.script(stage))
+        self.assertEqual(argv[3], "vivado")
+        self.assertEqual(argv[argv.index("-source") + 1], self.layout.script)
         replay_log = argv[argv.index("-log") + 1]
         self.assertNotEqual(os.path.basename(replay_log), f"{stage}.log")
         return argv
@@ -138,14 +138,14 @@ class ExplicitStageTests(SessionCase):
         rc, out, err = self.main("route", touch=self.products("route"))
         self.assertEqual(rc, 0, out + err)
         calls = self.vivado_calls()
-        self.assertEqual([os.path.basename(c) for c in calls], ["route.tcl"])
-        self.assertEqual(driver_sources(calls[0]), [self.layout.script("route")])
+        self.assertEqual([os.path.basename(c) for c in calls], ["build.tcl"])
+        self.assertEqual(script_stages(calls[0]), ["route"])
         place = self.status("place")
         self.assertEqual((place.status, place.run_id), (CURRENT, ids["place"]))
         route = self.latest("route")
         self.assertEqual(route["state"], SUCCESS)
         self.assertEqual(route["upstream_run_ids"], {"place": ids["place"]})
-        self.assertEqual(route["effective_inputs"]["session"], "explicit")
+        self.assertFalse(route["effective_inputs"]["external"])
         self.assertEqual(self.status("route").status, CURRENT)
         # The old bitstream consumed the previous route run: no longer eligible.
         bit = self.status("bitstream")
@@ -232,7 +232,7 @@ class ExplicitStageTests(SessionCase):
                    if row.strip().startswith("log:") and "FAILED" not in row)
         self.assertTrue(log.startswith(os.path.join(self.layout.root, "logs") + os.sep))
         self.assertTrue(os.path.isfile(log))
-        self.assertIn(f"script: {self.layout.script('route')}", out)
+        self.assertIn(f"script: {self.layout.script}", out)
         self.assert_replay_line(out, "route")
         # bit is blocked until route succeeds again; route itself may rerun.
         rc, out, err = self.main("bit", touch=self.products("bitstream"))
@@ -276,7 +276,7 @@ class ExplicitStageTests(SessionCase):
         real_popen = subprocess.Popen
 
         def interrupt_vivado(argv, *args, **kwargs):
-            if argv[0] == self.exe:
+            if argv[0] == "vivado":
                 raise KeyboardInterrupt
             return real_popen(argv, *args, **kwargs)
 
@@ -299,7 +299,7 @@ class ExplicitStageTests(SessionCase):
                     raise KeyboardInterrupt
                 return super().write(text)
 
-        environ = dict(os.environ, XILINX_VIVADO=vendor_root(self.exe))
+        environ = dict(os.environ, PATH=os.path.dirname(self.exe) + ":" + os.defpath)
         with self.assertRaises(KeyboardInterrupt):
             cli.main(["project", "--root", self.root], out=Terminal(), environ=environ)
         with self.assertRaises(ProcessLookupError):
@@ -321,7 +321,7 @@ class ExplicitStageTests(SessionCase):
         rc, out, err = self.main("hw")
 
         self.assertEqual(rc, 2, out + err)
-        self.assertIn(self.exe, err)
+        self.assertIn("vivado", err)
         self.assertIn("Exec format error", err)
         self.assertIn("settings64.sh", err)
         self.assertNotIn("Traceback", err)
@@ -365,7 +365,7 @@ class ExplicitStageTests(SessionCase):
         self.assertEqual(rc, 1)
         argv = self.assert_replay_line(out, "route")
         line = next(row for row in out.splitlines() if row.strip().startswith("replay:"))
-        env = dict(os.environ, FAKE_TOUCH=self.listing("touch", self.products("route")))
+        env = dict(os.environ, PATH=os.path.dirname(self.exe)+":"+os.defpath, FAKE_TOUCH=self.listing("touch", self.products("route")))
         proc = subprocess.run(line.split("replay:", 1)[1], shell=True, env=env,
                               capture_output=True, text=True)
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -382,7 +382,7 @@ class ExplicitStageTests(SessionCase):
         self.assertEqual(rc, 2)
         self.assertIn("changed since the run", err)
 
-    def test_each_session_has_its_own_log_and_driver(self):
+    def test_repeated_script_has_unique_logs(self):
         record_chain(self.layout, "place")
         logs = []
         for _ in range(2):
@@ -396,7 +396,7 @@ class ExplicitStageTests(SessionCase):
         self.assertIn(os.path.basename(os.path.dirname(logs[0])), first)
         self.assertNotIn(os.path.basename(os.path.dirname(logs[1])), first)
         calls = self.vivado_calls()
-        self.assertEqual(len(set(calls)), 2)
+        self.assertEqual(calls, [self.layout.script] * 2)
 
     def test_success_record_keeps_logs_reports_and_identities(self):
         ids = record_chain(self.layout, "place")
@@ -405,10 +405,10 @@ class ExplicitStageTests(SessionCase):
         record = self.latest("route")
         self.assertEqual(set(record["outputs"]),
                          {k for k, _ in required_products(self.layout, "route")})
-        self.assertEqual(record["producer"]["executable"], self.exe)
+        self.assertEqual(record["producer"]["tool"], "vivado")
         self.assertNotIn("adapter", record["producer"])
         self.assertEqual(record["upstream_run_ids"], {"place": ids["place"]})
-        for name in ("log", "driver", "script", "report_timing", "report_drc"):
+        for name in ("log", "script", "report_timing", "report_drc"):
             path = record["evidence_paths"][name]
             self.assertTrue(path.startswith(str(store(self.layout, "route").path.parent)), name)
             self.assertTrue(os.path.isfile(path), name)
@@ -438,7 +438,6 @@ class SingleSessionTests(SessionCase):
             self.assertEqual(record["state"], FAILED)
             self.assertEqual(record["outputs"], {})
             evidence = record["evidence_paths"]
-            self.assertIn("driver", evidence)
             self.assertIn("script", evidence)
             self.assertNotIn("log", evidence)
             self.assertNotIn("console", evidence)
@@ -459,7 +458,7 @@ class SingleSessionTests(SessionCase):
         stages = ("project", "synth", "opt", "place", "route", "bitstream")
         rc, out, err = self.main("hw", touch=self.products(*stages, but=(timing,)))
         self.assertEqual(rc, 1, out + err)
-        self.assertEqual([os.path.basename(c) for c in self.vivado_calls()], ["hw.tcl"])
+        self.assertEqual([os.path.basename(c) for c in self.vivado_calls()], ["build.tcl"])
         for st in ("project", "synth", "opt"):
             self.assertEqual(self.status(st).status, CURRENT, st)
         for st in ("place", "route", "bitstream"):
@@ -496,7 +495,7 @@ class SingleSessionTests(SessionCase):
         open(self.calls, "w").close()
         rc, out, err = self.main("route", touch=self.products("route"))
         self.assertEqual(rc, 0, out + err)
-        self.assertEqual(driver_sources(self.vivado_calls()[0]), [self.layout.script("route")])
+        self.assertEqual(script_stages(self.vivado_calls()[0]), ["route"])
         self.assertEqual(self.latest("route")["upstream_run_ids"],
                          {"place": ids["place"].run_id})
 
@@ -508,12 +507,12 @@ class SingleSessionTests(SessionCase):
         for st in stages:
             record = self.latest(st)
             self.assertEqual(record["state"], SUCCESS, st)
-            self.assertEqual(record["effective_inputs"]["session"], "single")
+            self.assertEqual(record["effective_inputs"]["script"], self.layout.script)
             self.assertEqual(record["upstream_run_ids"], {previous: self.latest(previous)["run_id"]}
                              if previous else {})
             self.assertEqual(self.status(st).status, CURRENT, st)
             previous = st
-        logs = {self.latest(st)["effective_inputs"]["driver"] for st in stages}
+        logs = {self.latest(st)["effective_inputs"]["script"] for st in stages}
         self.assertEqual(len(logs), 1)
 
     def test_exit_failure_after_every_marker_fails_only_the_last_stage(self):
@@ -524,24 +523,6 @@ class SingleSessionTests(SessionCase):
             self.assertEqual(self.status(st).status, CURRENT, st)
         self.assertEqual(self.status("bitstream").status, FAILED_STATUS)
 
-    def test_per_stage_sessions_share_a_run_folder_with_one_log_each(self):
-        self.p = load_project(self.project(config=MINIMAL + '[build]\nhw_session = "per_stage"\n'))
-        self.layout = VivadoPaths(os.path.join(self.root, "build"), self.p)
-        stages = ("project", "synth", "opt", "place", "route", "bitstream")
-        rc, out, err = self.main("hw", touch=self.products(*stages))
-        self.assertEqual(rc, 0, out + err)
-        calls = self.vivado_calls()
-        self.assertEqual([os.path.basename(c) for c in calls], [f"{s}.tcl" for s in stages])
-        self.assertEqual(len({os.path.dirname(c) for c in calls}), 1)
-        logs = sorted(os.listdir(os.path.dirname(self.latest("route")["evidence_paths"]["log"])))
-        run_logs = os.path.join(self.layout.root, "logs",
-                                os.path.basename(os.path.dirname(calls[0])))
-        self.assertEqual(sorted(f for f in os.listdir(run_logs) if f.endswith(".log")),
-                         sorted(f"{s}.log" for s in stages))
-        self.assertTrue(logs)
-        for st in stages:
-            self.assertEqual(self.latest(st)["effective_inputs"]["session"], "per_stage")
-            self.assertEqual(self.status(st).status, CURRENT, st)
 
 
 def _timing_report(wns, whs, tns="0.000", failing="0"):
@@ -586,11 +567,8 @@ class TimingReportingTests(SessionCase):
                 for kind in ("timing", "route_status", "drc"):
                     self.assertIn(self.layout.report("route", kind), out)
                 calls = [os.path.basename(c) for c in self.vivado_calls()]
-                if mode == "single":
-                    self.assertEqual(calls, ["hw.tcl"])
-                    self.assertIn(self.layout.script("bitstream"), driver_sources(self.vivado_calls()[0]))
-                else:
-                    self.assertEqual(calls, [f"{s}.tcl" for s in stages])
+                self.assertEqual(calls, ["build.tcl"])
+                self.assertIn("bitstream", script_stages(self.vivado_calls()[0]))
 
     def test_fatal_bitstream_drc_fails_bitstream_and_keeps_route_metrics_in_both_modes(self):
         rpt = self.write_timing(_timing_report("-0.327", "0.248", tns="-4.120", failing="3"))
@@ -602,7 +580,7 @@ class TimingReportingTests(SessionCase):
                 build_dir = os.path.join(self.root, f"drc-{mode}")
                 self.layout = VivadoPaths(build_dir, self.p)
                 open(self.calls, "w").close()
-                kw = dict(rc=1, stop_at="bitstream") if mode == "single" else dict(fail_driver="bitstream.tcl")
+                kw = dict(rc=1, stop_at="bitstream")
                 rc, out, err = self.main("hw", "--build-dir", build_dir,
                                          touch=self.products(*early), timing_report=rpt,
                                          log_text="ERROR: [DRC NSTD-1] Unspecified I/O Standard", **kw)
@@ -650,7 +628,7 @@ class TargetRecordTests(SessionCase):
                     os.remove(store(self.layout, "route").path)
 
     def test_runner_refuses_spoiled_records_before_any_write(self):
-        from dutchman.vivado.generate import generate_all
+        from dutchman.vivado.generate import generate, stages_for
         from dutchman.shared.build_directory import workspace_writer
         for kind in self.SPOIL:
             with self.subTest(kind):
@@ -659,16 +637,7 @@ class TargetRecordTests(SessionCase):
                 before = self.snapshot()
                 with workspace_writer(os.path.dirname(self.layout.root), self.p) as ws:
                     with self.assertRaisesRegex(runner.DutchmanError, "Nothing was run"):
-                        runner.run_vivado_session(
-                            self.layout,
-                            ws,
-                            "20261226-000000-abcdef",
-                            generate_all(self.layout),
-                            chain=True,
-                            vivado=self.exe,
-                            mode="single",
-                            out=io.StringIO(),
-                        )
+                        runner.run(self.layout,ws,generate(self.layout,tuple(stages_for(self.p))),{},io.StringIO())
                 self.assertEqual(self.snapshot(), before)
                 self.assertEqual(self.vivado_calls(), [])
                 os.remove(store(self.layout, "route").path)
@@ -697,41 +666,6 @@ class TargetRecordTests(SessionCase):
         self.assertIn("make place PROJECT=demo", err)
         self.assertEqual(self.snapshot(), before)
         self.assertEqual(self.vivado_calls(), [])
-
-
-class PerStageCrashTests(SessionCase):
-    def test_crash_after_route_dcp_in_per_stage_hw(self):
-        self.p = load_project(self.project(config=MINIMAL + '[build]\nhw_session = "per_stage"\n'))
-        self.layout = VivadoPaths(os.path.join(self.root, "build"), self.p)
-        prior = record_chain(self.layout, "bitstream")
-        early = ("project", "synth", "opt", "place")
-        rc, out, _ = self.main("hw", touch=self.products(*early) + [self.layout.checkpoint("route")],
-                               fail_driver="route.tcl")
-        self.assertEqual(rc, 1)
-        self.assertEqual([os.path.basename(c) for c in self.vivado_calls()],
-                         [f"{s}.tcl" for s in early + ("route",)])
-        place = self.status("place")
-        self.assertEqual(place.status, CURRENT)
-        self.assertEqual(self.latest("route")["upstream_run_ids"], {"place": place.run_id})
-        records = store(self.layout, "route").read().records
-        self.assertEqual([r["state"] for r in records], [SUCCESS, FAILED])
-        self.assertIn("route FAILED", out)
-        self.assertEqual(self.status("bitstream").status, STALE)
-        self.assertEqual(self.latest("bitstream")["run_id"], prior["bitstream"])
-        self.assertEqual(self.latest("bitstream")["state"], SUCCESS)
-        for path in self.products("bitstream"):
-            self.assertEqual(Path(path).read_bytes(), b"product\n")
-        rc, _, err = self.main("bit")
-        self.assertEqual(rc, 2)
-        self.assertIn("route", err)
-        # route reruns alone from the same verified place.
-        open(self.calls, "w").close()
-        rc, out, err = self.main("route", touch=self.products("route"))
-        self.assertEqual(rc, 0, out + err)
-        self.assertEqual(self.status("place").run_id, place.run_id)
-        self.assertEqual([r["state"] for r in store(self.layout, "route").read().records],
-                         [SUCCESS, FAILED, SUCCESS])
-        self.assertEqual(self.latest("route")["upstream_run_ids"], {"place": place.run_id})
 
 
 class ProgressTests(unittest.TestCase):
@@ -785,7 +719,7 @@ class CliTests(TempConsumer):
         old = sys.stderr
         sys.stderr = err
         try:
-            rc = cli.main(list(args) + ["--root", self.root], out=out, environ={"XILINX_VIVADO": getattr(self, "vendor", "")})
+            rc = cli.main(list(args) + ["--root", self.root], out=out, environ={"PATH": getattr(self,"vendor",self.root)+"/bin"})
         finally:
             sys.stderr = old
         return rc, out.getvalue(), err.getvalue()
@@ -798,8 +732,8 @@ class CliTests(TempConsumer):
     def test_generate_all(self):
         rc, out, _ = self.main("generate", "--project", "all")
         self.assertEqual(rc, 0)
-        self.assertTrue(os.path.isfile(os.path.join(self.root, "build/alpha/scripts/project.tcl")))
-        self.assertTrue(os.path.isfile(os.path.join(self.root, "build/beta/scripts/route.tcl")))
+        self.assertTrue(os.path.isfile(os.path.join(self.root, "build/alpha/scripts/build.tcl")))
+        self.assertTrue(os.path.isfile(os.path.join(self.root, "build/beta/scripts/build.tcl")))
         self.assertFalse(os.path.exists(os.path.join(self.root, "build/alpha/scripts/hw.tcl")))
 
     def test_later_phase_commands_say_so(self):
@@ -808,9 +742,9 @@ class CliTests(TempConsumer):
         self.assertIn("Phase 3", err)
 
     def test_stage_without_tools_explains_setup(self):
-        rc, _, err = self.main("place", "--project", "alpha")
+        rc, _, err = self.main("project", "--project", "alpha")
         self.assertEqual(rc, 2)
-        self.assertIn("Cannot find vivado 2026.2", err)
+        self.assertIn("Could not launch Vivado", err)
 
     def install_fake(self, version="2026.2"):
         exe = os.path.join(self.root, "x", version, "Vivado", "bin", "vivado")
@@ -825,7 +759,7 @@ class CliTests(TempConsumer):
         calls = os.path.join(self.root, "calls.txt")
         old = dict(os.environ)
         os.environ["FAKE_CALLS"] = calls
-        os.environ["XILINX_VIVADO"] = self.vendor
+        os.environ["PATH"] = self.vendor + "/bin:" + os.defpath
         try:
             out, err = io.StringIO(), io.StringIO()
             sys.stderr, saved = err, sys.stderr
@@ -842,14 +776,14 @@ class CliTests(TempConsumer):
     def test_hw_runs_one_session_by_default(self):
         rc, calls, out = self.calls_for_hw("alpha")
         self.assertEqual(rc, 1)  # the fake writes no outputs
-        self.assertEqual(calls, ["hw.tcl"])
+        self.assertEqual(calls, ["build.tcl"])
         self.assertIn("alpha: hw FAILED at project (required product", out)
 
-    def test_hw_per_stage_runs_a_process_per_stage(self):
+    def test_legacy_session_setting_still_runs_one_script(self):
         self.project("prj/c", MINIMAL.replace('"demo"', '"gamma"') + '[build]\nhw_session = "per_stage"\n')
         rc, calls, _ = self.calls_for_hw("gamma")
         self.assertEqual(rc, 1)
-        self.assertEqual(calls, ["project.tcl"])  # stops at the first stage's missing outputs
+        self.assertEqual(calls, ["build.tcl"])  # stops at the first stage's missing outputs
 
     def test_stage_needs_previous_checkpoint(self):
         self.install_fake()
@@ -858,59 +792,7 @@ class CliTests(TempConsumer):
         self.assertIn("place needs", err)
         self.assertIn("make opt", err)
 
-    def test_unqualified_version(self):
-        self.project("prj/c", MINIMAL.replace('"demo"', '"gamma"').replace("2026.2", "2025.1"))
-        self.install_fake()
-        rc, _, err = self.main("project", "--project", "gamma")
-        self.assertEqual(rc, 2, err)
-        self.assertIn("requires 2025.1", err)
-        self.assertIn("2026.2", err)
-        build = Path(self.root) / "build"
-        self.assertFalse(build.exists())
 
-        self.install_fake("2025.1")
-        product = build / "gamma" / "project" / "gamma.xpr"
-        touch_list = self.write("touch.txt", str(product) + "\n")
-        env = {**os.environ, "XILINX_VIVADO": self.vendor, "FAKE_TOUCH": touch_list}
-        out = io.StringIO()
-        err = io.StringIO()
-        with mock.patch("sys.stderr", err):
-            rc = cli.main(
-                ["project", "--project", "gamma", "--root", self.root],
-                out=out,
-                environ=env,
-            )
-        messages = out.getvalue() + err.getvalue()
-        self.assertEqual(rc, 0, messages)
-        self.assertIn("2025.1", messages)
-        self.assertIn("not qualified", messages)
-        self.assertTrue(product.is_file())
-
-    def test_single_stage_run_preserves_expanded_project_tcl(self):
-        # Single-stage operations load scoped configs with unvalidated project
-        # sources; they must not overwrite scripts/project.tcl with unexpanded globs.
-        cfg = MINIMAL.replace('"demo"', '"globber"').replace('"rtl/top.v"', '"rtl/*.v"')
-        self.project("prj/globber", cfg, files=("rtl/top.v", "c/a.xdc"))
-        rc, _, err = self.main("generate", "--project", "globber")
-        self.assertEqual(rc, 0, err)
-        project_tcl = os.path.join(self.root, "build", "globber", "scripts", "project.tcl")
-        with open(project_tcl, encoding="utf-8") as f:
-            before = f.read()
-        self.assertIn("rtl/top.v", before)
-        self.assertNotIn("rtl/*.v", before)
-        # Seed a verified project result so `synth` passes preflight and runs.
-        self.install_fake()
-        touch_list = self.write("touch.txt", os.path.join(
-            self.root, "build", "globber", "project", "globber.xpr") + "\n")
-        env = {**os.environ, "XILINX_VIVADO": self.vendor, "FAKE_TOUCH": touch_list}
-        rc = cli.main(["project", "--project", "globber", "--root", self.root],
-                      out=io.StringIO(), environ=env)
-        self.assertEqual(rc, 0)
-        rc, _, _ = self.main("synth", "--project", "globber")
-        self.assertEqual(rc, 1)  # fake writes no synth outputs
-        with open(project_tcl, encoding="utf-8") as f:
-            after = f.read()
-        self.assertEqual(after, before)
 
     def test_clean_removes_build_folder_contents(self):
         self.main("generate", "--project", "alpha")

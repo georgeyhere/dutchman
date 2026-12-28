@@ -14,8 +14,8 @@ from unittest import mock
 from dutchman.shared.config import load_project
 from dutchman.shared.errors import DutchmanError
 from dutchman.vivado.paths import VivadoPaths
-from dutchman.vivado.generate import StageScript
-from dutchman.vivado.run import begin_run, run_vivado_session
+from dutchman.vivado.generate import Stage, Recipe, generate
+from dutchman.vivado.run import run
 from dutchman.shared.build_directory import (ABSENT, EMPTY, LOCK, MARKER, OWNED, ProjectLock,
                                               _inside, clean_workspace, inspect_workspace,
                                               owned_path, remove_owned, workspace_writer)
@@ -206,6 +206,18 @@ class WriterTests(GuardBase):
         p = load_project(self.project(folder="prj/other", config=config))
         self.assert_refused_unchanged(lambda: workspace_writer(self.build, p).__enter__(),
                                       "contains the input")
+
+    def test_refuses_workspace_containing_stage_hooks(self):
+        # Protect hook files from cleanup at both ends of the Vivado flow
+        hook = self.write("build/demo/shared/hook.tcl", "# User hook\n")
+        for stage in ("project", "bitstream"):
+            with self.subTest(stage=stage):
+                config = MINIMAL + f'[{stage}.hooks]\npost = ["{hook}"]\n'
+                project = load_project(self.project(config=config))
+                self.assert_refused_unchanged(
+                    lambda: clean_workspace(self.build, project),
+                    "contains the input",
+                )
 
     def test_refuses_workspace_inside_an_input_folder(self):
         repo = Path(self.root) / "iprepo"
@@ -401,17 +413,10 @@ class RemovalTests(GuardBase):
         self.write("build/demo/synth/synth.dcp", "dcp\n")
         outside = self.fixture / "outside.dcp"
         outside.write_text("foreign sentinel\n")
-        script = StageScript("synth", layout.script("synth"), "", (), (str(inside), str(outside)))
+        stage = Stage("synth", (), (str(inside), str(outside)))
+        recipe = Recipe(layout.script, "", (stage,), None)
         self.assert_refused_unchanged(
-            lambda: run_vivado_session(
-                layout,
-                ws,
-                "20261226-000000-abcdef",
-                [script],
-                chain=False,
-                vivado="vivado",
-                mode="explicit",
-            ),
+            lambda: run(layout, ws, recipe, {}, io.StringIO()),
             "outside workspace",
         )
 
@@ -444,20 +449,11 @@ class ReviewRegressionTests(GuardBase):
             out = layout.checkpoint("opt")
             reports = " ".join(layout.report("opt", k) for k in ("timing", "utilization"))
             self.write("alias/demo/opt/opt.dcp", "old\n")
-            script = StageScript("opt", layout.script("opt"), "", (), (out,))
-            Path(script.path).parent.mkdir(parents=True)
-            Path(script.path).touch()
-            result = run_vivado_session(
-                layout,
-                ws,
-                begin_run(layout, ws),
-                [script],
-                chain=False,
-                vivado=str(exe),
-                mode="explicit",
-                out=io.StringIO(),
-                environ=dict(os.environ, FAKE_TOUCH=f"{out} {reports}"),
-            )
+            recipe = generate(layout, ("opt",))
+            Path(recipe.path).parent.mkdir(parents=True)
+            Path(recipe.path).write_text(recipe.text)
+            result = run(layout,ws,recipe,{},io.StringIO(),
+                         dict(os.environ,PATH=str(exe.parent)+":"+os.defpath,FAKE_TOUCH=f"{out} {reports}"))
         self.assertTrue(result.ok, result)
         self.assertEqual((real / "demo" / "opt" / "opt.dcp").read_bytes(), b"new\n")
 

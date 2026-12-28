@@ -9,7 +9,7 @@ file's place in the `dutchman/` package.
 ## `dutchman.mk` and `dutchman.py`: the front door
 
 `dutchman.mk` is the only interface a consumer touches. It defines the targets
-(`list generate project hw synth opt place phys_opt route bit clean`) and turns
+(`list generate build clean help`) and turns
 each into one call. `make help` prints its text without calling Python:
 
 ```make
@@ -21,7 +21,7 @@ dutchman_run = PYTHONDONTWRITEBYTECODE=1 'python' 'dutchman.py' $(1) \
 	[--build-dir …] [--attempt …] [--selector DCP=… ] [--dry-run]
 ```
 
-`--selector` carries `DCP`, `XSA` and the simulation selectors, but only
+`--selector` carries `START`, `STOP`, `DCP`, `XSA` and the simulation selectors, but only
 when set on the command line or in a Makefile, so an unrelated environment
 variable cannot change a build. `--attempt` is passed whenever `ATTEMPT` is
 set, even from the environment, so it can be rejected with migration guidance.
@@ -56,8 +56,8 @@ Start at `cli._run()` to follow the command through these functions.
 2. `build.build()` checks all selected projects before any writes. A dry
    run shows the scripts, files or hardware stages and exits.
 3. Cleanup and Tcl generation check their file lists under the writer lock.
-   Hardware builds recheck the installation, stage inputs and any supplied DCP.
-4. `vivado/build.py` passes the stages to `vivado.run.run_vivado_session()`.
+   Hardware builds recheck stage inputs and any supplied DCP.
+4. `build.py` publishes the script and calls `vivado.run.run()`.
    A session runs one Vivado process. A build can use several sessions.
 
 ## `shared/projects.py`: finding and picking projects
@@ -125,86 +125,16 @@ Syntax errors and unreadable files become a `ConfigError`.
 as is. `ConfigError` is a `DutchmanError` that carries a source file and a
 list of problems, one per line.
 
-## `vivado/installation.py`: tool installation
+## Vivado modules
 
-`resolve_executable()` verifies that the sourced vendor installation exists
-and matches the project's pinned version. `warn_unqualified()` reports
-versions outside `QUALIFIED_VERSIONS`. See {doc}`tool-versions`.
-
-## `vivado/paths.py`: the build folder
-
-`VivadoPaths(build_root, project)` knows every path under `build/<project>/`.
-Each stage has one folder (`synth/`, `opt/`, `place/`, `phys_opt/`, `route/`,
-`bit/`) and one active result. A second set of results needs a second build
-root, `DUTCHMAN_BUILD_DIR`. There is no attempt dimension: `ATTEMPT=` is
-refused.
-
-It also names the standalone scripts (`scripts/<stage>.tcl`), the scripts that
-open a `DCP=` checkpoint (`scripts/dcp/<stage>.tcl`), and the run-specific
-drivers and logs (`scripts/<run-id>/`, `logs/<run-id>/`). `new_run_id()` makes
-the `<run-id>`.
-
-`stages.previous_stage()` decides what each stage reads locally: route reads
-the phys_opt checkpoint when phys_opt is enabled, otherwise the place
-checkpoint.
-
-The folder tree is drawn in {ref}`build-folder`.
-
-## Vivado script generation
-
-Each Vivado stage has its own template in `vivado/`.
-
-| Module | Stage function |
+| Module | Responsibility |
 | --- | --- |
-| `project.py` | `stage_project()` |
-| `synth.py` | `stage_synth()` |
-| `opt.py` | `stage_opt()` |
-| `place.py` | `stage_place()` |
-| `phys_opt.py` | `stage_phys_opt()` |
-| `route.py` | `stage_route()` |
-| `bitstream.py` | `stage_bitstream()` |
+| `generate.py` | Resolve the range, select the first input and assemble the Tcl in execution order. |
+| `ops.py` | Render Vivado commands, including IP staging, block designs, hooks, checkpoint guards and reports. |
+| `paths.py` | Name the workspace files and enumerate required products per stage. |
+| `run.py` | Invoke Vivado, verify markers and products, preserve evidence and check local predecessors. |
+| `reports.py` | Parse setup and hold slack from the timing summary. |
 
-Each function returns a `StageScript` with its text, inputs and outputs.
-`vivado/script.py` provides the common header, hooks, reports and checkpoint
-opening. `vivado/ip.py` provides the Tcl for workspace copies of standalone IP.
-
-`vivado.generate.generate()` selects the stage template.
-`generate_all()` renders all enabled stages in build order.
-`generate_driver()` writes the Tcl text that sources the selected stages
-and emits execution markers. `write_scripts()` publishes changed scripts
-through `shared.files.write_if_changed()` using a temporary file and `os.replace()`.
-
-The same config always produces the same standalone script text.
-See {doc}`stages` for what each script does.
-
-## `shared/tcl.py`: quoting
-
-`quote(value)` returns one Tcl word whose value is exactly `str(value)`:
-
-- plain words (letters, digits and `_ . , : / + = @ % ^ -`) stay bare, so
-  scripts stay readable;
-- anything else is brace-quoted, `{like this}`;
-- the rare string braces can't hold (unbalanced braces, backslashes) is
-  backslash-escaped;
-- `True`/`False` become `true`/`false`.
-
-`tcl_list(values)` returns `[list a b c]`. Vivado's file commands need a real
-Tcl list as one argument, which a bare space-separated string isn't when a
-path contains a space.
-
-Use `quote()` or `tcl_list()` for values in new templates. Use
-`quote_message()` for text interpolated inside a double-quoted Tcl message.
-
-## Build directory, session execution and results
-
-`build_directory.workspace_writer()` holds an exclusive project lock and
-verifies the ownership marker. Under that lock, `vivado.run.begin_run()`
-creates the run directories and `run_vivado_session()` prepares records and
-outputs, launches Vivado and checks markers and products. Each stage gets
-separate evidence even when several share one process. A failure reports the
-stage, log and replay command. `vivado/reports.py` reads route timing metrics.
-
-`shared/results.py` stores the records and retained evidence. Before a standalone
-stage can use a prior stage's result, `vivado.result_checks.stage_status()`
-checks the record, products and provenance. For explicit `DCP=` input,
-`vivado/dcp.py` validates the checkpoint and its provenance.
+Only `generate.py` and `ops.py` produce Tcl. Use `quote()`, `tcl_list()` and
+`quote_message()` from `shared/tcl.py` for configuration values. See
+{doc}`customizing-tcl` for an example.

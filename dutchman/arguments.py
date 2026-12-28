@@ -14,7 +14,7 @@ Order of checks, all before any file, lock or process is created:
   5. project discovery and selection, then validation of only the inputs the
      operation needs (dutchman.shared.projects)
   6. explicit inputs: DCP= against the selected project's outputs, then
-     path safety, offline part and state, and provenance (dutchman.vivado.dcp)
+     workspace safety. Vivado checks device and state after opening the DCP.
 """
 
 import os
@@ -24,12 +24,11 @@ from typing import Iterable, Optional, Tuple
 from .shared.config import Project
 from .shared.errors import DutchmanError
 from .shared.projects import discover_projects, select_manifests, validate_selection
-from .vivado.dcp import CheckpointInput, check_input
 from .vivado.paths import VivadoPaths, required_products
-from .vivado.stages import DCP_STAGES, STAGE_COMMANDS, STAGE_OF
+from .vivado.generate import DCP_STAGES, STAGE_COMMANDS, STAGE_OF
 
 ALIASES = {"bitstream": "bit"}
-WRITERS = ("generate", "hw", "clean") + STAGE_COMMANDS
+WRITERS = ("generate", "build", "hw", "clean") + STAGE_COMMANDS
 COMMANDS = ("list",) + WRITERS
 LATER = {
     "sw": "Phase 4 (firmware)",
@@ -38,8 +37,7 @@ LATER = {
     "test": "the simulation phase",
 }
 SIM_SELECTORS = ("SIM", "TEST", "REGRESSION", "SEED", "SIMULATOR", "WAVES")
-SELECTORS = ("DCP", "XSA") + SIM_SELECTORS
-HARDWARE_OPERATIONS = ("generate", "hw") + STAGE_COMMANDS
+SELECTORS = ("DCP", "XSA", "START", "STOP") + SIM_SELECTORS
 
 OBSOLETE = {
     "ATTEMPT": (
@@ -65,16 +63,12 @@ class BuildCommand:
     projects: tuple[Project, ...] = ()  # validated Project objects, name order
     selection: str = ""  # PROJECT= as given
     dcp: Optional[str] = None  # absolute path of an explicit checkpoint
-    checkpoint: Optional[CheckpointInput] = None  # its validated CheckpointInput
     xsa: Optional[str] = None  # absolute path of an explicit handoff
     sim: Tuple[Tuple[str, str], ...] = ()
     dry_run: bool = False
+    start: str = ""
+    stop: str = ""
     search: Tuple[str, ...] = field(default=(), compare=False)
-
-    @property
-    def stage_target(self):
-        """The single hardware stage this command runs, if any."""
-        return self.target if self.target in STAGE_COMMANDS else None
 
     def format_make_command(self, target: str, project: str) -> str:
         """A shell-safe make command for target with this command's selection."""
@@ -121,8 +115,13 @@ def _later(command):
 
 def _check_applicability(command, values, selection):
     """Which selectors each command accepts. Pure: no filesystem access."""
+    if ("START" in values or "STOP" in values) and command not in ("generate", "build"):
+        raise DutchmanError("START and STOP require generate or build.")
     if "DCP" in values:
-        if command not in DCP_STAGES:
+        if command in ("generate", "build"):
+            if values.get("START") not in (*DCP_STAGES, "bitstream"):
+                raise DutchmanError("DCP= requires START=opt, place, phys_opt, route or bit.")
+        elif command not in DCP_STAGES:
             raise DutchmanError(
                 f"DCP= replaces the input of one stage and is refused on 'make {command}'. "
                 f"Use it with a single stage: {', '.join('make ' + s for s in DCP_STAGES)}. "
@@ -211,6 +210,8 @@ def parse_command(
 
     base = dict(
         target=command,
+        start=values.get("START", ""),
+        stop=values.get("STOP", ""),
         typed=typed,
         root=root,
         caller_dir=caller_dir,
@@ -232,17 +233,9 @@ def parse_command(
     projects = validate_selection(manifests, command)
     if (dcp or xsa) and len(projects) != 1:
         raise DutchmanError("DCP= and XSA= apply to exactly one project.")
-    checkpoint = None
-    if dcp:
-        project_ = projects[0]
-        _check_not_output(dcp, project_, build_root, STAGE_OF[command])
-        checkpoint = check_input(
-            dcp,
-            project_,
-            build_root,
-            STAGE_OF[command],
-        )
-    return BuildCommand(projects=tuple(projects), checkpoint=checkpoint, **base)
+    if dcp and command in DCP_STAGES:
+        _check_not_output(dcp, projects[0], build_root, STAGE_OF[command])
+    return BuildCommand(projects=tuple(projects), **base)
 
 
 def _check_not_output(dcp, project, build_root, stage):

@@ -23,7 +23,6 @@ import tempfile
 import unittest
 
 import test_requests
-from dutchman.vivado.stages import DCP_STAGES
 from helpers import REPO
 from test_consumer_commands import BOOTSTRAP
 
@@ -163,7 +162,7 @@ class HelpTests(ArgvCase):
         listed = {target: flags.split() for target, flags in sections}
         targets = re.search(r"^DUTCHMAN_TARGETS := (.*)$", read("dutchman.mk"), re.M)[1].split()
         self.assertEqual(sorted(listed), sorted([*targets, "help"]))
-        self.assertEqual({t for t, flags in listed.items() if "DCP" in flags}, set(DCP_STAGES))
+        self.assertEqual({t for t, flags in listed.items() if "DCP" in flags}, {"generate", "build"})
 
     def test_help_is_not_the_default_target(self):
         self.assertEqual(self.make(cwd=self.consumer("plain"))[1], "list")

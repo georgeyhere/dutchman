@@ -46,50 +46,20 @@ together.
    :members: ResultStore, store
 ```
 
-## Vendor installation and reports
-
-```{eval-rst}
-.. automodule:: dutchman.vivado.installation
-   :members: resolve_executable, warn_unqualified
-
-.. automodule:: dutchman.vivado.reports
-   :members: parse_timing_summary
-```
-
-## `dutchman.vivado.build` and `dutchman.vivado.result_checks`
-
-```{eval-rst}
-.. automodule:: dutchman.vivado.build
-   :members: VivadoInputs, check_inputs, run_stages
-
-.. automodule:: dutchman.vivado.result_checks
-   :members: Status, stage_status
-```
-
-## `dutchman.vivado.paths`, `dutchman.vivado.dcp` and `dutchman.vivado.ip`
-
-```{eval-rst}
-.. automodule:: dutchman.vivado.paths
-   :members: VivadoPaths, required_products, new_run_id
-
-.. automodule:: dutchman.vivado.dcp
-   :members: CheckpointInput, CheckpointFacts, Provenance, check_input, checkpoint_facts, checkpoint_guard
-
-.. automodule:: dutchman.vivado.ip
-   :members: project_ip_dirs, standalone_ip_staging_dir, standalone_ip_cleanup_lines, standalone_ip_import_lines, standalone_ip_generate_lines
-```
-
-## `dutchman.vivado.generate`
+## Vivado generation and reports
 
 ```{eval-rst}
 .. automodule:: dutchman.vivado.generate
-   :members: generate, generate_all, generate_driver, write_scripts
+   :members: generate, resolve_stages, resolve_input, Recipe, Stage
 
-.. automodule:: dutchman.vivado.stages
-   :members: stages_for, previous_stage
+.. automodule:: dutchman.vivado.ops
+   :members:
 
-.. automodule:: dutchman.vivado.script
-   :members: StageScript
+.. automodule:: dutchman.vivado.paths
+   :members: VivadoPaths, required_products
+
+.. automodule:: dutchman.vivado.reports
+   :members: parse_timing_summary
 ```
 
 ## Shared Tcl, file and process helpers
@@ -112,7 +82,7 @@ together.
 
 ```{eval-rst}
 .. automodule:: dutchman.vivado.run
-   :members: run_vivado_session, session_progress, SessionResult
+   :members: run, session_progress, SessionResult, stage_status
 ```
 
 ## `dutchman.shared.errors`

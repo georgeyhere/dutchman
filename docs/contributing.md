@@ -6,7 +6,7 @@ These come from `AGENTS.md` and the {doc}`architecture` page:
 
 - Python owns config, selection, generation and running. Tcl only runs what
   Python wrote.
-- Each stage is one plain, readable Tcl file. No shared proc library.
+- Generate a single readable Tcl file for the selected range. No shared proc library.
 - Config values reach Tcl only through `dutchman/shared/tcl.py`.
 - Keep Vivado behaviour in the responsible module under `dutchman/vivado/`.
 - Generic build logic lives here; design logic lives in the consumer.
@@ -43,10 +43,8 @@ writes and cleanup visible in the calling function.
 - **Run** the selected command with `build.build()`. Recheck files and
   hardware inputs under the project lock before writing.
 - **Stage** means one build operation, such as placement or routing.
-- **Vivado session** means one Vivado process. It can execute several stage
-  scripts in sequence. A **run** can span several sessions, for example
-  when `hw_session = "per_stage"`. Explicit stage commands start a fresh
-  process. Keep stage results separate even in a shared process.
+- **Vivado session** means one process running the selected stages in a
+  single script. Keep each stage's result separate.
 
 ### Formatting and lint
 
@@ -71,7 +69,7 @@ Run the tool-free suite below after changes.
    gets type checking and unknown-key detection for free. If the table passes
    an explicit list to `finish()`, add the key there.
 2. Add the field to the right dataclass.
-3. Use it in the matching stage template in `vivado/`, always through `quote()` or
+3. Use it in the matching operation in `vivado/ops.py`, always through `quote()` or
    `tcl_list()`.
 4. Add tests: one for a valid value, one for an invalid one.
 5. Document it in {doc}`configuration`.
@@ -102,10 +100,10 @@ The suite needs no Xilinx tools:
 | `test_checkpoints.py` | `DCP=` validation, offline metadata, native guards and TOCTOU rechecks |
 | `test_results.py` | Atomic result history, corruption/schema refusal, provenance fields |
 | `test_tcl.py` | Quoting, with a round trip through real `tclsh` when installed |
-| `test_generate.py` | Script content, banners, determinism, hooks, `fake_vivado.tcl`, reference Tcl |
+| `test_generate.py` | Script content, ordering, determinism, hooks, `fake_vivado.tcl`, reference Tcl |
 | `test_project_replay.py` | Standalone `.xci`/`.xcix` staging/import isolation and BD replay |
 | `test_runner.py` | Session execution with fake `vivado`, stage markers, timing summary, CLI and Make targets |
-| `test_tools.py` | Installation validation, version warnings, timing report parsing, `setup.env` |
+| `test_tools.py` | Batch environment, thread limits and timing report parsing |
 | `test_make_bootstrap.py`, `test_consumer_commands.py`, `test_example_makefile.py` | GNU Make bootstrap under spaces/apostrophes, consumer command contracts |
 | `test_no_bytecode.py` | Preview runs write no `__pycache__` beside Dutchman sources |
 

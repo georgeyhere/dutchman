@@ -1,5 +1,10 @@
 # Roadmap
 
+The Phase 2 qualification below describes the earlier stage-script implementation.
+The current flow generates one `scripts/build.tcl`, launches `vivado` on `PATH`
+and checks external checkpoint contents in Vivado. Native qualification of
+this refactor is pending. See [Getting started](getting-started.md).
+
 Dutchman is built in phases, each backed by native hardware qualification on
 the Zybo Z7-20 example designs and a tool-free unit test suite.
 {doc}`usage-model` describes the target consumer interface across all phases.
@@ -15,7 +20,7 @@ the Zybo Z7-20 example designs and a tool-free unit test suite.
 | **Simulation** | Named simulation sets and regressions, simulator selection (`SIMULATOR=`), qualified Icarus RTL and XSim project backends | Planned |
 | **Phase 4 — Firmware & combined builds** | Vitis 2026.2 Python API for platform, BSP and applications, one-call `make sw XSA=`, combined `make all` | Planned |
 
-## What works today (Phase 2)
+## Phase 2 qualification baseline
 
 - **Guarded commands and workspaces:** Ownership markers (`.dutchman-workspace`),
   per-project `flock` locks, symlink-escape refusal, source-overlap checks

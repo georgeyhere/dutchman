@@ -1,11 +1,9 @@
-# Stages and generated scripts
+# Stages and generated Tcl
 
-A build is a fixed sequence of stages. Each stage is one generated Tcl script
-that writes its output to disk. Run on its own (`make place`), a stage starts
-a fresh Vivado and reads the previous stage's output from disk, but only when
-that predecessor's recorded result is current; otherwise the command is
-blocked before anything is written. `make hw` runs the stage scripts in one
-Vivado session instead, keeping the design open between them (see [One session for make hw](#one-session-for-make-hw)).
+`make generate` writes a single `scripts/build.tcl` for the selected range.
+Use `make build START=place STOP=route` to run placement through routing.
+The first stage opens its input from disk. Subsequent implementation stages
+use the open design. The table also lists the legacy single-stage commands.
 
 ## The stage sequence
 
@@ -68,10 +66,9 @@ exist.
 ```text
 build/<project>/
   .dutchman-workspace, .lock                    ownership marker and writer lock
-  scripts/<stage>.tcl                           standalone stage scripts (make generate)
-  scripts/dcp/<stage>.tcl                       a stage run from an explicit DCP=
-  scripts/<run-id>/hw.tcl, <stage>.tcl          run-specific drivers, one run each
-  logs/<run-id>/hw.log, <stage>.log             logs of that run's sessions
+  scripts/build.tcl                             selected Vivado commands
+  scripts/recipe.json                           saved bounds and optional DCP path
+  logs/<run-id>/vivado.log                      unique batch log
   evidence/<stage>/result/                      result records, per-run logs, reports
   project/<project>.xpr                         the Vivado project
   xsa/early.xsa                                 metadata-only XSA (block designs)
@@ -82,9 +79,7 @@ build/<project>/
   bit/<top>.bit, bit/<project>.xsa              bitstream and bit-inclusive XSA
 ```
 
-Every `make hw` or stage run creates its own `<run-id>` (a timestamp and a
-random suffix), so drivers and logs from different runs never overwrite each
-other.
+Each run has its own log directory and a snapshot of the executed Tcl in its evidence.
 
 ### Guarded workspaces and cleanup
 
@@ -102,104 +97,17 @@ folder.
 
 ### Starting a stage from an explicit checkpoint
 
-`DCP=<file>` feeds one of `opt`, `place`, `phys_opt`, `route` or `bit` of one
-project from a checkpoint you supply, using the generated
-`scripts/dcp/<stage>.tcl`. Relative paths resolve from the caller's folder
-(make's working folder, or the `-C` folder). Before any write, Python checks
-that the file is a regular file outside the project's workspace and records
-its content hash. Offline metadata may reject a wrong part or state early.
-The script then checks natively, after `open_checkpoint`, that the part
-matches `[device] part` and that the design is at least unplaced (opt, place),
-placed (phys_opt, route) or routed (bit). A mismatch fails instead of being
-guessed. The input is treated as read-only external provenance and does not
-certify local upstream stages.
-
-## Anatomy of a generated script
-
-Every script starts with the same header. This is the blinky place script from
-the example, with the paths shortened:
-
-```tcl
-# Dutchman stage: place
-# Project: blinky  (/work/examples/zybo_demo/blinky/dutchman.toml)
-# Place from the opt checkpoint.
-# Generator: dutchman.vivado.place.stage_place
-#
-# Generated from the project config; edit dutchman.toml, not this file.
-# Rerun by hand from any folder:
-#   vivado -mode batch -notrace -source /work/examples/zybo_demo/build/blinky/scripts/place.tcl
-
-################################################################################
-# Setup
-# Generator: dutchman.vivado.script.Script.__init__
-################################################################################
-set_param general.maxThreads 4
-
-################################################################################
-# Input: opt checkpoint
-# Generator: dutchman.vivado.script.open_input
-################################################################################
-# In a chained make hw, the previous stage left this design open.
-if {![info exists dutchman_chain]} {
-    open_checkpoint /work/examples/zybo_demo/build/blinky/opt/opt.dcp
-}
-
-################################################################################
-# Hook point place.pre
-# Generator: dutchman.vivado.script.Script.hooks
-################################################################################
-source /work/examples/zybo_demo/blinky/timing/report_before_place.tcl
-
-################################################################################
-# Main command: place_design
-# Generator: dutchman.vivado.place.stage_place
-################################################################################
-place_design -directive ExtraNetDelay_high
-
-################################################################################
-# Hook point place.post: no hooks declared
-# Generator: dutchman.vivado.script.Script.hooks
-################################################################################
-
-################################################################################
-# Products
-# Generator: dutchman.vivado.place.stage_place
-################################################################################
-file mkdir /work/examples/zybo_demo/build/blinky/place
-write_checkpoint -force /work/examples/zybo_demo/build/blinky/place/place.dcp
-
-################################################################################
-# Reports
-# Generator: dutchman.vivado.script.Script.reports
-################################################################################
-report_timing_summary -file /work/examples/zybo_demo/build/blinky/place/place_timing.rpt
-report_utilization -file /work/examples/zybo_demo/build/blinky/place/place_utilization.rpt
-foreach rpt [list /work/examples/zybo_demo/build/blinky/place/place_timing.rpt /work/examples/zybo_demo/build/blinky/place/place_utilization.rpt] {
-    if {![file exists $rpt]} {
-        error "Required report was not written: $rpt"
-    }
-}
-puts "DUTCHMAN: place finished"
+```sh
+make build START=route STOP=bit DCP=/data/placed.dcp
 ```
 
-The parts:
-
-- **Header.** Which stage, which project and config, what the stage does, and
-  how to rerun it by hand.
-- **`set_param general.maxThreads`.** From `[build] jobs`, clamped by the
-  script to the supported Linux range of 1 to 8.
-- **Input.** `open_checkpoint` for checkpoint stages, `open_project` for
-  synth, `create_project` for project. Except at project and opt, the open is
-  skipped when `dutchman_chain` is set, because in a `make hw` session the
-  previous stage left the design open.
-- **Hook points.** `<stage>.pre` before the main command and `<stage>.post`
-  after it. Each hook file is `source`d in the order declared, inside the same
-  Vivado process, so it sees the open design. A comment marks hook points that
-  have no hooks, so you can see where they would go.
-- **The command.** `place_design -directive …`, or the bare command when no
-  directive is set.
-- **Output.** `write_checkpoint`, then reports, a check that every required
-  report exists, then a `DUTCHMAN: … finished` marker.
+Supply a readable external checkpoint outside this workspace. Python checks
+the path, including aliases to workspace files. It leaves the archive contents
+to Vivado. After `open_checkpoint`, the script compares the part with the
+project device. Starting at `phys_opt` or `route` also requires a fully placed
+design. Starting at `bit` requires both full placement and full routing.
+A preview cannot check those properties. External DCP contents are not
+fingerprinted, so replacing the file at the saved path changes the next run.
 
 ## What each stage does
 
@@ -226,12 +134,11 @@ configured, clears stale workspace IP folders (`<name>.srcs/sources_1/ip`,
 6. for block designs, writes `xsa/early.xsa` with
    `write_hw_platform -fixed`. This metadata-only XSA lets firmware build
    before synthesis finishes;
-7. closes the project, unless it runs in a `make hw` session, where synth
-   uses the open project.
+7. keeps the project open for synthesis if selected and closes it otherwise.
 
 ### synth
 
-Opens the `.xpr`, refreshes compile order with
+Uses the open project or opens the `.xpr`, refreshes compile order with
 `update_compile_order -fileset sources_1` (so in-place RTL edits are picked up),
 sets the `STEPS.SYNTH_DESIGN.ARGS.*` properties from `[synth]`, runs
 `synth.pre` hooks, then `reset_runs`, `launch_runs -jobs N` and `wait_on_runs`
@@ -245,14 +152,13 @@ in the Phase 0 spikes.
 
 ### opt, place, phys_opt, route
 
-The same template for all four: open the input checkpoint, pre hooks, the
-command with an optional `-directive`, post hooks, write the checkpoint and
-reports. opt always opens `synth.dcp`; place, phys_opt and route skip the open
-in a `make hw` session.
+The script runs pre hooks, the command with an optional `-directive`, post
+hooks, checkpoint writing and reports. After synthesis, opt reopens the
+linked checkpoint outside project mode. Later stages share the open design.
 
 ### bitstream
 
-Opens `route.dcp` (or a `DCP=` routed checkpoint) and runs `bitstream.pre`
+Uses the open routed design or opens a routed checkpoint and runs `bitstream.pre`
 hooks. It then runs `write_bitstream`, and for block design projects the final
 XSA with `-include_bit`, then `bitstream.post` hooks. It reads no slack and
 applies no Dutchman DRC rule. Negative slack alone does not stop it, and a
@@ -261,68 +167,14 @@ fatal DRC raised natively by `write_bitstream` fails the stage (see
 
 ## The contract between stages
 
-The runner treats each stage as a function from input files to output files:
+The runner checks local prerequisites before changing the workspace. It
+records each selected stage as running, removes its declared products and
+launches the batch script once. Each stage must emit ordered start and
+completion markers for this run and produce nonempty files. An error
+during routing can leave placement verified. The failing stage and all
+later selected stages are recorded as failed.
 
-- Before a stage runs, its declared outputs are deleted.
-- After it runs, it succeeded only if Vivado exited 0, the stage's own
-  `DUTCHMAN: <run-id> <stage> complete` marker is in this run's log, **and**
-  every declared product exists. A hand replay prints no such marker, so it
-  cannot pass for a run.
-- Each stage's result is recorded atomically under `evidence/`, with its
-  inputs, outputs and metrics, separately for stages that shared a process.
-- A single stage run (`make route`) is blocked, before anything is written,
-  unless the predecessor's latest record is a current success (or `DCP=`
-  supplies the input). The message names the earlier stage to run.
-- A `make hw` session is one driver whose declared outputs are every selected
-  stage's outputs, so the same rule covers the whole run.
-
-So the files in `build/` mean what they say. A missing, corrupt, failed or
-mismatched record never qualifies a file for reuse. Phase 2 compares no
-source content or settings, and `make hw` always reruns every enabled stage;
-skipping unchanged stages is Phase 3.
-
-## One session for make hw
-
-`make hw` writes a run-specific driver, `scripts/<run-id>/hw.tcl`, and runs it
-in one batch Vivado, logging to `logs/<run-id>/hw.log`. The driver sets
-`dutchman_chain` and sources each enabled standalone stage script in order,
-printing a marker before and after each:
-
-```tcl
-set dutchman_chain 1
-puts "DUTCHMAN: <run-id> project starting"
-source -notrace /work/examples/zybo_demo/build/blinky/scripts/project.tcl
-puts "DUTCHMAN: <run-id> project complete"
-puts "DUTCHMAN: <run-id> synth starting"
-source -notrace /work/examples/zybo_demo/build/blinky/scripts/synth.tcl
-puts "DUTCHMAN: <run-id> synth complete"
-...
-```
-
-Each stage still writes its checkpoint and reports, so any stage can be rerun
-on its own afterwards. What the session saves is the Vivado start-up and the
-reopen of the design between stages: the project stays open from project to
-synth, and the design stays open from opt through bitstream.
-
-opt is the one stage that always reopens its input. synth works inside the
-Vivado project, and in project mode `write_hw_platform -include_bit` looks for
-the bitstream of the project's own `impl_1` run and fails. Closing the project
-after synth and opening `synth.dcp` at opt means opt onward run outside the
-project, exactly as single-stage runs do.
-
-On a failure, Dutchman names the stage that was running from this run's
-markers, and lists the stages verified before it. A per-stage run (with
-`hw_session = "per_stage"`, or a single-stage target) uses
-`scripts/<run-id>/<stage>.tcl` and `logs/<run-id>/<stage>.log`.
-
-Measured with a clean `make hw` of the example projects on Vivado 2026.2
-(Phase 1 baseline, before the Phase 2 evidence and report changes):
-
-| Project | One process per stage | One session |
-| --- | --- | --- |
-| blinky | 250 s | 127 s |
-| ps_gpio | 330 s | 234 s |
-
-Both modes produced the same timing results. A large design can hold a lot
-of memory through a long session; set `[build] hw_session = "per_stage"` to
-run each stage in its own process instead.
+A result is eligible for local reuse when its latest run succeeded, its
+upstream links remain current and its required files match the record.
+The mutable project file is checked for presence and size. Source freshness
+and automatic reuse are future work.

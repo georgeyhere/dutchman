@@ -7,7 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from dutchman.vivado.dcp import Provenance, check_input
+from dutchman.vivado.generate import check_input
 from dutchman.shared.errors import DutchmanError
 from dutchman.shared.results import FAILED, RUNNING, SCHEMA, SUCCESS, ResultStore
 
@@ -20,14 +20,13 @@ class ResultStoreTest(unittest.TestCase):
         self.store = ResultStore(self.root, "controller", "route", "hardware")
         self.output = self.root / "controller" / "route" / "route.dcp"
 
-    def start(self, *, provenance=None, upstream_run_ids=None):
+    def start(self, *, upstream_run_ids=None):
         if upstream_run_ids is None:
-            upstream_run_ids = {} if provenance else {"place": "b" * 32}
+            upstream_run_ids = {"place": "b" * 32}
         return self.store.start(effective_inputs={"strategy": "default"},
                                 producer={"tool": "vivado", "version": "2026.2"},
                                 upstream_run_ids=upstream_run_ids,
-                                git={"commit": "a" * 40, "dirty": True},
-                                provenance=provenance)
+                                git={"commit": "a" * 40, "dirty": True})
 
     def finish(self, run, state=SUCCESS, payload=b"first checkpoint"):
         self.output.parent.mkdir(parents=True, exist_ok=True)
@@ -47,13 +46,7 @@ class ResultStoreTest(unittest.TestCase):
         alias = self.root.with_name("alias")
         alias.symlink_to(self.root, target_is_directory=True)
         self.store = ResultStore(alias, "controller", "route", "hardware")
-        checkpoint = str(self.root.parent / "remote" / "design" / "place" / "place.dcp")
-        provenance = Provenance("external", checkpoint, checkpoint, "f" * 64, 24,
-                                candidate_origin="dutchman",
-                                candidate_build_root=str(self.root.parent / "remote"),
-                                candidate_project="design", candidate_stage="place",
-                                candidate_status="unverified")
-        run = self.start(provenance=provenance)
+        run = self.start(upstream_run_ids={})
         self.finish(run)
         doc = json.loads(self.store.path.read_text())
         self.assertEqual(doc["schema"], SCHEMA)
@@ -69,7 +62,7 @@ class ResultStoreTest(unittest.TestCase):
             "metrics": {"wns": -0.327},
             "evidence_paths": {"log": str(run.directory / "run.log"),
                                "timing": str(run.directory / "timing.rpt")},
-            "checkpoint_input": provenance.record(),
+            "checkpoint_input": None,
         }])
         canonical = ResultStore(self.root, "controller", "route", "hardware")
         self.assertEqual(canonical.read().candidate, doc["records"][0])
@@ -96,10 +89,8 @@ class ResultStoreTest(unittest.TestCase):
         # Exercise the read-only checkpoint preflight before the executor's
         # would-be start call, without needing Vivado metadata.
         project = SimpleNamespace(name="controller")
-        with self.assertRaisesRegex(DutchmanError, "not a regular file"):
-            checkpoint = check_input(self.root / "missing.dcp", project, self.root,
-                                     "route")
-            self.start(provenance=checkpoint.provenance)
+        with self.assertRaisesRegex(DutchmanError, "regular file"):
+            check_input(str(self.root / "missing.dcp"),project,"route")
 
         self.assertEqual(self.store.path.read_bytes(), before)
         self.assertEqual(self.store.read(), history)
@@ -210,49 +201,11 @@ class ResultStoreTest(unittest.TestCase):
         self.assertEqual(self.store.path.read_text(), content)
         self.assertEqual(set(self.store.path.parent.iterdir()), before)
 
-    def test_external_checkpoint_candidate_fields_must_be_coherent(self):
-        path = str(self.root.parent / "remote" / "design" / "place" / "place.dcp")
-        provenance = Provenance("external", path, path, "f" * 64, 24,
-                                candidate_origin="dutchman",
-                                candidate_build_root=str(self.root.parent / "remote"),
-                                candidate_project="design", candidate_stage="place",
-                                candidate_status="unverified")
-        self.finish(self.start(provenance=provenance))
-        document = json.loads(self.store.path.read_text())
-        valid = provenance.record()
-        without_status = dict(valid)
-        del without_status["candidate_status"]
-        for invalid in (
-            dict(valid, candidate_status="verified"),
-            dict(valid, extra="unknown"),
-            without_status,
-            dict(valid, candidate_project=None),
-            dict(valid, candidate_project=12),
-            dict(valid, candidate_stage=["place"]),
-            dict(valid, candidate_build_root=True),
-            dict(valid, path=12),
-            dict(valid, realpath=["checkpoint"]),
-            dict(valid, sha256=12),
-        ):
-            with self.subTest(checkpoint_input=invalid):
-                document["records"][-1]["checkpoint_input"] = invalid
-                self.assert_corrupt_checkpoint_record(document)
-
-    def test_external_checkpoint_cannot_record_local_upstream_runs(self):
-        path = str(self.root.parent / "external.dcp")
-        provenance = Provenance("external", path, path, "f" * 64, 24)
-        self.finish(self.start(provenance=provenance))
-        before = self.store.path.read_bytes()
-        self.assertEqual(self.store.read().candidate["checkpoint_input"], provenance.record())
-
-        upstream = {"place": "b" * 32}
-        with self.assertRaisesRegex(DutchmanError, "Invalid result record"):
-            self.start(provenance=provenance, upstream_run_ids=upstream)
-        self.assertEqual(self.store.path.read_bytes(), before)
-
-        document = json.loads(before)
-        document["records"][-1]["upstream_run_ids"] = upstream
-        self.assert_corrupt_checkpoint_record(document)
+    def test_external_start_cannot_also_claim_local_ancestry(self):
+        self.finish(self.start())
+        doc = json.loads(self.store.path.read_text())
+        doc["records"][0]["effective_inputs"]["external"] = True
+        self.assert_corrupt_checkpoint_record(doc)
 
     def test_symlink_record_is_rejected(self):
         self.finish(self.start())

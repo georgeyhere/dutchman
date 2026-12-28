@@ -5,11 +5,9 @@ import sys
 import unittest
 
 from dutchman.shared.config import load_project
-from dutchman.vivado.generate import (generate, generate_all, generate_driver, marker,
-                                           write_scripts)
-from dutchman.vivado.stages import stages_for
+from dutchman.vivado.generate import generate, stages_for
+from dutchman.shared.files import write_if_changed
 from dutchman.vivado.paths import VivadoPaths, required_products
-from dutchman.vivado.script import CHAIN_VAR, Script, _BANNER_WIDTH, _section_banner
 from dutchman.shared.tcl import quote
 
 from helpers import EXAMPLES, MINIMAL, REPO, TempConsumer
@@ -49,22 +47,16 @@ class GenerateTests(TempConsumer):
         self.layout = VivadoPaths(os.path.join(self.root, "build"), self.p)
 
     def text(self, stage):
-        return generate(self.layout, stage).text
+        return generate(self.layout, (stage,)).text
 
     def hw(self):
-        """The single-session driver for every enabled stage."""
-        return generate_driver(self.layout, RUN_ID, generate_all(self.layout), chain=True)
+        return generate(self.layout, tuple(stages_for(self.p)))
 
     def run_fake(self, stage, bd_result="", env=None):
-        if stage == "hw":
-            scripts = generate_all(self.layout)
-            sc = self.hw()
-            write_scripts(scripts + [sc])
-            follow = os.path.join(self.layout.root, "scripts") + os.sep
-        else:
-            sc = generate(self.layout, stage)
-            write_scripts([sc])
-            follow = ""
+        sc = self.hw() if stage == "hw" else generate(self.layout, (stage,))
+        write_if_changed(sc.path, sc.text)
+        follow = ""
+        env = dict(FAKE_DCP_PART=self.p.part, FAKE_DCP_ROUTED="1", FAKE_DCP_PLACED="1", **(env or {}))
         proc = subprocess.run([TCLSH, HARNESS, sc.path, bd_result, follow],
                               capture_output=True, text=True, env={**os.environ, **(env or {})})
         calls = [self._parse(line) for line in proc.stdout.splitlines()]
@@ -80,15 +72,46 @@ class GenerateTests(TempConsumer):
         self.assertEqual(stages_for(self.p),
                          ["project", "synth", "opt", "place", "phys_opt", "route", "bitstream"])
 
+    def test_project_and_bitstream_hooks(self):
+        # Add hooks to both ends of the Vivado flow
+        config = FULL + """
+[project.hooks]
+pre = ["hooks/project_pre.tcl"]
+post = ["hooks/project_post.tcl"]
+[bitstream.hooks]
+pre = ["hooks/bit_pre.tcl"]
+post = ["hooks/bit_post.tcl"]
+"""
+        files = (
+            "hooks/project_pre.tcl",
+            "hooks/project_post.tcl",
+            "hooks/bit_pre.tcl",
+            "hooks/bit_post.tcl",
+        )
+        project = load_project(self.project(config=config, files=files))
+        paths = VivadoPaths(os.path.join(self.root, "build"), project)
+        stages = tuple(stages_for(project))
+        self.assertEqual(tuple(project.steps), stages)
+
+        # Project hooks surround source setup and run before the early XSA
+        script = generate(paths, stages).text
+        hooks = project.step("project").hooks
+        self.assertLess(script.index(quote(hooks.pre[0])), script.index("add_files"))
+        self.assertLess(script.index("update_compile_order"), script.index(quote(hooks.post[0])))
+        self.assertLess(script.index(quote(hooks.post[0])), script.index("write_hw_platform"))
+
+        # Bitstream hooks surround both the bitstream and final XSA
+        hooks = project.step("bitstream").hooks
+        self.assertLess(script.index(quote(hooks.pre[0])), script.index("write_bitstream"))
+        self.assertLess(script.index("-include_bit"), script.index(quote(hooks.post[0])))
+
     def test_deterministic(self):
-        a = [s.text for s in generate_all(self.layout)]
-        b = [s.text for s in generate_all(VivadoPaths(os.path.join(self.root, "build"), self.p))]
-        self.assertEqual(a, b)
+        self.assertEqual(self.hw(), self.hw())
 
     def test_write_only_touches_changed_files(self):
-        scripts = generate_all(self.layout)
-        self.assertEqual(len(write_scripts(scripts)), len(scripts))
-        self.assertEqual(write_scripts(scripts), [])
+        recipe = self.hw()
+        self.assertTrue(write_if_changed(recipe.path, recipe.text))
+        self.assertFalse(write_if_changed(recipe.path, recipe.text))
 
     def test_scripts_name_the_vivado_commands(self):
         place = self.text("place")
@@ -97,130 +120,18 @@ class GenerateTests(TempConsumer):
         self.assertIn("write_checkpoint -force", place)
         self.assertNotIn("proc ", place)
 
-    def test_section_banner_formatter_and_traceability(self):
-        rule = "#" * _BANNER_WIDTH
-        self.assertEqual(
-            _section_banner("Hook point bitstream.pre: no hooks declared",
-                            "dutchman.vivado.script.Script.hooks"),
-            [
-                rule,
-                "# Hook point bitstream.pre: no hooks declared",
-                "# Generator: dutchman.vivado.script.Script.hooks",
-                rule,
-            ],
-        )
+    def test_one_linear_script(self):
+        text = self.hw().text
+        self.assertEqual(text.count("open_checkpoint "), 1)
+        self.assertEqual(text.count("set_param general.maxThreads"), 1)
+        self.assertNotIn("source -notrace", text)
+        self.assertNotIn("dutchman_chain", text)
+        self.assertNotIn("proc ", text)
         for stage in stages_for(self.p):
-            text = self.text(stage)
-            lines = text.splitlines()
-            self.assertTrue(text.startswith(f"# Dutchman stage: {stage}"))
-            self.assertIn(f"# Generator: dutchman.vivado.{stage}.stage_{stage}", lines)
-            self.assertIn("# Rerun by hand from any folder:", text)
-            command = next(line[4:] for line in text.splitlines()
-                           if line.startswith("#   vivado "))
-            shell = 'vivado() { printf "%s\\n" "$@"; }; ' + command
-            result = subprocess.run(["sh", "-c", shell], capture_output=True, text=True, check=True)
-            self.assertEqual(result.stdout.splitlines(),
-                             ["-mode", "batch", "-notrace", "-source", self.layout.script(stage)])
-            self.assertIn(rule, lines, stage)
-            # Every banner has full-width rules above and below its label and generator source.
-            rule_indices = [i for i, line in enumerate(lines) if line == rule]
-            self.assertEqual(len(rule_indices) % 2, 0, stage)
-            for start, end in zip(rule_indices[0::2], rule_indices[1::2]):
-                self.assertEqual(end - start, 3, (stage, lines[start:end + 1]))
-                self.assertTrue(lines[start + 1].startswith("# "), stage)
-                self.assertTrue(lines[start + 2].startswith((
-                    f"# Generator: dutchman.vivado.{stage}.stage_{stage}",
-                    "# Generator: dutchman.vivado.script.",
-                )), stage)
-                # No line numbers or machine paths in generator traceability comments.
-                self.assertNotIn(":", lines[start + 2].removeprefix("# Generator: "), stage)
-                self.assertNotIn(os.sep, lines[start + 2], stage)
-
-    def test_section_banner_rejects_multiline_and_trailing_backslash(self):
-        for bad in ("first\nputs BOOM", "first\rputs BOOM", "first\r\nputs BOOM", "trailing\\"):
-            with self.assertRaises(ValueError):
-                _section_banner(bad, "dutchman.vivado.generate.test")
-            with self.assertRaises(ValueError):
-                _section_banner("Valid label", bad)
-
-    def test_section_banner_emits_only_comment_lines_for_legal_edge_cases(self):
-        cases = (
-            ("Setup", "dutchman.vivado.script.Script.__init__"),
-            ("", "dutchman.vivado.generate.test"),
-            ("Hook [a] $b {c} \"d\" ; #e", "dutchman.vivado.script.Script.hooks"),
-            ("Internal\\slash keeps going", "dutchman.vivado.generate.test"),
-            ("Spaces   and\ttabs", "dutchman.vivado.generate.test"),
-        )
-        for label, source in cases:
-            lines = _section_banner(label, source)
-            self.assertEqual(len(lines), 4, (label, source))
-            for line in lines:
-                self.assertTrue(line.startswith("#"), line)
-                self.assertNotIn("\n", line)
-                self.assertNotIn("\r", line)
-                self.assertFalse(line.endswith("\\"), line)
-
-    def test_script_header_rejects_unsafe_comment_text(self):
-        for field, bad in (("stage", "opt\nputs BOOM"),
-                           ("summary", "bad\rsummary"),
-                           ("generator", "gen\\")):
-            kwargs = {"stage": "opt", "summary": "summary",
-                      "generator": "dutchman.vivado.generate.test"}
-            kwargs[field] = bad
-            with self.assertRaises(ValueError):
-                Script(self.layout, **kwargs)
-        bad_layout = VivadoPaths(os.path.join(self.root, "bad\nbuild"), self.p)
-        with self.assertRaises(ValueError):
-            Script(bad_layout, "opt", "summary", "dutchman.vivado.generate.test")
-        with self.assertRaises(ValueError):
-            generate_driver(self.layout, "run\nid", [generate(self.layout, "opt")], chain=False)
-
-    def test_all_stages_label_applicable_sections_and_empty_hooks(self):
-        expected = {
-            "project": ("# Setup", "# Hook point project.pre", "# Input sources",
-                        "# Main command: set top and compile order", "# Hook point project.post",
-                        "# Products", "# Close / session handoff"),
-            "synth": ("# Setup", "# Input: project", "# Setup: synthesis run",
-                      "# Hook point synth.pre", "# Main command: synth_1",
-                      "# Hook point synth.post", "# Products", "# Reports",
-                      "# Close / session handoff"),
-            "opt": ("# Setup", "# Input: synth checkpoint", "# Hook point opt.pre",
-                    "# Main command: opt_design", "# Hook point opt.post",
-                    "# Products", "# Reports"),
-            "place": ("# Setup", "# Input: opt checkpoint", "# Hook point place.pre",
-                      "# Main command: place_design", "# Hook point place.post",
-                      "# Products", "# Reports"),
-            "phys_opt": ("# Setup", "# Input: place checkpoint", "# Hook point phys_opt.pre",
-                         "# Main command: phys_opt_design", "# Hook point phys_opt.post",
-                         "# Products", "# Reports"),
-            "route": ("# Setup", "# Input: phys_opt checkpoint", "# Hook point route.pre",
-                      "# Main command: route_design", "# Hook point route.post",
-                      "# Products", "# Reports"),
-            "bitstream": ("# Setup", "# Input: route checkpoint",
-                          "# Hook point bitstream.pre: no hooks declared",
-                          "# Main command and products",
-                          "# Hook point bitstream.post: no hooks declared"),
-        }
-        for stage, labels in expected.items():
-            text = self.text(stage)
-            for label in labels:
-                self.assertIn(label, text, (stage, label))
-        hw = self.hw()
-        self.assertIn("# Generator: dutchman.vivado.generate.generate_driver", hw.text)
-        self.assertIn("#" * _BANNER_WIDTH, hw.text)
-        self.assertIn("# Setup", hw.text)
-        self.assertIn("# Main command: source stage scripts", hw.text)
-
-    def test_empty_hook_banner_has_rules_above_and_below(self):
-        rule = "#" * _BANNER_WIDTH
-        lines = self.text("bitstream").splitlines()
-        idx = lines.index("# Hook point bitstream.pre: no hooks declared")
-        self.assertEqual(lines[idx - 1], rule)
-        self.assertEqual(lines[idx + 1], "# Generator: dutchman.vivado.script.Script.hooks")
-        self.assertEqual(lines[idx + 2], rule)
+            self.assertEqual(text.count(f"$dutchman_run {stage} complete"), 1)
 
     def test_route_reads_phys_opt_when_enabled(self):
-        self.assertIn(self.layout.checkpoint("phys_opt"), generate(self.layout, "route").inputs)
+        self.assertIn(self.layout.checkpoint("phys_opt"), generate(self.layout, ("route",)).stages[0].inputs)
 
     def test_flat_stage_folders(self):
         # One active result per stage, each in its own folder; no attempt names.
@@ -228,14 +139,7 @@ class GenerateTests(TempConsumer):
         self.assertEqual(self.layout.checkpoint("place"), os.path.join(root, "place", "place.dcp"))
         self.assertEqual(self.layout.checkpoint("route"), os.path.join(root, "route", "route.dcp"))
         self.assertEqual(self.layout.bitstream, os.path.join(root, "bit", "top.bit"))
-        self.assertEqual(self.layout.script("place"), os.path.join(root, "scripts", "place.tcl"))
-        self.assertEqual(self.layout.session_log(RUN_ID, "hw"),
-                         os.path.join(root, "logs", RUN_ID, "hw.log"))
-        self.assertEqual(self.layout.driver(RUN_ID, "route"),
-                         os.path.join(root, "scripts", RUN_ID, "route.tcl"))
-        for sc in generate_all(self.layout):
-            self.assertNotIn("attempt", sc.text.lower(), sc.path)
-        self.assertTrue(self.layout.checkpoint("opt").endswith(os.path.join("opt", "opt.dcp")))
+        self.assertEqual(self.layout.script, os.path.join(root,"scripts","build.tcl"))
 
     def test_synth_writes_linked_checkpoint_after_open_run(self):
         t = self.text("synth")
@@ -278,16 +182,11 @@ class GenerateTests(TempConsumer):
         self.assertEqual([k for k, _ in required_products(layout, "project")], ["project"])
         self.assertEqual([k for k, _ in required_products(layout, "bitstream")], ["bitstream"])
         for stage in ("project", "bitstream"):
-            self.assertNotIn("write_hw_platform", generate(layout, stage).text)
+            self.assertNotIn("write_hw_platform", generate(layout, (stage,)).text)
 
     def test_declared_outputs_are_the_required_products(self):
-        for stage in stages_for(self.p):
-            sc = generate(self.layout, stage)
-            self.assertEqual(sc.outputs, tuple(p for _, p in required_products(self.layout, stage)))
-        hw = self.hw()
-        expected = tuple(o for st in stages_for(self.p) for o in generate(self.layout, st).outputs)
-        self.assertEqual(hw.outputs, expected)
-        self.assertEqual(len(set(hw.outputs)), len(hw.outputs))
+        for stage in self.hw().stages:
+            self.assertEqual(stage.outputs,tuple(p for _,p in required_products(self.layout,stage.stage)))
 
     def test_every_report_is_written_and_checked_by_its_producer(self):
         for stage in ("synth", "opt", "place", "phys_opt", "route"):
@@ -296,7 +195,7 @@ class GenerateTests(TempConsumer):
                 if kind.startswith("report:"):
                     self.assertIn(f"-file {quote(path)}", t, (stage, kind))
             self.assertIn("Required report was not written", t, stage)
-            self.assertLess(t.index("Required report was not written"), t.index("DUTCHMAN: "))
+            self.assertLess(t.index("Required report was not written"), t.rindex("DUTCHMAN: "))
         self.assertIn("report_route_status -file", self.text("route"))
         self.assertIn("report_drc -file", self.text("route"))
         self.assertNotIn("report_drc", self.text("place"))
@@ -335,31 +234,26 @@ class GenerateTests(TempConsumer):
         t = self.text("opt")
         line = f"open_checkpoint {quote(self.layout.checkpoint('synth'))}"
         self.assertIn(line, t)
-        self.assertNotIn(CHAIN_VAR + "]", t.split(line)[0].splitlines()[-1])  # unguarded
+        self.assertNotIn("dutchman_chain", t.split(line)[0].splitlines()[-1])  # unguarded
         # The chained design is closed by synth, so no later guard can skip the reopen.
         self.assertIn("\nclose_project\n", self.text("synth"))
         self.assertNotIn("close_project", t)
 
     def test_predecessors_follow_enabled_stages(self):
         L = self.layout
-        self.assertEqual(generate(L, "route").inputs, (L.checkpoint("phys_opt"),))
-        self.assertEqual(generate(L, "phys_opt").inputs, (L.checkpoint("place"),))
-        self.assertEqual(generate(L, "bitstream").inputs, (L.checkpoint("route"),))
+        self.assertEqual(generate(L, ("route",)).stages[0].inputs, (L.checkpoint("phys_opt"),))
+        self.assertEqual(generate(L, ("phys_opt",)).stages[0].inputs, (L.checkpoint("place"),))
+        self.assertEqual(generate(L, ("bitstream",)).stages[0].inputs, (L.checkpoint("route"),))
         cfg = FULL.replace("enabled = true", "enabled = false")
         p = load_project(self.project(config=cfg, files=()))
         off = VivadoPaths(os.path.join(self.root, "nophys"), p)
         self.assertNotIn("phys_opt", stages_for(p))
         # Disabling phys_opt in hw still permits an explicit make phys_opt.
-        self.assertEqual(generate(off, "phys_opt").inputs, (off.checkpoint("place"),))
-        self.assertEqual(generate(off, "route").inputs, (off.checkpoint("place"),))
-        self.assertNotIn(os.path.join("phys_opt", ""), generate(off, "route").text)
-        self.assertFalse(any("phys_opt" in o for sc in generate_all(off) for o in sc.outputs))
+        self.assertEqual(generate(off, ("phys_opt",)).stages[0].inputs, (off.checkpoint("place"),))
+        self.assertEqual(generate(off, ("route",)).stages[0].inputs, (off.checkpoint("place"),))
+        self.assertNotIn(os.path.join("phys_opt", ""), generate(off, ("route",)).text)
+        self.assertFalse(any("phys_opt" in o for sc in generate(off, tuple(stages_for(p))).stages for o in sc.outputs))
 
-    def test_standalone_and_chained_scripts_share_products(self):
-        # hw.tcl sources the same stage scripts, so it adds no products of its own.
-        hw = self.hw()
-        for stage in stages_for(self.p):
-            self.assertIn(generate(self.layout, stage).path, hw.text)
 
     def test_bitstream_has_no_timing_gate_and_reaches_write_bitstream(self):
         t = self.text("bitstream")
@@ -380,23 +274,7 @@ class GenerateTests(TempConsumer):
             self.assertEqual(rc, 0, f"{stage}: {calls[-1:]}")
             self.assertTrue(calls, stage)
 
-    def test_hw_script_sources_every_stage_in_order(self):
-        hw = self.hw()
-        self.assertEqual(hw.path, os.path.join(self.layout.root, "scripts", RUN_ID, "hw.tcl"))
-        self.assertIn(f"puts {quote(marker(RUN_ID, 'route', 'complete'))}", hw.text)
-        sourced = [line for line in hw.text.splitlines() if line.startswith("source ")]
-        self.assertEqual(len(sourced), len(stages_for(self.p)))
-        for line, stage in zip(sourced, stages_for(self.p)):
-            self.assertIn(generate(self.layout, stage).path.split(os.sep)[-1], line)
-        self.assertIn(self.layout.checkpoint("route"), hw.outputs)
-        self.assertIn(self.layout.bitstream, hw.outputs)
 
-    def test_tcl_writes_no_session_driver(self):
-        self.assertNotIn("hw", [s.stage for s in generate_all(self.layout)])
-        cfg = FULL + "[build]\nhw_session = \"per_stage\"\n"
-        p = load_project(self.project(config=cfg, files=()))
-        stages = [s.stage for s in generate_all(VivadoPaths(os.path.join(self.root, "build"), p))]
-        self.assertNotIn("hw", stages)
 
     @unittest.skipUnless(TCLSH, "tclsh not installed")
     def test_standalone_stages_open_and_close_their_design(self):
@@ -471,13 +349,8 @@ class ExampleScriptsTests(unittest.TestCase):
             if name == "ps_gpio" and not os.path.isdir(os.path.join(EXAMPLES, "deps", "vivado-boards")):
                 continue  # needs the Digilent board files checked out
             p = load_project(cfg)
-            first = [s.text for s in generate_all(VivadoPaths("/b", p))]
-            second = [s.text for s in generate_all(VivadoPaths("/b", p))]
-            self.assertEqual(first, second)
-            for text in first:
-                self.assertTrue(text.startswith(("# Dutchman stage:", "# Dutchman: make hw")))
-                self.assertIn("Rerun by hand", text)
-
+            first = generate(VivadoPaths("/b", p), tuple(stages_for(p)))
+            self.assertEqual(first, generate(VivadoPaths("/b", p), tuple(stages_for(p))))
 
 if __name__ == "__main__":
     unittest.main()
@@ -488,13 +361,13 @@ class ReferenceTclTests(unittest.TestCase):
         p = load_project(os.path.join(EXAMPLES, "blinky", "dutchman.toml"))
         layout = VivadoPaths(os.path.join(EXAMPLES, "build"), p)
         ref_dir = os.path.join(EXAMPLES, "reference-tcl", "blinky")
-        for sc in generate_all(layout):
+        for sc in [generate(layout, tuple(stages_for(p)))]:
             rel = os.path.relpath(sc.path, os.path.join(layout.root, "scripts"))
             with open(os.path.join(ref_dir, rel), encoding="utf-8") as f:
                 self.assertEqual(f.read(), sc.text.replace(REPO, "<repo>"), rel)
 
     def test_ps_gpio_reference_bitstream_has_no_timing_gate(self):
-        path = os.path.join(EXAMPLES, "reference-tcl", "ps_gpio", "bitstream.tcl")
+        path = os.path.join(EXAMPLES, "reference-tcl", "ps_gpio", "build.tcl")
         with open(path, encoding="utf-8") as f:
             text = f.read()
         for forbidden in ("require_timing_met", "Timing not met", "get_timing_paths"):

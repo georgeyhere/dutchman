@@ -9,8 +9,8 @@ constraints file:
 | `blinky` | An RTL-only LED counter on the 125 MHz clock | Globs, shared constraints, synth options, directives, a hook, phys_opt, route slack and DRC reports |
 | `ps_gpio` | A block design: Zynq PS7 with UART1 and an AXI GPIO driving the LEDs | Board files, a board part, block designs, early and final XSA, the `[platform]` table for later firmware |
 
-Both were built end to end with `make hw` on Vivado 2026.2, in one session
-and with one process per stage (Phase 2 qualification, see {doc}`roadmap`).
+Phase 2 tested both designs on Vivado 2026.2 using the earlier stage scripts.
+The single-script refactor still needs native testing. See {doc}`roadmap`.
 
 ## Layout
 
@@ -49,7 +49,7 @@ real repository Dutchman would be a submodule and the line would end in
 so it includes `../../dutchman.mk`.
 
 `DUTCHMAN_PROJECTS` lists the two project folders. Dutchman searches each for
-a `dutchman.toml`. `DUTCHMAN_DEFAULT_PROJECT` makes plain `make hw` build
+a `dutchman.toml`. `DUTCHMAN_DEFAULT_PROJECT` makes plain `make build` build
 blinky. Use `PROJECT=ps_gpio` or `PROJECT=all` for the others.
 
 The project names come from each `dutchman.toml`'s `name`, not from the folder.
@@ -61,17 +61,15 @@ The project names come from each `dutchman.toml`'s `name`, not from the folder.
 make -C examples/zybo_demo list
 make -C examples/zybo_demo generate PROJECT=all
 
-# needs Vivado 2026.2 (see Getting started for setup.env)
-make -C examples/zybo_demo hw DRYRUN=1            # validate inputs, tools and preview build
-make -C examples/zybo_demo hw                     # blinky, the default
-make -C examples/zybo_demo hw PROJECT=ps_gpio
+make -C examples/zybo_demo build DRYRUN=1            # preview without Vivado
+
+# Put vivado on PATH before executing
+make -C examples/zybo_demo build                     # blinky, the default
+make -C examples/zybo_demo build PROJECT=ps_gpio
 # A second set of results needs its own build root (ATTEMPT= is refused):
-make -C examples/zybo_demo hw DUTCHMAN_BUILD_DIR=build/explore
+make -C examples/zybo_demo build DUTCHMAN_BUILD_DIR=build/explore
 # Or reuse a baseline opt checkpoint in a second root without re-synthesising:
-make -C examples/zybo_demo place DCP=build/blinky/opt/opt.dcp DUTCHMAN_BUILD_DIR=build/explore
-make -C examples/zybo_demo phys_opt DUTCHMAN_BUILD_DIR=build/explore
-make -C examples/zybo_demo route DUTCHMAN_BUILD_DIR=build/explore
-make -C examples/zybo_demo bit DUTCHMAN_BUILD_DIR=build/explore
+make -C examples/zybo_demo build START=place DCP=build/blinky/opt/opt.dcp DUTCHMAN_BUILD_DIR=build/explore
 make -C examples/zybo_demo clean DRYRUN=1         # list what clean would remove
 ```
 
@@ -135,7 +133,7 @@ What each part does:
   `set_property STEPS.SYNTH_DESIGN.ARGS.FLATTEN_HIERARCHY rebuilt $run` in
   `synth.tcl`.
 - **`[place]`** sets a directive and one pre hook. The hook,
-  `timing/report_before_place.tcl`, is `source`d inside the place script just
+  `timing/report_before_place.tcl`, is `source`d inside the placement section just
   before `place_design`, so it sees the opt checkpoint and prints the number
   of primitive cells.
 - **`[phys_opt] enabled = true`** adds the phys_opt stage, so blinky runs
@@ -144,23 +142,8 @@ What each part does:
   the timing, route status and DRC reports are kept. Negative slack does not
   stop the bitstream stage. A fatal DRC from Vivado does.
 
-`make generate PROJECT=blinky` writes these
-standalone scripts:
-
-```text
-build/blinky/scripts/project.tcl
-build/blinky/scripts/synth.tcl
-build/blinky/scripts/opt.tcl
-build/blinky/scripts/place.tcl
-build/blinky/scripts/phys_opt.tcl
-build/blinky/scripts/route.tcl
-build/blinky/scripts/bitstream.tcl
-```
-
-A real `make hw` additionally writes `scripts/<run-id>/hw.tcl` and logs to
-`logs/<run-id>/hw.log` for that run only.
-
-The place script is shown in full in {doc}`stages`.
+`make generate PROJECT=blinky` writes `build/blinky/scripts/build.tcl`.
+A build logs to `logs/<run-id>/vivado.log` in the workspace.
 
 ## ps_gpio: a Zynq block design
 
@@ -245,5 +228,5 @@ To start your own repository from the example:
 3. Copy the `dutchman.toml` closest to your design and change `name`, the
    part, the sources and the top.
 4. Add `setup.env` and `build/` to your `.gitignore`.
-5. Run `make list`, `make hw DRYRUN=1`, then `make generate`, and read the scripts
-   before running `make hw`.
+5. Run `make list`, `make build DRYRUN=1`, then `make generate`, and read the scripts
+   before running `make build`.
