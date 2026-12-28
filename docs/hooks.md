@@ -114,7 +114,7 @@ failed, preserves the log, and prints the exact replay command.
   the current stage folder (or `file dirname [get_property DIRECTORY ...]`)
   inside `build/<project>/`.
 - **Resolve companion files via `[file dirname [info script]]`.** Batch Vivado
-  runs with its working directory set to `build/<project>/logs/<run-id>/`, not
+  runs with its working directory set to `build/<project>/logs/`, not
   your project folder.
 - **Scoped validation applies to hooks.** `make route` validates `[route]`
   hooks without requiring unrelated `[project]` or disabled `[phys_opt]` hooks

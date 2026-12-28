@@ -449,7 +449,7 @@ class ReviewRegressionTests(GuardBase):
             out = layout.checkpoint("opt")
             reports = " ".join(layout.report("opt", k) for k in ("timing", "utilization"))
             self.write("alias/demo/opt/opt.dcp", "old\n")
-            recipe = generate(layout, ("opt",))
+            recipe = generate(layout, ("opt",), self.write("external.dcp", "external"))
             Path(recipe.path).parent.mkdir(parents=True)
             Path(recipe.path).write_text(recipe.text)
             result = run(layout,ws,recipe,{},io.StringIO(),

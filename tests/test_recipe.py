@@ -3,7 +3,7 @@
 import io
 from pathlib import Path
 
-from dutchman import build
+from helpers import cli
 from dutchman.shared.errors import DutchmanError
 from helpers import fake_dcp
 from test_build import BuildCase
@@ -40,11 +40,26 @@ class RecipeTests(BuildCase):
             self.assert_unchanged(before, self.make("generate", flag, "STOP=opt"), ok=False)
         self.assert_unchanged(before, self.make("build", "STOP=synth", "DRYRUN=1"), ok=True)
 
+    def test_saved_range_checks_only_selected_hooks(self):
+        self.project("alpha", extra='\n[route.hooks]\npre = ["missing.tcl"]\n')
+        self.run_ok("generate", "STOP=synth")
+        self.run_ok("build")
+        self.assertEqual(len(self.vivado_calls()), 1)
+        Path(self.calls_file).write_text("")
+        before = self.snapshot()
+        self.assert_unchanged(before, self.make("build", "STOP=route"), ok=False, needle="missing.tcl")
+
+    def test_checkpoint_range_ignores_missing_project_sources(self):
+        Path(self.root, "prj/alpha/rtl/top.v").unlink()
+        fake_dcp(str(Path(self.caller, "opt.dcp")))
+        self.run_ok("build", "START=place", "STOP=route", "DCP=opt.dcp")
+        self.assertTrue(Path(self.build("alpha"), "route/route.dcp").is_file())
+
     def test_recipe_changed_before_lock(self):
         self.run_ok("generate", "STOP=synth")
         recipe = Path(self.build("alpha"), "scripts", "recipe.json")
         with before_lock(recipe.unlink), self.assertRaises(DutchmanError):
-            build.build(self.request("build"), io.StringIO(), self.environ())
+            cli.run_command(self.request("build"), io.StringIO(), self.environ())
         self.assertEqual(self.vivado_calls(), [])
 
     def test_partial_range_opens_one_input_and_preserves_selection(self):

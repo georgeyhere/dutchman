@@ -93,12 +93,13 @@ class VivadoPaths:
     def script(self) -> str:
         return self.path("scripts", "build.tcl")
 
-    def run_logs(self, run_id):
-        """Folder of one run's session logs; never shared with another run."""
-        return self.path("logs", run_id)
+    @property
+    def log_dir(self) -> str:
+        return self.path("logs")
 
-    def session_log(self, run_id, name):
-        return os.path.join(self.run_logs(run_id), f"{name}.log")
+    @property
+    def log(self) -> str:
+        return self.path("logs", "vivado.log")
 
     @property
     def bitstream(self):

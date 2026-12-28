@@ -143,7 +143,7 @@ What each part does:
   stop the bitstream stage. A fatal DRC from Vivado does.
 
 `make generate PROJECT=blinky` writes `build/blinky/scripts/build.tcl`.
-A build logs to `logs/<run-id>/vivado.log` in the workspace.
+A build logs to `logs/vivado.log` in the workspace.
 
 ## ps_gpio: a Zynq block design
 

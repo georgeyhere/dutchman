@@ -42,8 +42,7 @@ report is missing.
 Dutchman reports timing and sets no threshold on it.
 
 - **Slack.** After a route run Dutchman parses WNS and WHS from
-  `route/route_timing.rpt`, prints them with the report paths, and records
-  them in the stage's evidence. If they cannot be read they show as
+  `route/route_timing.rpt` and prints them with the report paths. If they cannot be read they show as
   `unavailable`.
 - **No timing gate.** The bitstream stage does not read slack. Negative slack
   alone permits `write_bitstream`, and the consumer decides whether to release
@@ -68,8 +67,8 @@ build/<project>/
   .dutchman-workspace, .lock                    ownership marker and writer lock
   scripts/build.tcl                             selected Vivado commands
   scripts/recipe.json                           saved bounds and optional DCP path
-  logs/<run-id>/vivado.log                      unique batch log
-  evidence/<stage>/result/                      result records, per-run logs, reports
+  logs/vivado.log, logs/vivado.stdout            active batch log and console output
+  build.json                                    current stage results
   project/<project>.xpr                         the Vivado project
   xsa/early.xsa                                 metadata-only XSA (block designs)
   synth/synth.dcp, synth_timing.rpt …
@@ -79,7 +78,12 @@ build/<project>/
   bit/<top>.bit, bit/<project>.xsa              bitstream and bit-inclusive XSA
 ```
 
-Each run has its own log directory and a snapshot of the executed Tcl in its evidence.
+Each invocation replaces the active logs. Save any logs you need before
+running another build. Dutchman keeps no automatic archive.
+
+Existing `evidence/` folders are ignored and remain in place until you clean.
+To resume an older build without `build.json`, rebuild from project creation
+or supply an external checkpoint in a separate build root.
 
 ### Guarded workspaces and cleanup
 
@@ -175,6 +179,7 @@ during routing can leave placement verified. The failing stage and all
 later selected stages are recorded as failed.
 
 A result is eligible for local reuse when its latest run succeeded, its
-upstream links remain current and its required files match the record.
-The mutable project file is checked for presence and size. Source freshness
+upstream links remain current and its required files have the recorded sizes.
+Vivado rewrites the project file, so it only needs to be a nonempty regular file.
+Same-size replacements are undetected. Source freshness
 and automatic reuse are future work.

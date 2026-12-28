@@ -1,30 +1,13 @@
-"""Decode one command line into a BuildCommand, once, before anything else happens.
+"""Parse and validate the consumer command without reading project configuration."""
 
-A BuildCommand fixes the command, the selected and validated projects, the build
-root, explicit inputs (DCP=, XSA=), simulation selectors and dry-run mode.
-Every later step reads these values from the BuildCommand and never from argv or
-the environment again.
-
-Order of checks, all before any file, lock or process is created:
-
-  1. obsolete selectors (ATTEMPT=) with migration guidance
-  2. the command and which selectors it accepts
-  3. commands that arrive in later phases
-  4. relative paths, resolved from the caller's working directory
-  5. project discovery and selection, then validation of only the inputs the
-     operation needs (dutchman.shared.projects)
-  6. explicit inputs: DCP= against the selected project's outputs, then
-     workspace safety. Vivado checks device and state after opening the DCP.
-"""
-
+import argparse
 import os
-from dataclasses import dataclass, field
-from typing import Iterable, Optional, Tuple
+import shlex
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 
-from .shared.config import Project
 from .shared.errors import DutchmanError
-from .shared.projects import discover_projects, select_manifests, validate_selection
-from .vivado.paths import VivadoPaths, required_products
+from .shared.files import resolve_path, validate_file
 from .vivado.generate import DCP_STAGES, STAGE_COMMANDS, STAGE_OF
 
 ALIASES = {"bitstream": "bit"}
@@ -53,34 +36,36 @@ OBSOLETE = {
 
 
 @dataclass(frozen=True)
-class BuildCommand:
-    target: str  # canonical command (bitstream -> bit)
-    typed: str  # the command as given
-    root: str  # consumer root, absolute
-    caller_dir: str  # where relative CLI paths resolve from
-    build_root: str  # absolute, lexical
-    build_root_given: bool  # DUTCHMAN_BUILD_DIR was set
-    projects: tuple[Project, ...] = ()  # validated Project objects, name order
-    selection: str = ""  # PROJECT= as given
-    dcp: Optional[str] = None  # absolute path of an explicit checkpoint
-    xsa: Optional[str] = None  # absolute path of an explicit handoff
-    sim: Tuple[Tuple[str, str], ...] = ()
-    dry_run: bool = False
-    start: str = ""
-    stop: str = ""
-    search: Tuple[str, ...] = field(default=(), compare=False)
+class Arguments:
+    target: str
+    typed: str
+
+    # Project selection
+    root: str
+    search: tuple[str, ...]
+    selection: str
+    default_project: str
+
+    # Build settings
+    caller_dir: str
+    build_root: str
+    build_root_given: bool
+    start: str
+    stop: str
+    dcp: str | None
+    dry_run: bool
+    xsa: str | None
+    sim: tuple[tuple[str, str], ...]
 
     def format_make_command(self, target: str, project: str) -> str:
         """A shell-safe make command for target with this command's selection."""
-        import shlex
-
         parts = ["make", target, f"PROJECT={project}"]
         if self.build_root_given:
             parts.append(f"DUTCHMAN_BUILD_DIR={self.build_root}")
         return " ".join(shlex.quote(p) for p in parts)
 
 
-def parse_selectors(pairs):
+def parse_selectors(pairs: Iterable[str]) -> dict[str, str]:
     """['DCP=x', ...] -> {'DCP': 'x'}; obsolete and unknown names are refused."""
     pairs = list(pairs)
     # An obsolete selector wins over every other selector error, wherever it
@@ -95,8 +80,6 @@ def parse_selectors(pairs):
         name = name.strip()
         if not sep or not name:
             raise DutchmanError(f"Selector '{pair}' must look like NAME=value.")
-        if name in OBSOLETE:
-            raise DutchmanError(OBSOLETE[name])
         if name not in SELECTORS:
             raise DutchmanError(f"Unknown selector {name}=. Known: {', '.join(SELECTORS)}.")
         if name in values:
@@ -113,10 +96,13 @@ def _later(command):
     return DutchmanError(f"'{command}' is not available yet; it arrives in {LATER[command]}.")
 
 
-def _check_applicability(command, values, selection):
+def validate_arguments(command: str, values: dict[str, str], selection: str) -> None:
     """Which selectors each command accepts. Pure: no filesystem access."""
     if ("START" in values or "STOP" in values) and command not in ("generate", "build"):
         raise DutchmanError("START and STOP require generate or build.")
+    for key in ("START", "STOP"):
+        if key in values and values[key] not in (*STAGE_OF, "bitstream"):
+            raise DutchmanError(f"Unknown {key} stage '{values[key]}'.")
     if "DCP" in values:
         if command in ("generate", "build"):
             if values.get("START") not in (*DCP_STAGES, "bitstream"):
@@ -145,20 +131,6 @@ def _check_applicability(command, values, selection):
         )
 
 
-def _resolve_from(base, path):
-    return os.path.normpath(path if os.path.isabs(path) else os.path.join(base, path))
-
-
-def _explicit_file(name, path, extension):
-    if not os.path.lexists(path):
-        raise DutchmanError(f"{name}={path} does not exist.")
-    if not os.path.isfile(path):
-        raise DutchmanError(f"{name}={path} is not a regular file.")
-    if os.path.splitext(path)[1].lower() != extension:
-        raise DutchmanError(f"{name}={path} must be a {extension} file.")
-    return path
-
-
 def parse_command(
     command: str,
     *,
@@ -171,14 +143,8 @@ def parse_command(
     attempt: str | None = None,
     selectors: Iterable[str] = (),
     dry_run: bool = False,
-    dutchman_dir: str | None = None,
-    discover: bool = True,
-) -> BuildCommand:
-    """Validate one command and its selected projects, or raise DutchmanError.
-
-    Nothing here writes, locks or starts a process. list needs only the build
-    root and search path; it carries no projects.
-    """
+) -> Arguments:
+    """Normalize one request for the CLI or an in-process caller."""
     if attempt is not None:  # any ATTEMPT, even empty, is refused
         raise DutchmanError(OBSOLETE["ATTEMPT"])
     values = parse_selectors(selectors)
@@ -188,7 +154,7 @@ def parse_command(
         known = sorted(set(COMMANDS) | set(LATER) | set(ALIASES))
         raise DutchmanError(f"Unknown command '{typed}'. Known: {', '.join(known)}.")
     selection = (project or "").strip()
-    _check_applicability(command, values, selection)
+    validate_arguments(command, values, selection)
     if command in LATER:
         raise _later(command)
 
@@ -200,15 +166,16 @@ def parse_command(
             "and DUTCHMAN_BUILD_DIR cannot be resolved. Use absolute paths, "
             "or set DUTCHMAN_CALLER_DIR."
         )
-    build_root = _resolve_from(caller_dir, build_dir) if build_dir else os.path.join(root, "build")
+    build_root = resolve_path(caller_dir, build_dir) if build_dir else os.path.join(root, "build")
     dcp = xsa = None
     if "DCP" in values:
-        dcp = _explicit_file("DCP", _resolve_from(caller_dir, values["DCP"]), ".dcp")
+        dcp = validate_file("DCP", resolve_path(caller_dir, values["DCP"]), ".dcp")
     if "XSA" in values:
-        xsa = _explicit_file("XSA", _resolve_from(caller_dir, values["XSA"]), ".xsa")
+        xsa = validate_file("XSA", resolve_path(caller_dir, values["XSA"]), ".xsa")
     sim = tuple((n, values[n]) for n in SIM_SELECTORS if n in values)
 
-    base = dict(
+    return Arguments(
+        default_project=default_project,
         target=command,
         start=values.get("START", ""),
         stop=values.get("STOP", ""),
@@ -224,26 +191,42 @@ def parse_command(
         dry_run=dry_run,
         search=tuple(search) or (".",),
     )
-    if command == "list" or not discover:
-        return BuildCommand(**base)
-
-    exclude = [d for d in (dutchman_dir, build_root) if d]
-    discovery = discover_projects(root, list(base["search"]), exclude=exclude)
-    manifests = select_manifests(discovery, selection, default_project or None)
-    projects = validate_selection(manifests, command)
-    if (dcp or xsa) and len(projects) != 1:
-        raise DutchmanError("DCP= and XSA= apply to exactly one project.")
-    if dcp and command in DCP_STAGES:
-        _check_not_output(dcp, projects[0], build_root, STAGE_OF[command])
-    return BuildCommand(projects=tuple(projects), **base)
 
 
-def _check_not_output(dcp, project, build_root, stage):
-    """An explicit checkpoint may not be a file the stage would replace."""
-    real = os.path.realpath(dcp)
-    for _, out in required_products(VivadoPaths(build_root, project), stage):
-        if os.path.realpath(out) == real:
-            raise DutchmanError(
-                f"DCP={dcp} is the {stage} stage's own output {out}, which the "
-                "stage replaces. Copy it elsewhere or use another build root."
-            )
+def parse_arguments(
+    argv: Sequence[str] | None = None, environ: Mapping[str, str] | None = None
+) -> Arguments:
+    ap = argparse.ArgumentParser(
+        prog="dutchman", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument("command")
+    ap.add_argument("--root", default=".", help="consumer repository root")
+    ap.add_argument(
+        "--search", action="append", default=[], help="project search path (repeatable)"
+    )
+    ap.add_argument("--project", default="", help="project name, or 'all'")
+    ap.add_argument("--default-project", default="")
+    ap.add_argument("--build-dir", default="", help="default: <root>/build")
+    ap.add_argument("--caller-dir", default="", help="folder relative paths resolve from")
+    ap.add_argument("--selector", action="append", default=[], metavar="NAME=VALUE")
+    ap.add_argument("--attempt", default=None, help=argparse.SUPPRESS)  # obsolete; refused
+    ap.add_argument(
+        "--dry-run", action="store_true", help="preview the command without changing files"
+    )
+    args = ap.parse_args(argv)
+    env = os.environ if environ is None else environ
+    if args.attempt is None:
+        args.attempt = env.get("ATTEMPT")
+
+    return parse_command(
+        args.command,
+        root=args.root,
+        caller_dir=args.caller_dir,
+        search=args.search,
+        project=args.project,
+        default_project=args.default_project,
+        build_dir=args.build_dir,
+        attempt=args.attempt,
+        selectors=args.selector,
+        dry_run=args.dry_run,
+    )

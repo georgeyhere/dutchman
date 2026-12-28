@@ -25,7 +25,7 @@ import tempfile
 import textwrap
 import unittest
 
-from dutchman import cli
+from helpers import cli
 from dutchman.shared.config import load_project
 from dutchman.shared.errors import ConfigError
 from dutchman.vivado.generate import generate, stages_for

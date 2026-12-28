@@ -37,10 +37,10 @@ writes and cleanup visible in the calling function.
 
 ### Vocabulary
 
-- **Parse** a `BuildCommand` with `arguments.parse_command()`.
+- **Parse** an `Arguments` object with `arguments.parse_arguments()`.
 - **Validate** inputs for every selected project before writing. A preview
   must use the same checks and stop before acquiring a lock.
-- **Run** the selected command with `build.build()`. Recheck files and
+- **Run** the selected command with `build.execute_build()`. Recheck files and
   hardware inputs under the project lock before writing.
 - **Stage** means one build operation, such as placement or routing.
 - **Vivado session** means one process running the selected stages in a
@@ -95,10 +95,10 @@ The suite needs no Xilinx tools:
 | `test_config.py` | Schema, scoped validation, glob expansion, error reporting |
 | `test_discovery.py` | Search paths, exclusions, `PROJECT=` selection |
 | `test_requests.py` | Command parsing, selectors, `ATTEMPT=` refusal, `DRYRUN=1` |
-| `test_ops.py` | Read-only planning (`BuildStep` actions, reasons and blockers) |
+| `test_recipe.py` | Saved ranges, explicit starts and generated scripts |
 | `test_workspace_guard.py`, `test_workspace_safety.py` | Ownership markers, `flock` locking, symlink escapes, source overlap, guarded `clean` |
 | `test_checkpoints.py` | `DCP=` validation, offline metadata, native guards and TOCTOU rechecks |
-| `test_results.py` | Atomic result history, corruption/schema refusal, provenance fields |
+| `test_results.py` | Atomic state replacement and invalid state refusal |
 | `test_tcl.py` | Quoting, with a round trip through real `tclsh` when installed |
 | `test_generate.py` | Script content, ordering, determinism, hooks, `fake_vivado.tcl`, reference Tcl |
 | `test_project_replay.py` | Standalone `.xci`/`.xcix` staging/import isolation and BD replay |

@@ -12,7 +12,7 @@ from . import ops
 from .paths import VivadoPaths, required_products
 
 if TYPE_CHECKING:
-    from ..arguments import BuildCommand
+    from ..arguments import Arguments
 
 
 STAGE_OF = {
@@ -90,7 +90,7 @@ def _read(path):
 
 
 def resolve_stages(
-    paths: VivadoPaths, command: "BuildCommand"
+    paths: VivadoPaths, command: "Arguments"
 ) -> tuple[tuple[str, ...], str | None]:
     if command.target in STAGE_OF:
         return (STAGE_OF[command.target],), command.dcp
@@ -118,6 +118,8 @@ def check_input(path: str, paths: VivadoPaths, stage: str) -> None:
         raise DutchmanError(f"DCP= cannot replace the input of stage {stage}.")
     if stage == "phys_opt" and not paths.project.step(stage).enabled:
         raise DutchmanError("DCP= on phys_opt requires [phys_opt] enabled = true.")
+    if os.path.realpath(path) == os.path.realpath(paths.checkpoint(stage)):
+        raise DutchmanError(f"DCP={path} is the {stage} stage's own output. Use another build root.")
     if not os.path.isabs(path) or not path.lower().endswith(".dcp"):
         raise DutchmanError("Expected an absolute .dcp path.")
     real = os.path.realpath(path)
