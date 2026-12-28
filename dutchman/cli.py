@@ -4,10 +4,10 @@
                 [--default-project NAME] [--build-dir DIR] [--caller-dir DIR]
                 [--selector NAME=VALUE]... [--dry-run]
 
-Commands: list, generate, project, synth, opt, place, phys_opt, route, bit,
+Commands: list, generate, build, project, synth, opt, place, phys_opt, route, bit,
 hw, clean. sw, all, status and test arrive in later phases and say so.
 
-Selectors: DCP=<file> (one stage of one project), XSA=<file> (sw of one
+Selectors: START and STOP (inclusive range), DCP=<file> (one stage of one project), XSA=<file> (sw of one
 project), and the simulation selectors SIM, TEST, REGRESSION, SEED, SIMULATOR
 and WAVES. Relative DCP, XSA and --build-dir resolve from --caller-dir (default:
 the current folder). ATTEMPT is obsolete and refused with migration guidance.
@@ -22,11 +22,10 @@ import os
 import sys
 
 from . import checkout_root
-from .arguments import HARDWARE_OPERATIONS, parse_command
+from .arguments import parse_command
 from .build import build
 from .shared.errors import DutchmanError
 from .shared.projects import discover_projects
-from .vivado.installation import warn_unqualified
 
 DUTCHMAN_DIR = checkout_root()
 
@@ -87,14 +86,6 @@ def _run(args, out, environ):
     )
     if command.target == "list":
         return _list(command, args.default_project, out)
-    # Warn once even for PROJECT=all and builds rechecked under the writer lock.
-    warned = set()
-    for project in command.projects:
-        for tool, version in _selected_tools(command.target, project):
-            if (tool, version) not in warned:
-                warn_unqualified(tool, version)
-                warned.add((tool, version))
-
     return build(command, out, environ)
 
 
@@ -114,11 +105,3 @@ def _list(command, default, out):
     if not discovery.manifests and not discovery.diagnostics:
         print("No dutchman.toml found under the project search path.", file=out)
     return 0
-
-
-def _selected_tools(operation, project):
-    """Select only the tools used by this command."""
-    if operation in HARDWARE_OPERATIONS or operation == "all":
-        yield "vivado", project.vivado_version
-    if operation == "sw" or (operation == "all" and project.apps):
-        yield "vitis", project.vitis_version

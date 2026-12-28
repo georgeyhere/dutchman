@@ -20,7 +20,7 @@ from dutchman.arguments import OBSOLETE, parse_command
 from dutchman.shared.config import load_project
 from dutchman.vivado.paths import VivadoPaths
 from helpers import vendor_root
-from helpers import MINIMAL, TempConsumer, driver_sources, fake_dcp, record_chain
+from helpers import MINIMAL, TempConsumer, script_stages, fake_dcp, record_chain
 from test_consumer_commands import ConsumerCmdBase
 
 MIGRATION = "ATTEMPT= is obsolete"
@@ -90,27 +90,10 @@ class RequestCase(ConsumerCmdBase):
         return sentinel
 
 
-class ToolVersionTests(RequestCase):
-    def setUp(self):
-        super().setUp()
-        for name in ("alpha", "beta"):
-            self.project(name, config=self.manifest(name).replace("2026.2", "2025.1"))
-
-    def test_unqualified_preview_warns_once_without_launching(self):
-        vendor_root(self.fake_vivado, "2025.1")
-        before = self.snapshot()
-        proc = self.make("hw", "DRYRUN=1", "PROJECT=all")
-        self.assert_unchanged(before, proc, ok=True)
-        self.assertEqual(proc.stderr.count("Vivado 2025.1 is not qualified"), 1)
-        self.assertNotIn("warning:", proc.stdout)
-
-    def test_generate_warns_without_installation_but_list_and_clean_do_not(self):
-        env = {"XILINX_VIVADO": ""}
-        for target in ("list", "generate", "clean"):
-            with self.subTest(target=target):
-                proc = self.make(target, "PROJECT=all", env=env)
-                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-                self.assertEqual(proc.stderr.count("not qualified"), int(target == "generate"))
+class ToolEnvironmentTests(RequestCase):
+    def test_preview_ignores_vendor_installation(self):
+        proc = self.make("build","DRYRUN=1",env={"XILINX_VIVADO":"/missing"})
+        self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(self.vivado_calls(), [])
 
 
@@ -171,15 +154,9 @@ class ExplicitInputTests(RequestCase):
             with self.subTest(runner=runner.__name__):
                 proc = runner("place", "DCP=inputs/opt in.dcp", "DRYRUN=1")
                 self.assert_unchanged(before, proc, ok=True, needle=f"input:   {path}")
-                self.assertIn("origin:  external file", proc.stdout)
-                self.assertIn("unchecked: part and physical state are verified natively",
-                              proc.stdout)
+                self.assertIn("external, read-only", proc.stdout)
+                self.assertNotIn("sha256",proc.stdout)
 
-    def test_incompatible_dcp_execution_is_refused_without_mutation(self):
-        self.dcp(part="xc7z010clg400-1")
-        before = self.snapshot()
-        proc = self.make("place", "DCP=inputs/opt in.dcp")
-        self.assert_unchanged(before, proc, ok=False, needle="is for part xc7z010clg400-1")
 
     def test_missing_or_wrong_dcp_is_refused_with_resolved_path(self):
         before = self.snapshot()
@@ -238,7 +215,7 @@ class BuildRootTests(RequestCase):
         proc = self.make_C("generate", "DUTCHMAN_BUILD_DIR=out dir")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertTrue(os.path.isfile(os.path.join(self.root, "out dir", "alpha",
-                                                    "scripts", "project.tcl")))
+                                                    "scripts", "build.tcl")))
         self.assertFalse(os.path.exists(os.path.join(self.caller, "out dir")))
         self.assertEqual(os.listdir(self.stale_pwd), [])
 
@@ -246,7 +223,7 @@ class BuildRootTests(RequestCase):
         proc = self.make("generate", "PROJECT=beta", "DUTCHMAN_BUILD_DIR=out")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertTrue(os.path.isfile(os.path.join(self.caller, "out", "beta",
-                                                    "scripts", "project.tcl")))
+                                                    "scripts", "build.tcl")))
 
     def test_repair_command_names_project_and_build_root(self):
         proc = self.make("place", "DUTCHMAN_BUILD_DIR=out")
@@ -263,7 +240,7 @@ class CommandTests(RequestCase):
         b = os.path.join(self.caller, "b", "alpha", "scripts")
         names = sorted(os.path.relpath(os.path.join(t, f), b)
                        for t, _, fs in os.walk(b) for f in fs)
-        self.assertIn("project.tcl", names)
+        self.assertIn("build.tcl", names)
         self.assertEqual(self.vivado_calls(), [])
 
     def test_simulation_selectors_refused_on_hardware_but_ignored_from_environment(self):
@@ -312,7 +289,7 @@ class DryRunTests(RequestCase):
         self.assert_unchanged(before, proc, ok=False, needle="blocked:")
         proc = self.make("hw", "DRYRUN=1",
                          env={"XILINX_VIVADO": os.path.join(self._tmp, "none")})
-        self.assert_unchanged(before, proc, ok=False, needle="BLOCKED")
+        self.assert_unchanged(before, proc, ok=True, needle="RUN")
         self.write("build/alpha/notes.txt", "foreign\n")
         before = self.snapshot()
         for target in ("clean", "generate", "hw"):
@@ -332,21 +309,17 @@ class DryRunTests(RequestCase):
                      if line.strip().startswith("RUN ")]
         proc = self.make("hw", "PROJECT=gamma", env={"FAKE_TOUCH_ALL": "1"})
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        ran = [os.path.basename(c)[:-len(".tcl")] for c in self.vivado_calls()]
+        ran = script_stages(self.vivado_calls()[0])
         self.assertEqual(previewed, ran)
         self.assertEqual(ran, ["project", "synth", "opt", "place", "route", "bitstream"])
 
     def test_single_session_preview_names_the_session_script(self):
         proc = self.make("hw", "DRYRUN=1")
-        session = os.path.join(self.build("alpha"), "scripts", "<run-id>", "hw.tcl")
-        self.assertIn(f"session: {session}", proc.stdout)
-        proc = self.make("hw", env={"FAKE_TOUCH_ALL": "1"})
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-        self.assertEqual(self.drivers("alpha"), ["hw.tcl"])
-        scripts = os.path.join(self.build("alpha"), "scripts")
-        self.assertEqual(driver_sources(self.vivado_calls()[0]),
-                         [os.path.join(scripts, f"{st}.tcl") for st in
-                          ("project", "synth", "opt", "place", "route", "bitstream")])
+        script = os.path.join(self.build("alpha"), "scripts", "build.tcl")
+        self.assertIn(script, proc.stdout)
+        proc = self.make("hw", env={"FAKE_TOUCH_ALL":"1"})
+        self.assertEqual(proc.returncode,0,proc.stdout + proc.stderr)
+        self.assertEqual(self.vivado_calls(),[script])
 
 
 def before_lock(change):
@@ -422,16 +395,16 @@ class StalePwdTests(RequestCase):
         proc = self.run_make("-f", os.path.join(self.root, "Makefile"), "generate",
                              "DUTCHMAN_BUILD_DIR=rel", cwd=self.stale_pwd)
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertTrue(os.path.isfile(os.path.join(decoy, "scripts", "project.tcl")))
+        self.assertTrue(os.path.isfile(os.path.join(decoy, "scripts", "build.tcl")))
         decoy_before = {os.path.relpath(os.path.join(t, f), decoy)
                         for t, _, fs in os.walk(decoy) for f in fs}
-        stale_bytes = Path(decoy, "scripts", "project.tcl").read_bytes()
+        stale_bytes = Path(decoy, "scripts", "build.tcl").read_bytes()
 
         # From the real caller folder, with PWD still naming the stale one.
         real = os.path.join(self.caller, "rel", "alpha")
         proc = self.make("generate", "DUTCHMAN_BUILD_DIR=rel")
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertTrue(os.path.isfile(os.path.join(real, "scripts", "project.tcl")))
+        self.assertTrue(os.path.isfile(os.path.join(real, "scripts", "build.tcl")))
         proc = self.make("clean", "DUTCHMAN_BUILD_DIR=rel")
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn(real, proc.stdout)
@@ -441,7 +414,7 @@ class StalePwdTests(RequestCase):
         # The stale folder's workspace is untouched.
         self.assertEqual({os.path.relpath(os.path.join(t, f), decoy)
                           for t, _, fs in os.walk(decoy) for f in fs}, decoy_before)
-        self.assertEqual(Path(decoy, "scripts", "project.tcl").read_bytes(), stale_bytes)
+        self.assertEqual(Path(decoy, "scripts", "build.tcl").read_bytes(), stale_bytes)
 
     def test_make_C_resolves_from_C_folder_despite_stale_pwd(self):
         proc = self.make_C("generate", "DUTCHMAN_BUILD_DIR=rel")
@@ -567,12 +540,12 @@ class DecisionRecheckTests(TempConsumer):
 
     def test_generate_refuses_when_scripts_change_after_the_decision(self):
         scripts = os.path.join(self.ws, "scripts")
-        Path(scripts, "project.tcl").write_bytes(b"stale project\n")
+        Path(scripts, "build.tcl").write_bytes(b"stale project\n")
         request = parse_command("generate", root=self.root, project="alpha")
         before = {}
 
         def change():
-            Path(scripts, "synth.tcl").write_bytes(b"edited script")
+            Path(scripts, "recipe.json").write_bytes(b"edited script")
             before.update(self.tree())
 
         with before_lock(change), self.assertRaises(DutchmanError) as exc:
@@ -582,12 +555,12 @@ class DecisionRecheckTests(TempConsumer):
 
     def test_generate_writes_exactly_the_decided_scripts(self):
         scripts = os.path.join(self.ws, "scripts")
-        Path(scripts, "project.tcl").write_bytes(b"stale project\n")
+        Path(scripts, "build.tcl").write_bytes(b"stale project\n")
         request = parse_command("generate", root=self.root, project="alpha")
         out = io.StringIO()
         self.assertEqual(build.build(request, out, {}), 0)
-        self.assertIn("(1 changed)", out.getvalue())
-        self.assertNotEqual(Path(scripts, "project.tcl").read_bytes(), b"stale project\n")
+        self.assertIn("wrote", out.getvalue())
+        self.assertNotEqual(Path(scripts, "build.tcl").read_bytes(), b"stale project\n")
 
 
 if __name__ == "__main__":

@@ -15,7 +15,7 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO)
 
 from dutchman.shared.projects import load_projects  # noqa: E402
-from dutchman.vivado.generate import generate_all  # noqa: E402
+from dutchman.vivado.generate import generate, stages_for  # noqa: E402
 from dutchman.vivado.paths import VivadoPaths  # noqa: E402
 
 DEMO = os.path.join(REPO, "examples", "zybo_demo")
@@ -28,9 +28,8 @@ def reference_files():
     files = {}
     for project in load_projects(DEMO, ["blinky", "ps_gpio"]):
         layout = VivadoPaths(os.path.join(DEMO, "build"), project)
-        for script in generate_all(layout):
-            rel = os.path.relpath(script.path, os.path.join(layout.root, "scripts"))
-            files[os.path.join(project.name, rel)] = script.text.replace(REPO, PLACEHOLDER)
+        script = generate(layout, tuple(stages_for(project)))
+        files[os.path.join(project.name, "build.tcl")] = script.text.replace(REPO, PLACEHOLDER)
     return files
 
 

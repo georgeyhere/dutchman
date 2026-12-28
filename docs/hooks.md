@@ -18,7 +18,7 @@ hooks.post = ["timing/report_clocks.tcl", "timing/check_placement.tcl"]
 
 - Paths are relative to `dutchman.toml`, may use globs, and must end in `.tcl`.
 - Dutchman emits one `source <path>` line per file, in the order listed, inside
-  the stage's own generated script.
+  the relevant stage of the generated script.
 - Hooks run in the same Vivado process as the stage, so they see the live
   project or design already open in memory.
 - Any Tcl error raised by a hook stops the stage immediately and marks that
@@ -69,21 +69,17 @@ modifying `[sources] constraints` (which would force re-synthesis).
    make generate PROJECT=controller
    ```
 
-   `build/controller/scripts/place.tcl` now contains:
+   `build/controller/scripts/build.tcl` now includes the hook before placement.
 
    ```tcl
-   ################################################################################
-   # Hook point place.pre
-   # Generator: dutchman.vivado.script.Script.hooks
-   ################################################################################
    source /work/consumer/prj/controller/timing/pblocks.tcl
    ```
 
 4. Preview and rerun just placement (reusing the existing `opt.dcp`):
 
    ```sh
-   make place PROJECT=controller DRYRUN=1
-   make place PROJECT=controller
+   make build START=place STOP=place PROJECT=controller DRYRUN=1
+   make build START=place STOP=place PROJECT=controller
    ```
 
 ## Example 2: post-route custom check that fails loudly

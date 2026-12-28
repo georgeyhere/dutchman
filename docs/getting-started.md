@@ -6,12 +6,8 @@
 - Python 3.11 or newer, or Python 3.10 with the `tomli` package. Dutchman has
   no other Python dependencies.
 - GNU Make, since `dutchman.mk` is the interface you call.
-- A sourced Vivado installation matching the project pin for hardware builds
-  and previews. Vivado 2026.2 is qualified. Other versions produce a warning.
-  See {doc}`tool-versions`.
-  A hardware preview validates the installation without launching Vivado.
-  Generating scripts, listing projects and running the tests need no Xilinx
-  tools.
+- For execution, a shell that can run `vivado` by name. Generation and previews
+  work without Vivado. See {doc}`tool-versions`.
 
 ## Add Dutchman to a repository
 
@@ -58,31 +54,17 @@ Set `DUTCHMAN_ROOT` to the consumer root, or include `dutchman.mk` by a path
 that names only one of them. Native Make runs from space-containing paths are not yet qualified
 on Vivado (see {doc}`roadmap`).
 
-## Tell Dutchman where the tools are
+## Set up the consumer shell
 
-Create `setup.env` in your consumer root once, with the vendor settings
-script for the release in `dutchman.toml`:
+Choose your Vivado release and source its settings before launching a build.
+For example, keep this in a local, untracked `setup.env`.
 
 ```sh
-cat > setup.env <<'EOF'
-source "/path/to/Xilinx/2026.2/Vivado/settings64.sh"
-EOF
-# Source it in each new shell.
-source ./setup.env
-make hw DRYRUN=1
+source "/path/to/Vivado/settings64.sh"
 ```
 
-Keep `setup.env` out of Git. Dutchman reads `XILINX_VIVADO` and
-`XILINX_VITIS` from the shell. It never executes your setup file.
-
-For the Dutchman checkout itself, create `setup.env` at its root the same way.
-The shipped example can then be previewed from that directory with
-`make -C examples/zybo_demo hw DRYRUN=1 PROJECT=blinky`.
-
-When migrating, replace `.dutchman.local.toml` and Dutchman-specific tool
-path overrides with the sourced setup. Old files are ignored and left
-untouched. The vendor roots must be absolute. An unsourced shell can still
-list projects, generate Tcl and run the tool-free suite.
+Dutchman inherits your environment and invokes `vivado` through `PATH`.
+It does not read your setup file, search installations or check tool versions.
 
 ## First build
 
@@ -91,22 +73,55 @@ by step:
 
 ```sh
 make list                        # discover projects without Xilinx tools
-make hw DRYRUN=1                 # verify manifest, inputs, workspace and Vivado without writing
-make hw                          # run every enabled stage in one Vivado session
-make route                       # rerun routing alone from the placed checkpoint
+make build DRYRUN=1                 # verify manifest, inputs, workspace and stage selection without writing
+make build                       # run the saved range or all enabled stages
+make build START=route STOP=route  # rerun routing alone
 ```
 
 Vivado's output appears in the terminal as it is written. The same output is
 kept in the run's log folder.
+
+## Build recipes
+
+```sh
+make generate STOP=synth
+make build
+make build START=opt STOP=route
+make build START=bit
+```
+
+Bounds are inclusive in the order `project synth opt place phys_opt route bit`.
+Disabled stages are skipped and cannot be selected as endpoints. A new recipe
+defaults to `project` through `bit`. Supplying either bound replaces the whole
+recipe. Use `make build START=project` to return to a full build.
+
+Each workspace saves the bounds and optional absolute checkpoint path in
+`scripts/recipe.json`. A plain build repeats that selection using current
+configuration and regenerated Tcl. It runs every selected stage again.
+Repeat any nondefault project and build root on both commands. A preview
+with `DRYRUN=1` leaves the recipe untouched.
+
+```sh
+make clean DUTCHMAN_BUILD_DIR=trial
+make build DUTCHMAN_BUILD_DIR=trial STOP=place
+make build DUTCHMAN_BUILD_DIR=other START=route STOP=bit DCP=/data/place.dcp
+```
+
+Clean removes the recipe and local results for the selected project in that root.
+Run clean and build separately so they cannot race under parallel Make.
+A later start requires a current local predecessor or a compatible external
+checkpoint for the first stage. Synthesis needs a local project. A build uses one Vivado session for the entire selected range.
+Inspect `build/<project>/scripts/build.tcl` to see the exact commands.
+The old `hw` and single-stage commands remain
+available for compatibility and leave the saved selection alone.
 
 ## Make targets
 
 | Target | Does |
 | --- | --- |
 | `make list` | Lists the projects found under `DUTCHMAN_PROJECTS`, and any malformed manifests |
-| `make generate` | Writes the standalone stage scripts without running any tool |
-| `make project`, `synth`, `opt`, `place`, `phys_opt`, `route`, `bit` | Runs that one stage in a fresh Vivado from the previous stage's recorded result, or from `DCP=` |
-| `make hw` | Runs every enabled stage in order, in one Vivado session (`[build] hw_session = "per_stage"` for one process per stage) |
+| `make generate` | Saves a recipe and writes one build.tcl without Vivado |
+| `make build` | Generates and runs a new recipe or repeats the saved one |
 | `make help` | Lists the targets, the flags each one accepts and example commands |
 | `make clean` | Removes the Dutchman-owned output of the selected projects. Needs no tools |
 
@@ -114,13 +129,14 @@ kept in the run's log folder.
 targets in `dutchman.mk` yet (so they will not override your own Makefile
 recipes).
 
-Variables you can pass on the command line:
+The following variables are available on the command line.
 
 | Variable | Meaning |
 | --- | --- |
 | `PROJECT=<name>` or `PROJECT=all` | Which projects to act on. With one project, no name is needed. |
 | `DUTCHMAN_DEFAULT_PROJECT=<name>` | Project used when `PROJECT` is empty and there are several |
 | `DUTCHMAN_BUILD_DIR=<dir>` | Build root (default `<consumer root>/build`). Use a second root to keep a second set of results |
+| `START`, `STOP` | First and last stage, inclusive |
 | `DCP=<file>` | Start one stage (`opt`, `place`, `phys_opt`, `route` or `bit`) of one project from an explicit checkpoint. See {doc}`stages` |
 | `XSA=<file>` | Hardware platform for the later `sw` target. Parsed and path-checked now; `sw` is not built yet |
 | `DRYRUN=1` | Preview the command. Python resolves and validates it, shows the stages or file changes and writes, locks and launches nothing. A blocked preview exits nonzero |
@@ -141,28 +157,10 @@ writer of the same project.
 
 ## When a stage fails
 
-Dutchman prints the failed stage, what was verified before it, the log, the
-generated script and driver, and a replay command:
-
-```text
-dutchman: blinky: hw FAILED at route (<reason>)
-  verified before the failure: project, synth, opt, place, phys_opt
-  stage:  route
-  log:    /work/build/blinky/logs/<run-id>/hw.log
-  script: /work/build/blinky/scripts/route.tcl
-  driver: /work/build/blinky/scripts/<run-id>/hw.tcl
-  replay: cd … && /tools/Xilinx/2026.2/Vivado/bin/vivado -mode batch ...
-  (a replay is diagnostic; rerun the make target to record a result)
-```
-
-Each invocation gets its own `<run-id>`, so logs and drivers from different
-runs are never overwritten. A single-stage run names its log
-`logs/<run-id>/<stage>.log`. A replay never records a result.
-
-When the route stage ran, the failure output and the success summary also
-print the route WNS and WHS and the paths of the timing, route status and DRC
-reports. Every generated script starts with a comment holding its rerun
-command.
+Dutchman prints the failing stage, any earlier verified stages and the path
+to `logs/<run-id>/vivado.log`. The replay command executes the entire selected
+range. It can overwrite products and does not record a successful build.
+Use `make build START=route STOP=route` to rerun routing alone.
 
 ## Run the tests
 

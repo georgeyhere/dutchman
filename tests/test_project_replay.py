@@ -28,11 +28,11 @@ import unittest
 from dutchman import cli
 from dutchman.shared.config import load_project
 from dutchman.shared.errors import ConfigError
-from dutchman.vivado.generate import generate, write_scripts
-from dutchman.vivado.ip import project_ip_dirs, standalone_ip_staging_dir
+from dutchman.vivado.generate import generate, stages_for
+from dutchman.shared.files import write_if_changed
+from dutchman.vivado.ops import project_ip_dirs, standalone_ip_staging_dir
 from dutchman.vivado.paths import VivadoPaths
 
-from helpers import vendor_root
 from helpers import EXAMPLES, REPO, TempConsumer
 
 TCLSH = shutil.which("tclsh")
@@ -111,8 +111,8 @@ class _ReplayBase(TempConsumer):
     def run_project(self, config_path, build_root=None, extra_env=None):
         p = load_project(config_path, operation="project")
         layout = VivadoPaths(build_root or self.build_root, p)
-        sc = generate(layout, "project")
-        write_scripts([sc])
+        sc = generate(layout, ("project",))
+        write_if_changed(sc.path, sc.text)
         env = dict(os.environ, FAKE_VIVADO_REPLAY="1")
         if extra_env:
             env.update(extra_env)
@@ -275,7 +275,7 @@ class ProjectReplayTests(_ReplayBase):
         # Verify workspace copies, output products, wrapper, project .xpr and early XSA exist.
         self.assertTrue(os.path.isfile(layout.xpr))
         self.assertTrue(os.path.isfile(layout.early_xsa))
-        self.assertEqual(sc.outputs, (layout.xpr, layout.early_xsa))
+        self.assertEqual(sc.stages[0].outputs, (layout.xpr, layout.early_xsa))
         self.assertTrue(os.path.isfile(os.path.join(
             layout.project_dir, "demo.srcs", "sources_1", "ip", "clk_wiz_0", "clk_wiz_0.xci")))
         self.assertTrue(os.path.isfile(os.path.join(
@@ -312,7 +312,7 @@ class ProjectReplayTests(_ReplayBase):
                 names = [c[1] for c in calls if c[0] == "CALL"]
                 self.assertNotIn("make_wrapper", names)
                 self.assertNotIn("write_hw_platform", names)
-                self.assertEqual(sc.outputs, (layout.xpr,))
+                self.assertEqual(sc.stages[0].outputs, (layout.xpr,))
                 self.assertFalse(os.path.exists(layout.early_xsa))
 
     def test_changed_consumer_xci_and_xcix_reimport_on_next_project_build(self):
@@ -699,7 +699,7 @@ class ProjectReplayTests(_ReplayBase):
             bds=('{ script = "bd/system.tcl", format = "authored" }',),
         ))
         vivado = self.make_vivado_shim()
-        env = dict(os.environ, XILINX_VIVADO=vendor_root(vivado))
+        env = dict(os.environ, PATH=os.path.dirname(vivado) + ":" + os.defpath)
 
         # Dry run writes nothing.
         before = snapshot_tree(self.root)
@@ -857,8 +857,8 @@ class StandaloneIpIsolationTests(TempConsumer):
             files=("rtl/top.v", "ip/a.xci", "ip/b.xcix"),
         )
         p = load_project(cfg)
-        first = generate(VivadoPaths("/b", p), "project").text
-        second = generate(VivadoPaths("/b", p), "project").text
+        first = generate(VivadoPaths("/b", p), ("project",)).text
+        second = generate(VivadoPaths("/b", p), ("project",)).text
         self.assertEqual(first, second)
         self.assertNotIn("proc ", first)
         self.assertIn("import_ip -srcset sources_1", first)
@@ -867,8 +867,8 @@ class StandaloneIpIsolationTests(TempConsumer):
     def test_blinky_reference_project_tcl_unchanged(self):
         p = load_project(os.path.join(EXAMPLES, "blinky", "dutchman.toml"))
         layout = VivadoPaths(os.path.join(EXAMPLES, "build"), p)
-        actual = generate(layout, "project").text.replace(REPO, "<repo>")
-        ref_path = os.path.join(EXAMPLES, "reference-tcl", "blinky", "project.tcl")
+        actual = generate(layout, tuple(stages_for(p))).text.replace(REPO, "<repo>")
+        ref_path = os.path.join(EXAMPLES, "reference-tcl", "blinky", "build.tcl")
         with open(ref_path, encoding="utf-8") as f:
             expected = f.read()
         self.assertEqual(actual, expected)

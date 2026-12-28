@@ -21,9 +21,7 @@ NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 # Implementation steps that run from a checkpoint, in flow order.
 CHECKPOINT_STEPS = ("opt", "place", "phys_opt", "route")
 
-# How `make hw` runs the stages: "single" chains them in one Vivado session
-# (hw.tcl), handing the open design from stage to stage; "per_stage" runs each
-# stage in its own fresh process, as single-stage targets always do.
+# Both legacy values are accepted. Each build runs a single batch script.
 HW_SESSIONS = ("single", "per_stage")
 
 # synth_design arguments settable on a project synthesis run. Each maps to the
@@ -127,14 +125,12 @@ class Project:
     ip: Tuple[str, ...]
     block_designs: Tuple[BlockDesign, ...]
     jobs: int
-    project_hooks: Hooks
     steps: Dict[str, Step] = field(hash=False)
-    bitstream_hooks: Hooks = Hooks()
     platform: Optional[Platform] = None
     apps: Tuple[App, ...] = ()
     hw_session: str = "single"
 
-    def step(self, name):
+    def step(self, name: str) -> Step:
         return self.steps[name]
 
 
@@ -335,11 +331,15 @@ def _read_sources(src, root, *, validate_inputs, require_top=None, expand=True):
 
 
 def _read_steps(top, root, *, operation, full, aggregate_hw, project_inputs, expand=True):
-    project_table = top.table("project")
-    project_hooks = _hooks(project_table, root, project_inputs, expand=expand)
-    project_table.finish(["hooks"])
-
     steps = {}
+
+    # Project setup
+    project_table = top.table("project")
+    hooks = _hooks(project_table, root, project_inputs, expand=expand)
+    project_table.finish(["hooks"])
+    steps["project"] = Step(hooks=hooks)
+
+    # Synthesis
     synth = top.table("synth")
     args = []
     for key in list(synth.data):
@@ -352,11 +352,12 @@ def _read_steps(top, root, *, operation, full, aggregate_hw, project_inputs, exp
                 )
             else:
                 args.append((SYNTH_ARGS[key], value))
-    synth_hooks = _hooks(synth, root, full or aggregate_hw or operation == "synth", expand=expand)
+    hooks = _hooks(synth, root, full or aggregate_hw or operation == "synth", expand=expand)
     synth.finish(list(SYNTH_ARGS) + ["hooks"])
     directive = dict(args).get("DIRECTIVE")
-    steps["synth"] = Step(directive=directive, hooks=synth_hooks, args=tuple(sorted(args)))
+    steps["synth"] = Step(directive=directive, hooks=hooks, args=tuple(sorted(args)))
 
+    # Implementation
     for step_name in CHECKPOINT_STEPS:
         t = top.table(step_name)
         directive = t.string("directive")
@@ -372,12 +373,15 @@ def _read_steps(top, root, *, operation, full, aggregate_hw, project_inputs, exp
             t.problem("enabled", f"stage '{step_name}' is disabled in the config")
         steps[step_name] = Step(directive=directive, hooks=hooks, enabled=enabled)
 
+    # Bitstream generation
     bit = top.table("bitstream")
-    bitstream_hooks = _hooks(
+    hooks = _hooks(
         bit, root, full or aggregate_hw or operation in {"bit", "bitstream"}, expand=expand
     )
     bit.finish(["hooks"])
-    return project_hooks, steps, bitstream_hooks
+    steps["bitstream"] = Step(hooks=hooks)
+
+    return steps
 
 
 def _read_platform(top, root, *, require_cpu, validate_xsa, expand=True):
@@ -437,7 +441,7 @@ def _read_apps(apps_t, root, *, validate_inputs, require_nonempty_sources, expan
 def _parse_project(path, data, operation):
     root = os.path.dirname(path)
     full = operation is None
-    aggregate_hw = operation in {"hw", "all", "generate"}
+    aggregate_hw = operation in {"hw", "build", "all", "generate"}
     project_inputs = full or aggregate_hw or operation == "project"
     hardware = project_inputs or operation in {"synth", "bit", "bitstream", *CHECKPOINT_STEPS}
     software = full or operation == "sw" or (operation == "all" and bool(data.get("apps")))
@@ -448,7 +452,7 @@ def _parse_project(path, data, operation):
     description = top.string("description", "")
 
     tools = top.table("tools")
-    vivado = tools.string("vivado", required=hardware)
+    vivado = tools.string("vivado")
     vitis = tools.string("vitis", required=software and not full)
     tools.finish()
 
@@ -492,7 +496,7 @@ def _parse_project(path, data, operation):
         hw_session = "single"
     build.finish()
 
-    project_hooks, steps, bitstream_hooks = _read_steps(
+    steps = _read_steps(
         top,
         root,
         operation=operation,
@@ -531,7 +535,6 @@ def _parse_project(path, data, operation):
         vivado_version=vivado, vitis_version=vitis, part=part, board_part=board_part,
         board_repos=tuple(board_repos), ip_repos=tuple(ip_repos), top=top_name,
         rtl=tuple(rtl), constraints=tuple(constraints), ip=tuple(ip),
-        block_designs=tuple(bds), jobs=jobs, project_hooks=project_hooks, steps=steps,
-        bitstream_hooks=bitstream_hooks,
+        block_designs=tuple(bds), jobs=jobs, steps=steps,
         platform=platform, apps=tuple(apps), hw_session=hw_session,
     )

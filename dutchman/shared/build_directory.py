@@ -157,10 +157,9 @@ def project_inputs(project):
     """
     files = [project.config_path, *project.rtl, *project.constraints, *project.ip]
     files += [bd.script for bd in project.block_designs]
-    hooks = [project.project_hooks, project.bitstream_hooks]
-    hooks += [step.hooks for step in project.steps.values()]
-    for h in hooks:
-        files += [*h.pre, *h.post]
+    for step in project.steps.values():
+        files += [*step.hooks.pre, *step.hooks.post]
+
     folders = [*project.ip_repos, *project.board_repos]
     for app in project.apps:
         files += app.sources

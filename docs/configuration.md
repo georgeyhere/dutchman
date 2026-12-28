@@ -20,7 +20,7 @@ disagree, the code is right.
 
 | Key | Type | Required | Meaning |
 | --- | --- | --- | --- |
-| `vivado` | string | yes | Vivado version, such as `"2026.2"`. The sourced installation must match. Unqualified versions generate a warning. |
+| `vivado` | string | no | Optional release metadata. The shell selects the executable. |
 | `vitis` | string | no | Vitis version, for the firmware flow |
 
 ## `[device]`
@@ -66,7 +66,7 @@ Either way, the script must create at least one block design.
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
 | `jobs` | integer ≥ 1 | 4 | `launch_runs -jobs`, and `general.maxThreads` clamped to 1–8 |
-| `hw_session` | `"single"` or `"per_stage"` | `"single"` | How `make hw` runs the stages: in one Vivado session through a run-specific `hw.tcl` driver, or each in its own fresh Vivado. Single-stage targets always use a fresh process. See {doc}`stages`. |
+| `hw_session` | `"single"` or `"per_stage"` | `"single"` | Legacy compatibility setting. Both values use one session. |
 
 ## Step tables and hooks
 
@@ -139,5 +139,5 @@ override (Phase 4) rather than a persistent `[platform] xsa` entry.
 
 ## Tool locations
 
-Keep version pins in `[tools]`. Source your local `setup.env` before
+Put `vivado` on `PATH` before
 building. See {doc}`getting-started` for setup and migration.

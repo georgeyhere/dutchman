@@ -98,7 +98,7 @@ def record_success(layout, stage, content=b"product\n", upstream=None):
 
 def _record(layout, stage, content, upstream, file_identity, store, required_products, SUCCESS):
     if upstream is None:
-        from dutchman.vivado.stages import previous_stage
+        from dutchman.vivado.generate import previous_stage
         pred = previous_stage(layout.project, stage)
         upstream = {}
         if pred is not None:
@@ -121,7 +121,7 @@ def _record(layout, stage, content, upstream, file_identity, store, required_pro
 
 def record_chain(layout, last):
     """Current results for every enabled stage up to and including last."""
-    from dutchman.vivado.stages import stages_for
+    from dutchman.vivado.generate import stages_for
     ids = {}
     for stage in stages_for(layout.project):
         ids[stage] = record_success(layout, stage)
@@ -130,15 +130,10 @@ def record_chain(layout, last):
     raise ValueError(last)
 
 
-def driver_sources(driver):
-    """Standalone stage scripts a run driver sources, in order."""
-    out = []
-    with open(driver, encoding="utf-8") as f:
-        for line in f:
-            if line.startswith("source -notrace "):
-                word = line[len("source -notrace "):].strip()
-                out.append(word[1:-1] if word.startswith("{") else word)
-    return out
+def script_stages(script):
+    """Stage order in a generated batch script."""
+    with open(script, encoding="utf-8") as stream:
+        return [line.split()[3] for line in stream if line.endswith(' starting"\n')]
 
 
 # Shell lines a fake vivado uses to copy a run driver's markers into its -log,
@@ -148,7 +143,8 @@ def driver_sources(driver):
 FAKE_MARKERS = r"""
 if [ -n "$log" ] && [ -z "$FAKE_NO_MARKERS" ]; then
   : > "$log"
-  sed -n 's/^puts {\(DUTCHMAN: .*\)}$/\1/p' "$script" | while IFS= read -r line; do
+  sed -n 's/^puts "DUTCHMAN: [$]dutchman_run \(.*\)"$/\1/p' "$script" | while IFS= read -r event; do
+    line="DUTCHMAN: $DUTCHMAN_RUN_ID $event"
     printf '%s\n' "$line" >> "$log"
     case "$line" in *" $FAKE_STOP_AT starting") break ;; esac
   done

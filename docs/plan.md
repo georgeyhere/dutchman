@@ -1,5 +1,10 @@
 # Dutchman engineering roadmap
 
+The Phase 2 qualification below describes the earlier stage-script implementation.
+The current flow generates one `scripts/build.tcl`, launches `vivado` on `PATH`
+and checks external checkpoint contents in Vivado. Native qualification of
+this refactor is pending. See [Getting started](getting-started.md).
+
 [Usage model draft 3](usage-model.md) describes the target consumer interface.
 This roadmap records engineering constraints, phase exits and qualification
 evidence. Orca owns assignments, dependencies, worker reports and task status.
