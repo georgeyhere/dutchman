@@ -423,7 +423,7 @@ class ExampleScriptsTests(unittest.TestCase):
     """Exit gate: the two sample projects generate stable, readable scripts."""
 
     def test_examples_generate_stable_scripts(self):
-        for name in ("blinky", "ps_gpio"):
+        for name in ("blinky", "ps_gpio", "rtl_ip"):
             cfg = os.path.join(EXAMPLES, name, "dutchman.toml")
             if name == "ps_gpio" and not os.path.isdir(os.path.join(EXAMPLES, "deps", "vivado-boards")):
                 continue  # needs the Digilent board files checked out

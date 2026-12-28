@@ -126,15 +126,14 @@ configured, clears stale workspace IP folders (`<name>.srcs/sources_1/ip`,
 `<name>.gen/sources_1/ip` and `ip_staging`), then:
 
 1. runs `project.pre` hooks;
-2. adds RTL and constraints as Tcl lists (constraints in the order declared),
-   and stages a copy of each declared standalone `.xci`/`.xcix` under
-   `project/ip_staging/` before running `import_ip` so Vivado's locks and
-   generated files never touch the consumer's directories;
+2. adds RTL and processes standalone IP in manifest order. Vivado sources
+   each `.tcl` customization and imports staged copies of `.xci` and `.xcix`
+   files from `project/ip_staging/`. It then adds constraints in order.
 3. sources each block design script, then finds the `.bd` files it created,
    validates, saves and generates each one, and adds a top-level wrapper made
    by `make_wrapper`. An exported script that returns a nonzero integer stops
    the build. A script that creates no block design is an error;
-4. generates output products for imported standalone IP inside the workspace;
+4. generates output products for all declared standalone IP inside the workspace;
 5. sets the top module and runs `update_compile_order -fileset sources_1`,
    then runs `project.post` hooks;
 6. for block designs, writes `xsa/early.xsa` with

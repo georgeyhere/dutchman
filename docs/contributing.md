@@ -101,7 +101,7 @@ The suite needs no Xilinx tools:
 | `test_results.py` | Atomic state replacement and invalid state refusal |
 | `test_tcl.py` | Quoting, with a round trip through real `tclsh` when installed |
 | `test_generate.py` | Stage ranges, ordered Vivado commands, thread limits, hooks, determinism and reference Tcl |
-| `test_project_replay.py` | Standalone `.xci`/`.xcix` staging/import isolation and BD replay |
+| `test_project_replay.py` | Standalone IP script creation, `.xci`/`.xcix` import isolation and BD replay |
 | `test_runner.py` | Session execution with fake `vivado`, stage markers, timing summary, CLI and Make targets |
 | `test_tools.py` | Batch environment and timing report parsing |
 | `test_make_bootstrap.py`, `test_consumer_commands.py`, `test_example_makefile.py` | GNU Make bootstrap under spaces/apostrophes, consumer command contracts |
@@ -117,7 +117,7 @@ when `tclsh` isn't installed.
 log, touches the files named in `FAKE_TOUCH` and exits with `FAKE_RC`, so the
 success, failure and missing-output paths can all be tested.
 
-Some tests use the example projects. `make list` discovers both demos without
+Some tests use the example projects. `make list` discovers all three demos without
 requiring board files; `test_checked_in_reference_tcl_is_current` skips unless
 the Digilent board files are present in `examples/zybo_demo/deps/vivado-boards`.
 

@@ -123,6 +123,8 @@ proc create_project {args} {
             incr i
         }
     }
+    array unset ::ip_files
+    array set ::ip_files {}
     set ::proj_name [lindex $pos 0]
     set ::proj_dir [lindex $pos 1]
     set ::project_files {}
@@ -207,6 +209,26 @@ proc get_ipdefs {args} {
     return $matches
 }
 
+proc create_ip {args} {
+    record create_ip {*}$args
+    set name [lindex $args [expr {[lsearch -exact $args -module_name] + 1}]]
+    if {[info exists ::ip_files($name)]} { error "Duplicate IP module $name" }
+    set path [_real_file join $::proj_dir "$::proj_name.srcs" sources_1 ip $name "$name.xci"]
+    set dir [lsearch -exact $args -dir]
+    if {$dir >= 0} {
+        set path [_real_file join [lindex $args [expr {$dir + 1}]] $name "$name.xci"]
+    }
+    _write_text $path "create_ip $args"
+    set ::ip_files($name) $path
+    lappend ::project_files $path
+}
+
+proc get_ips {name} {
+    if {$name eq "-quiet"} { return [array names ::ip_files] }
+    if {[info exists ::ip_files($name)]} { return $name }
+    return {}
+}
+
 proc import_ip {args} {
     record import_ip {*}$args
     set files [lindex $args end]
@@ -263,6 +285,7 @@ proc import_ip {args} {
         puts $fh "ImportPath=[_real_file normalize $src]"
         close $fh
         lappend ::project_files $dst
+        set ::ip_files($stem) $dst
         lappend imported $dst
     }
     return $imported
@@ -415,6 +438,7 @@ proc fake_env {name default} {
 }
 proc current_design args { return design_1 }
 proc get_property {name obj} {
+    if {$name eq "IP_FILE"} { return $::ip_files($obj) }
     if {$::replay && [info exists ::props($name)]} {
         return $::props($name)
     }

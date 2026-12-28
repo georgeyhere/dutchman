@@ -24,6 +24,7 @@ import subprocess
 import tempfile
 import textwrap
 import unittest
+from pathlib import Path
 
 from helpers import cli
 from dutchman.shared.config import load_project
@@ -186,6 +187,91 @@ class ProjectReplayTests(_ReplayBase):
         if bds:
             lines.append("block_designs = [" + ", ".join(bds) + "]")
         return "\n".join(lines) + "\n"
+
+    def test_mixed_ip_generation_and_replay(self):
+        self.write("prj/demo/rtl/top.sv", "module top(); endmodule")
+        self.write("prj/demo/ip/existing.xci", "VLNV=xilinx.com:ip:clk_wiz:6.0")
+        self.write("prj/demo/ip/fifo.xcix", "VLNV=xilinx.com:ip:fifo_generator:13.2")
+        script = "ip/create clock [0].tcl"
+        create = "create_ip -name clk_wiz -module_name clock_0"
+        setting = "set_property CONFIG.CLKOUT1_REQUESTED_OUT_FREQ 100 [get_ips clock_0]"
+        source = Path(self.write("prj/demo/" + script, create + "\n" + setting))
+        cfg = self.write(
+            "prj/demo/dutchman.toml",
+            self._config(
+                ip=("ip/existing.xci", "ip/*.tcl", "ip/fifo.xcix"),
+                constraints=(),
+                top="top",
+            ),
+        )
+
+        before = snapshot_tree(self.root)
+        _, layout, _, rc, calls = self.run_project(cfg)
+        self.assertEqual(rc, 0, calls)
+        self.assertEqual(snapshot_tree(self.root), before)
+        names = [c[1] for c in calls if c[0] == "CALL"]
+        self.assertEqual(
+            [n for n in names if n in ("create_ip", "import_ip")],
+            ["import_ip", "create_ip", "import_ip"],
+        )
+        targets = [c[-1] for c in calls if c[1] == "generate_target"]
+        self.assertEqual(
+            [Path(path).name for path in targets], ["existing.xci", "clock_0.xci", "fifo.xcix"]
+        )
+        self.assertTrue(all(Path(path).is_relative_to(layout.root) for path in targets))
+        self.assertNotIn("write_hw_platform", names)
+        self.assertNotIn("make_wrapper", names)
+        self.assertIn(
+            ["CALL", "set_property", "CONFIG.CLKOUT1_REQUESTED_OUT_FREQ", "100", "clock_0"], calls
+        )
+
+        # Rebuilding the same project replaces any stale workspace IP and reruns the script.
+        Path(targets[1]).write_text("stale")
+        source.write_text(create + "\n" + setting.replace("100", "50"))
+        _, _, _, rc, calls = self.run_project(cfg)
+        self.assertEqual(rc, 0, calls)
+        self.assertIn(
+            ["CALL", "set_property", "CONFIG.CLKOUT1_REQUESTED_OUT_FREQ", "50", "clock_0"], calls
+        )
+        self.assertNotIn("stale", Path(targets[1]).read_text())
+
+    def test_invalid_ip_scripts_stop_before_output_generation(self):
+        create = "create_ip -name clk_wiz -module_name clock_0"
+        self.write("prj/demo/ip/first.tcl", create)
+        cfg = self.write(
+            "prj/demo/dutchman.toml",
+            self._config(
+                ip=("ip/first.tcl", "ip/second.tcl"),
+                rtl=(),
+                constraints=(),
+                top="top",
+            ),
+        )
+        for script, reason in (
+            ("set frequency 100", "found 0"),
+            (create, "Duplicate IP module"),
+            ("error {bad frequency}", "bad frequency"),
+            (f"create_ip -name clk_wiz -module_name other -dir {{{self.build_root}}}", "Omit -dir"),
+            (
+                create.replace("clock_0", "clock_1") + "\n" + create.replace("clock_0", "clock_2"),
+                "found 2",
+            ),
+        ):
+            with self.subTest(reason=reason):
+                self.write("prj/demo/ip/second.tcl", script)
+                _, _, _, rc, calls = self.run_project(cfg)
+                self.assertNotEqual(rc, 0)
+                self.assertIn("second.tcl", calls[-1][1])
+                self.assertIn(reason, calls[-1][1])
+                self.assertNotIn("generate_target", [c[1] for c in calls])
+
+    def test_rtl_ip_demo_creates_all_three_cores_without_block_design(self):
+        cfg = os.path.join(EXAMPLES, "rtl_ip", "dutchman.toml")
+        _, _, _, rc, calls = self.run_project(cfg)
+        self.assertEqual(rc, 0, calls)
+        targets = [Path(c[-1]).stem for c in calls if c[1] == "generate_target"]
+        self.assertEqual(targets, ["clk_wiz_0", "clk_wiz_1", "axi_gpio_0"])
+        self.assertFalse({"write_hw_platform", "make_wrapper", "import_ip"} & {c[1] for c in calls})
 
     def test_ordered_repo_setup_ip_import_bd_and_outputs(self):
         os.makedirs(os.path.join(self.root, "prj/demo/boards"))

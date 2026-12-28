@@ -70,6 +70,29 @@ set ::dutchman::cfg(bitstream,bitstream) <repo>/examples/zybo_demo/build/blinky/
 # Standalone IP            #
 #--------------------------#
 
+proc ::dutchman::create_project_ip {script} {
+    variable cfg
+    set before [get_ips -quiet]
+    if {[catch {uplevel #0 [list source $script]} result]} {
+        error "Failed to create standalone IP from $script: $result"
+    }
+
+    set created {}
+    foreach ip [get_ips -quiet] {
+        if {$ip ni $before} { lappend created $ip }
+    }
+    if {[llength $created] != 1} {
+        error "Expected one new IP from $script, found [llength $created]. Use a unique module name."
+    }
+    # Only generate products for IP in the project tree cleared on replay.
+    set path [get_property IP_FILE [lindex $created 0]]
+    set root [file normalize [lindex $cfg(ip_dirs) 0]]
+    if {[string first "$root/" [file normalize $path]] != 0} {
+        error "IP from $script must use the project IP directory. Omit -dir from create_ip."
+    }
+    return $path
+}
+
 proc ::dutchman::import_project_ip {src folder repos} {
     # Vivado creates .Xil beside its input. Keep that lock and the imported
     # products in the workspace, even when two sources share a filename.
@@ -91,7 +114,7 @@ proc ::dutchman::generate_ip {files} {
     foreach path $files {
         set ip [get_files [list $path]]
         if {![llength $ip]} {
-            error "Imported standalone IP not found in project: $path"
+            error "Standalone IP not found in project: $path"
         }
         generate_target all $ip
     }
@@ -158,11 +181,15 @@ proc ::dutchman::create_vivado_project {} {
         add_files -norecurse -fileset sources_1 $cfg(rtl)
     }
 
-    set imported {}
+    set ip_files {}
     set index 0
     foreach src $cfg(ip) {
-        set folder [file join $cfg(staging) [incr index]]
-        lappend imported {*}[import_project_ip $src $folder $cfg(ip_repos)]
+        if {[string tolower [file extension $src]] eq ".tcl"} {
+            lappend ip_files [create_project_ip $src]
+        } else {
+            set folder [file join $cfg(staging) [incr index]]
+            lappend ip_files {*}[import_project_ip $src $folder $cfg(ip_repos)]
+        }
     }
     if {[llength $cfg(constraints)]} {
         add_files -norecurse -fileset constrs_1 $cfg(constraints)
@@ -170,7 +197,7 @@ proc ::dutchman::create_vivado_project {} {
     foreach {script format} $cfg(designs) {
         create_block_design $script $format $cfg(ip_repos)
     }
-    generate_ip $imported
+    generate_ip $ip_files
 
     set_property top $cfg(top) [current_fileset]
     update_compile_order -fileset sources_1

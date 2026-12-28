@@ -1,0 +1,21 @@
+name = "rtl_ip"
+description = "Zybo Z7-20: two Clocking Wizards and AXI GPIO instantiated in RTL"
+
+[tools]
+vivado = "2026.2"
+
+[device]
+part = "xc7z020clg400-1"
+
+[sources]
+top = "top"
+rtl = ["rtl/*.sv"]
+ip = [
+    "ip/clk_wiz_0.tcl",
+    "ip/clk_wiz_1.tcl",
+    "ip/axi_gpio_0.tcl",
+]
+constraints = ["constr/top.xdc", "../common/constr/zybo_leds.xdc"]
+
+[build]
+jobs = 3

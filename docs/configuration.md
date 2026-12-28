@@ -46,12 +46,41 @@ Each folder must exist.
 | `top` | string, required | Top module name |
 | `rtl` | list of files or globs | `.v .sv .vh .svh .vhd .vhdl` |
 | `constraints` | list of files or globs | `.xdc .tcl`, added in the order listed |
-| `ip` | list of files or globs | `.xci .xcix` (copied into the build workspace before `import_ip`; consumer files stay read-only) |
+| `ip` | list of files or globs | `.tcl` scripts and `.xci .xcix` customizations, processed in order |
 | `block_designs` | list | Each item is a path, or `{ script = "…", format = "exported" \| "authored" }` |
 
 At least one of `rtl`, `ip` or `block_designs` is needed. Globs expand relative
 to the manifest's folder, so glob metacharacters such as `[...]` in the project
 directory path do not interfere with pattern matching.
+
+### Standalone IP
+
+```toml
+[sources]
+top = "top"
+rtl = ["rtl/*.sv"]
+ip = ["ip/clock.tcl", "ip/fifo.xci", "ip/other.xcix"]
+```
+
+Dutchman copies `.xci` and `.xcix` files into the workspace before
+`import_ip`. Each `.tcl` file is a trusted consumer script sourced at global
+scope in the open project. Create exactly one IP with a unique module name
+and configure it there. For example, `ip/clock.tcl` might contain the following.
+
+```tcl
+create_ip -name clk_wiz -vendor xilinx.com -library ip -module_name clock_0
+set_property CONFIG.PRIM_IN_FREQ 125.000 [get_ips clock_0]
+```
+
+Use the default project IP location. Omit `-dir` and leave output generation
+to Dutchman. The template checks the new IP and its path after the script
+returns. Scripts can execute arbitrary Tcl, so review them before building.
+Instantiate `clock_0` directly from RTL. An IP script needs no block design.
+
+After changing a customization, include the project stage in the next build
+with `make build START=project`. A later start reuses existing inputs.
+
+### Block designs
 
 Block design `format`:
 

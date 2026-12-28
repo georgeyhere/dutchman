@@ -111,7 +111,7 @@ class VivadoPaths:
 
 
 def project_ip_dirs(project_dir: str, project_name: str) -> tuple[str, ...]:
-    """Workspace folders holding imported standalone IP copies and products."""
+    """Workspace folders holding standalone IP sources and products."""
     # Vivado 2020.2+ splits imported IP sources (.srcs) from generated output
     # products (.gen); clear both so changed consumer IPs re-import cleanly.
     return (
