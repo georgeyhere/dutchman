@@ -1,7 +1,7 @@
 # Testing a new Vivado release
 
 Source the release in your shell and confirm the selection with
-`vivado -version`. Review changes to the commands in `vivado/ops.py`.
+`vivado -version`. Review changes to the commands in `vivado/template.tcl`.
 Install the board files described in {doc}`example`.
 
 Use a separate root for each comparison. For example, run both demos with

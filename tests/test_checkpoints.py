@@ -15,6 +15,7 @@ from dutchman.shared.errors import ConfigError, DutchmanError
 from dutchman.vivado.generate import generate
 from dutchman.vivado.paths import VivadoPaths
 from dutchman.arguments import parse_command
+from dutchman.shared.tcl import quote
 from helpers import MINIMAL, REPO, TempConsumer, script_stages, fake_dcp
 from test_requests import RequestCase
 
@@ -170,11 +171,10 @@ class DcpInputTests(RequestCase):
         self.assertEqual(len(self.vivado_calls()), 1)
         self.assertEqual(script_stages(self.vivado_calls()[0]), ["place"])
         text = Path(script).read_text()
-        self.assertIn(f"open_checkpoint {{{opt}}}" if " " in opt else f"open_checkpoint {opt}",
-                      text)
+        self.assertIn(f"set ::dutchman::cfg(place,input) {quote(opt)}", text)
         self.assertIn("get_property PART [current_design]", text)
         self.assertNotIn("dutchman_chain", text)
-        # The DCP= run writes only scripts/dcp/place.tcl, leaving standalone scripts untouched.
+        # The DCP run uses the same single script as a local build.
         self.assertFalse(Path(explore, "alpha", "scripts", "place.tcl").exists())
         self.assertEqual({str(p): p.read_bytes() for p in Path(baseline).rglob("*")
                           if p.is_file()}, snapshot)

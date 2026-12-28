@@ -5,7 +5,7 @@
 # Usage: tclsh fake_vivado.tcl <script> <bd_result> [<follow prefix>]
 #
 # In default mode (used by test_generate.py), a sourced file under
-# <follow prefix> is really run (hw.tcl's stage scripts); any other sourced
+# <follow prefix> is really run in the caller's scope. Any other sourced
 # file (hooks, BD scripts) is only recorded and returns <bd_result>.
 #
 # When FAKE_VIVADO_REPLAY=1 is set in the environment, project-stage commands
@@ -466,11 +466,11 @@ proc source {args} {
     set path [lindex $args end]
     if {$::replay} {
         record source {*}$args
-        return [uplevel #0 [list _real_source $path]]
+        return [uplevel 1 [list _real_source $path]]
     }
     if {$::follow ne "" && [string first $::follow $path] == 0} {
         record source {*}$args
-        return [uplevel #0 [list _real_source $path]]
+        return [uplevel 1 [list _real_source $path]]
     }
     record source $path
     return $::bd_result

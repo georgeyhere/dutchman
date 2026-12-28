@@ -5,7 +5,7 @@ from pathlib import Path
 
 from helpers import cli
 from dutchman.shared.errors import DutchmanError
-from helpers import fake_dcp
+from helpers import fake_dcp, script_stages
 from test_build import BuildCase
 from test_requests import before_lock
 
@@ -67,11 +67,10 @@ class RecipeTests(BuildCase):
         folder = Path(self.build("alpha"), "scripts")
         self.assertEqual([file.name for file in folder.glob("*.tcl")], ["build.tcl"])
         script = (folder / "build.tcl").read_text()
-        self.assertEqual(script.count("\nopen_checkpoint "), 1)
+        self.assertEqual(script_stages(folder / "build.tcl"), ["place", "route"])
         self.assertIn("opt/opt.dcp", script)
-        self.assertLess(script.index("place_design"), script.index("route_design"))
-        self.assertNotIn("write_bitstream", script)
-        self.assertNotIn("launch_runs", script)
+        self.assertIn("set ::dutchman::cfg(place,input)", script)
+        self.assertNotIn("set ::dutchman::cfg(route,input)", script)
 
     def test_generate_then_build_uses_one_script_and_one_process(self):
         self.run_ok("generate", "STOP=synth")

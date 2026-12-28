@@ -124,15 +124,15 @@ list of problems, one per line.
 
 | Module | Responsibility |
 | --- | --- |
-| `generate.py` | Resolve the range, select the first input and assemble the Tcl in execution order. |
-| `ops.py` | Render Vivado commands, including IP staging, block designs, hooks, checkpoint guards and reports. |
+| `generate.py` | Resolve the range, select inputs and populate the Tcl template. |
+| `template.tcl` | Execute the selected Vivado stages, including IP staging, block designs, hooks, checkpoint guards and reports. |
 | `paths.py` | Name the workspace files and enumerate required products per stage. |
 | `run.py` | Invoke Vivado, verify markers and products, update active results and check local predecessors. |
 | `reports.py` | Parse setup and hold slack from the timing summary. |
 
-Only `generate.py` and `ops.py` produce Tcl. Use `quote()`, `tcl_list()` and
-`quote_message()` from `shared/tcl.py` for configuration values. See
-{doc}`customizing-tcl` for an example.
+`generate.py` serializes configuration values with `quote()` and `tcl_list()`
+from `shared/tcl.py`. The generated script includes the complete template.
+See {doc}`customizing-tcl` for an example.
 
 ## `vitis/`
 

@@ -69,12 +69,12 @@ Run the tool-free suite below after changes.
    gets type checking and unknown-key detection for free. If the table passes
    an explicit list to `finish()`, add the key there.
 2. Add the field to the right dataclass.
-3. Use it in the matching operation in `vivado/ops.py`, always through `quote()` or
-   `tcl_list()`.
+3. Add the value to the configuration in `vivado/generate.py`. Read it from
+   `cfg` in `vivado/template.tcl`.
 4. Add tests: one for a valid value, one for an invalid one.
 5. Document it in {doc}`configuration`.
 
-## Adding or changing a stage template
+## Changing the Vivado template
 
 Keep the script readable top to bottom: the Vivado commands written out, a
 short comment where the reason isn't obvious, and hook points marked even when
@@ -100,10 +100,10 @@ The suite needs no Xilinx tools:
 | `test_checkpoints.py` | `DCP=` validation, offline metadata, native guards and TOCTOU rechecks |
 | `test_results.py` | Atomic state replacement and invalid state refusal |
 | `test_tcl.py` | Quoting, with a round trip through real `tclsh` when installed |
-| `test_generate.py` | Script content, ordering, determinism, hooks, `fake_vivado.tcl`, reference Tcl |
+| `test_generate.py` | Stage ranges, ordered Vivado commands, thread limits, hooks, determinism and reference Tcl |
 | `test_project_replay.py` | Standalone `.xci`/`.xcix` staging/import isolation and BD replay |
 | `test_runner.py` | Session execution with fake `vivado`, stage markers, timing summary, CLI and Make targets |
-| `test_tools.py` | Batch environment, thread limits and timing report parsing |
+| `test_tools.py` | Batch environment and timing report parsing |
 | `test_make_bootstrap.py`, `test_consumer_commands.py`, `test_example_makefile.py` | GNU Make bootstrap under spaces/apostrophes, consumer command contracts |
 | `test_no_bytecode.py` | Preview runs write no `__pycache__` beside Dutchman sources |
 

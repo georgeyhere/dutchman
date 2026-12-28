@@ -17,8 +17,8 @@ hooks.post = ["timing/report_clocks.tcl", "timing/check_placement.tcl"]
 ```
 
 - Paths are relative to `dutchman.toml`, may use globs, and must end in `.tcl`.
-- Dutchman emits one `source <path>` line per file, in the order listed, inside
-  the relevant stage of the generated script.
+- The generated Tcl sources hooks in the order listed at global scope.
+  Hook variables and procedures remain available to later hooks.
 - Hooks run in the same Vivado process as the stage, so they see the live
   project or design already open in memory.
 - Any Tcl error raised by a hook stops the stage immediately and marks that

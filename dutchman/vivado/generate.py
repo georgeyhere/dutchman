@@ -1,15 +1,15 @@
-"""Select a hardware range and render one linear Vivado batch script."""
+"""Select a hardware range and render one standalone Vivado Tcl template."""
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..shared.config import Project
 from ..shared.errors import DutchmanError
 from ..shared.files import hard_link_into
-from ..shared.tcl import quote
-from . import ops
-from .paths import VivadoPaths, required_products
+from ..shared.tcl import quote, tcl_list
+from .paths import VivadoPaths, project_ip_dirs, required_products, standalone_ip_staging_dir
 
 if TYPE_CHECKING:
     from ..arguments import Arguments
@@ -112,158 +112,77 @@ def resolve_input(paths: VivadoPaths, stage: str) -> str:
     return paths.checkpoint(previous_stage(paths.project, stage))
 
 
-"""
-Generate a Vivado build recipe for the specified stages.
-Args:
-    paths (VivadoPaths): The Vivado project paths.
-    stages (tuple[str, ...]): The Vivado stages to generate.
-    dcp (str | None, optional): The input DCP file for re-entrant builds. Defaults to None.
-Returns:
-    Recipe: The generated Vivado build recipe.
-"""
 def generate(paths: VivadoPaths, stages: tuple[str, ...], dcp: str | None = None) -> Recipe:
+    """Render a standalone script and declare the products expected from each stage."""
     project = paths.project
     if not stages:
         raise DutchmanError("Select at least one Vivado stage.")
     if dcp:
         check_input(dcp, paths, stages[0])
 
-    # Start with the Vivado TCL script Dutchman header.
-    tcl = [
-        "# Dutchman Vivado build",
-        "set dutchman_run manual",
-        "if {[info exists ::env(DUTCHMAN_RUN_ID)]} {set dutchman_run $::env(DUTCHMAN_RUN_ID)}",
-    ]
+    #--------------------------#
+    # Project Configuration    #
+    #--------------------------#
 
-    # Common Vivado config.
-    tcl += ops.set_threads(project.jobs)
-    if stages[0] in ("project", "synth") and project.board_repos:
-        tcl += ops.set_board_repos(project.board_repos)
+    config = dict(stages=stages, part=project.part, jobs=project.jobs)
+    if stages[0] in ("project", "synth"):
+        config["board_repos"] = project.board_repos
 
+    if "project" in stages:
+        config.update(
+            name=project.name,
+            project_dir=paths.project_dir,
+            board_part=project.board_part or "",
+            top=project.top,
+            ip_repos=project.ip_repos,
+            ip_dirs=project_ip_dirs(paths.project_dir, project.name),
+            staging=standalone_ip_staging_dir(paths.project_dir),
+            rtl=project.rtl,
+            ip=project.ip,
+            constraints=project.constraints,
+            designs=tuple(
+                value for bd in project.block_designs for value in (bd.script, bd.format)
+            ),
+        )
 
-    # Generate TCL for each requested stage.
+    #--------------------------#
+    # Selected Stages          #
+    #--------------------------#
+
     products = []
-    for index, stage in enumerate(stages):
+    for stage in stages:
         step = project.step(stage)
-        first = index == 0
+        source = dcp if stage == stages[0] and dcp else resolve_input(paths, stage)
+        outputs = dict(required_products(paths, stage))
+        products.append(Stage(stage, (source,), tuple(outputs.values())))
 
-        # Check if we're generating for a re-entrant build (starting from a DCP)
-        if first and dcp:
-            source = dcp
-        else:
-            source = resolve_input(paths, stage)
-
-
-        # Determine the required output products for this stage
-        outputs = tuple(path for _, path in required_products(paths, stage))
-        products.append(Stage(stage, (source,), outputs))
-
-        # TCL marker for start of stage block
-        tcl += ["", f"# {stage}", f'puts "DUTCHMAN: $dutchman_run {stage} starting"']
-
-        #--------------------------#
-        # Vivado Project Setup     #
-        #--------------------------#
+        config[f"{stage},pre"] = step.hooks.pre
+        config[f"{stage},post"] = step.hooks.post
         if stage == "project":
+            if "early_xsa" in outputs:
+                config["early_xsa"] = outputs["early_xsa"]
+            continue
 
-            # Project creation
-            tcl += ops.create_project(project, paths.project_dir)
-            if project.board_part:
-                tcl += ops.set_board_part(project.board_part)
+        if stage == stages[0] or stage == "opt":
+            config[f"{stage},input"] = source
+        if stage == "synth":
+            config["synth_args"] = tuple(value for pair in step.args for value in pair)
+        elif stage != "bitstream":
+            config[f"{stage},directive"] = step.directive or ""
 
-            # IP repositories
-            if project.ip_repos:
-                tcl += ops.set_ip_repos(project.ip_repos)
-            staging = ops.standalone_ip_staging_dir(paths.project_dir)
-            tcl += ops.clear_ip(ops.project_ip_dirs(paths.project_dir, project.name), staging)
+        config[f"{stage},dir"] = paths.stage_dir(stage)
+        for kind, path in outputs.items():
+            config[f"{stage},{kind}"] = path
 
-            # Project-specific pre-setup hooks here!
-            tcl += ops.source_tcl(step.hooks.pre)
+    #--------------------------#
+    # Generate Tcl             #
+    #--------------------------#
 
-            # Add source files, IP, and constraints to the project
-            if project.rtl:
-                tcl += ops.add_files(project.rtl, "sources_1")
-            if project.ip:
-                tcl += ops.import_ip(project.ip, project.ip_repos, staging)
-            if project.constraints:
-                tcl += ops.add_files(project.constraints, "constrs_1")
+    lines = []
+    for key, value in config.items():
+        word = tcl_list(value) if isinstance(value, tuple) else quote(value)
+        lines.append(f"set ::dutchman::cfg({key}) {word}")
 
-            # Block design recreation + IP generation
-            for bd in project.block_designs:
-                tcl += ops.create_block_design(bd, project.ip_repos)
-            if project.ip:
-                tcl += ops.generate_ip()
-
-
-            tcl += ops.set_top(project.top)
-            tcl += ops.update_compile_order()
-
-            # Project-specific post-setup hooks here!
-            tcl += ops.source_tcl(step.hooks.post)
-
-            # If specified, support writing pre-synth XSA
-            if project.block_designs:
-                tcl += ops.write_xsa(paths.early_xsa)
-
-            # ... and drop out if no synthesis / implementation requested
-            if "synth" not in stages:
-                tcl += ops.close_project()
-
-        #--------------------------------#
-        # Vivado Implementation Flow     #
-        #--------------------------------#
-        else:
-
-            # Write the TCL commands for the current stage setup
-            if stage == "synth":
-                if first:
-                    tcl += ops.open_project(source)
-
-                # Pre-synthesis setup
-                tcl += ops.update_compile_order()
-                tcl += ops.configure_synth(step.args)
-
-            elif first or stage == "opt":
-                tcl += ops.open_dcp(source)
-
-                if first:
-                    state = {"phys_opt": "placed", "route": "placed", "bitstream": "routed"}.get(
-                        stage, "unplaced"
-                    )
-                    tcl += ops.checkpoint_guard(project.part, state)
-
-            # Run pre-stage hooks
-            tcl += ops.source_tcl(step.hooks.pre)
-
-            # Create the stage directory if it doesn't exist
-            tcl.append(f"file mkdir {quote(paths.stage_dir(stage))}")
-
-            if stage == "synth":
-                tcl += ops.run_synth(project.jobs)
-            elif stage == "bitstream":
-                tcl += ops.write_bitstream(paths.bitstream)
-                if project.block_designs:
-                    tcl += ops.write_xsa(paths.final_xsa, include_bit=True)
-            elif stage == "opt":
-                tcl += ops.run_opt(step.directive)
-            elif stage == "place":
-                tcl += ops.run_place(step.directive)
-            elif stage == "phys_opt":
-                tcl += ops.run_phys_opt(step.directive)
-            elif stage == "route":
-                tcl += ops.run_route(step.directive)
-
-            # Run post-stage hooks
-            tcl += ops.source_tcl(step.hooks.post)
-
-            # Save the checkpoint and reports for this stage
-            if stage != "bitstream":
-                tcl += ops.write_dcp(paths.checkpoint(stage))
-                tcl += ops.write_reports(paths, stage)
-            if stage == "synth":
-                tcl += ops.close_project()
-
-        # TCL marker for end of stage block
-        tcl.append(f'puts "DUTCHMAN: $dutchman_run {stage} complete"')
-
-    return Recipe(paths.script, "\n".join(tcl) + "\n", tuple(products), dcp)
+    template = Path(__file__).with_name("template.tcl").read_text(encoding="utf-8")
+    text = template.replace("# @CONFIG@", "\n".join(lines))
+    return Recipe(paths.script, text, tuple(products), dcp)

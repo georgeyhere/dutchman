@@ -129,9 +129,9 @@ What each part does:
   `../common/constr/zybo_leds.xdc` is the shared file with the four LED pins.
   Paths may leave the project folder, which is how projects share files.
 - **`[synth]`** keys become synthesis run properties. `flatten_hierarchy =
-  "rebuilt"` turns into
-  `set_property STEPS.SYNTH_DESIGN.ARGS.FLATTEN_HIERARCHY rebuilt $run` in
-  `synth.tcl`.
+  "rebuilt"` adds `FLATTEN_HIERARCHY rebuilt` to `cfg(synth_args)` in
+  `scripts/build.tcl`. The template applies that property to `synth_1`
+  before the synthesis hooks run.
 - **`[place]`** sets a directive and one pre hook. The hook,
   `timing/report_before_place.tcl`, is `source`d inside the placement section just
   before `place_design`, so it sees the opt checkpoint and prints the number

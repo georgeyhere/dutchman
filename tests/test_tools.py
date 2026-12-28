@@ -1,13 +1,8 @@
 import os
 import unittest
-from dataclasses import replace
 
 from helpers import TempConsumer
 
-from dutchman.shared.config import load_project
-from dutchman.vivado.generate import generate
-
-from dutchman.vivado.paths import VivadoPaths
 from dutchman.vivado.reports import parse_timing_summary
 from dutchman.vivado.run import child_environment
 
@@ -16,15 +11,6 @@ class ToolTests(TempConsumer):
     def test_child_environment_drops_display(self):
         env = child_environment({"DISPLAY": ":0", "A": "b"})
         self.assertEqual(env, {"A": "b"})
-
-    def test_max_threads_clamped(self):
-        project = load_project(self.project())
-        for jobs, expected in [(1, 1), (16, 8)]:
-            paths = VivadoPaths(self.root, replace(project, jobs=jobs))
-            self.assertIn(
-                f"set_param general.maxThreads {expected}\n", generate(paths, ("project",)).text
-            )
-
 
     def test_parse_timing_summary_uses_dash_row_columns(self):
         report = (
