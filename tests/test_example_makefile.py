@@ -85,7 +85,7 @@ class ExampleMakefileSpaceTests(unittest.TestCase):
         # need one, and a command that tried would fail to resolve a tool.
         environ.pop("XILINX_VIVADO", None)
         environ.pop("XILINX_VITIS", None)
-        environ.update({"DUTCHMAN_PYTHON": self.recorder, "DUTCHMAN_ARGV_LOG": self.argv_log})
+        environ.update({"PYTHON": self.recorder, "DUTCHMAN_ARGV_LOG": self.argv_log})
         return subprocess.run(
             ["make", "--no-print-directory", *args],
             cwd=cwd,

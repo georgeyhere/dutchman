@@ -37,14 +37,14 @@ class ColdPreviewTests(unittest.TestCase):
         Path(prj, "dutchman.toml").write_text(MINIMAL)
         mk = os.path.join(self.dutchman, "dutchman.mk").replace(" ", "\\ ")
         Path(self.consumer, "Makefile").write_text(
-            f"DUTCHMAN_PROJECTS := prj/*\ninclude {mk}\n")
+            f"PROJECTS := prj/*\ninclude {mk}\n")
         vivado = os.path.join(self.tmp, "bin", "vivado")
         os.makedirs(os.path.dirname(vivado))
         Path(vivado).write_text("#!/bin/sh\ntouch \"$0.called\"\nexit 0\n")
         os.chmod(vivado, 0o755)
         self.env = {k: v for k, v in os.environ.items()
                     if k not in ("PYTHONDONTWRITEBYTECODE", "PYTHONPYCACHEPREFIX")}
-        self.env.update({"XILINX_VIVADO": vendor_root(vivado), "DUTCHMAN_PYTHON": sys.executable})
+        self.env.update({"XILINX_VIVADO": vendor_root(vivado), "PYTHON": sys.executable})
 
     def snapshot(self):
         tree = {}

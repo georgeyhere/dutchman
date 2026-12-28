@@ -59,7 +59,7 @@ Dutchman reports timing and sets no threshold on it.
 
 Each build root keeps **one active result per stage** per project. A second
 set of results (for example another placement directive) needs a second build
-root, `DUTCHMAN_BUILD_DIR=<dir>`. `ATTEMPT=` and attempt folders no longer
+root, `BUILD_DIR=<dir>`. `ATTEMPT=` and attempt folders no longer
 exist.
 
 ```text

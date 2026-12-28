@@ -28,7 +28,7 @@ OBSOLETE = {
         "active result per stage, so an attempt name can no longer select or clean a "
         "subset of a build. Remove ATTEMPT= from the command line, the environment and "
         "any Makefile. To keep a second set of results, use a separate build root, for "
-        "example DUTCHMAN_BUILD_DIR=build/<name>; to start from a legacy checkpoint, "
+        "example BUILD_DIR=build/<name>; to start from a legacy checkpoint, "
         "supply it explicitly with DCP=<file> on a single stage. Phase 1 build folders "
         "are not adopted: start with a fresh build root."
     ),
@@ -61,7 +61,7 @@ class Arguments:
         """A shell-safe make command for target with this command's selection."""
         parts = ["make", target, f"PROJECT={project}"]
         if self.build_root_given:
-            parts.append(f"DUTCHMAN_BUILD_DIR={self.build_root}")
+            parts.append(f"BUILD_DIR={self.build_root}")
         return " ".join(shlex.quote(p) for p in parts)
 
 
@@ -163,8 +163,8 @@ def parse_command(
     if not os.path.isdir(caller_dir):
         raise DutchmanError(
             f"Caller folder {caller_dir} does not exist; relative DCP=, XSA= "
-            "and DUTCHMAN_BUILD_DIR cannot be resolved. Use absolute paths, "
-            "or set DUTCHMAN_CALLER_DIR."
+            "and BUILD_DIR cannot be resolved. Use absolute paths, "
+            "or set CALLER_DIR."
         )
     build_root = resolve_path(caller_dir, build_dir) if build_dir else os.path.join(root, "build")
     dcp = xsa = None

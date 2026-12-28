@@ -96,7 +96,7 @@ In `dutchman/<tool>/paths.py`:
 2. Keep tool-specific behavior inside the adapter.
 3. Dispatch from `prepare_build()` and `execute_build()` in `dutchman/build.py`.
    Revalidate the prepared build under the lock.
-4. **`dutchman.mk`:** add the Make target to `DUTCHMAN_TARGETS` **only when
+4. **`dutchman.mk`:** add the Make target to `dutchman_targets` **only when
    the backend is implemented**. Do not add placeholder targets ahead of time,
    because they would override existing recipes in consumer Makefiles.
 

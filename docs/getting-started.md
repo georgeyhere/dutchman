@@ -21,7 +21,7 @@ For builds from the consumer root or via `make -C <consumer>`, use this
 
 ```make
 include dutchman/dutchman.mk
-DUTCHMAN_PROJECTS := prj/*
+PROJECTS := prj/*
 ```
 
 If you also invoke `make -f <consumer>/Makefile` from another directory,
@@ -36,13 +36,13 @@ folder without an error.
 
 ```make
 include $(subst |,\ ,$(dir $(patsubst |%,%,$(subst $() ,|,$(MAKEFILE_LIST)))))dutchman/dutchman.mk
-DUTCHMAN_PROJECTS := prj/*
+PROJECTS := prj/*
 ```
 
-`DUTCHMAN_PROJECTS` is a space-separated list of folders or globs that are
-searched for `dutchman.toml` files. It defaults to `.`. `DUTCHMAN_ROOT`, the
+`PROJECTS` is a space-separated list of folders or globs that are
+searched for `dutchman.toml` files. It defaults to `.`. `ROOT`, the
 consumer root, defaults to the folder of that Makefile. A Makefile that is
-itself included by another one sets `DUTCHMAN_ROOT` and includes
+itself included by another one sets `ROOT` and includes
 `dutchman.mk` by a path its includer can resolve. The shipped example uses
 the second form.
 
@@ -50,7 +50,7 @@ the second form.
 entry and the top-level Makefile by testing which text names an existing file.
 If an unrelated file makes that ambiguous, for example one whose name spans
 two entries, Make stops with a `dutchman.mk:` error naming the candidates.
-Set `DUTCHMAN_ROOT` to the consumer root, or include `dutchman.mk` by a path
+Set `ROOT` to the consumer root, or include `dutchman.mk` by a path
 that names only one of them. Native Make runs from space-containing paths are not yet qualified
 on Vivado (see {doc}`roadmap`).
 
@@ -102,9 +102,9 @@ Repeat any nondefault project and build root on both commands. A preview
 with `DRYRUN=1` leaves the recipe untouched.
 
 ```sh
-make clean DUTCHMAN_BUILD_DIR=trial
-make build DUTCHMAN_BUILD_DIR=trial STOP=place
-make build DUTCHMAN_BUILD_DIR=other START=route STOP=bit DCP=/data/place.dcp
+make clean BUILD_DIR=trial
+make build BUILD_DIR=trial STOP=place
+make build BUILD_DIR=other START=route STOP=bit DCP=/data/place.dcp
 ```
 
 Clean removes the recipe and local results for the selected project in that root.
@@ -119,7 +119,7 @@ available for compatibility and leave the saved selection alone.
 
 | Target | Does |
 | --- | --- |
-| `make list` | Lists the projects found under `DUTCHMAN_PROJECTS`, and any malformed manifests |
+| `make list` | Lists the projects found under `PROJECTS`, and any malformed manifests |
 | `make generate` | Saves a recipe and writes one build.tcl without Vivado |
 | `make build` | Generates and runs a new recipe or repeats the saved one |
 | `make help` | Lists the targets, the flags each one accepts and example commands |
@@ -134,20 +134,20 @@ The following variables are available on the command line.
 | Variable | Meaning |
 | --- | --- |
 | `PROJECT=<name>` or `PROJECT=all` | Which projects to act on. With one project, no name is needed. |
-| `DUTCHMAN_DEFAULT_PROJECT=<name>` | Project used when `PROJECT` is empty and there are several |
-| `DUTCHMAN_BUILD_DIR=<dir>` | Build root (default `<consumer root>/build`). Use a second root to keep a second set of results |
+| `DEFAULT_PROJECT=<name>` | Project used when `PROJECT` is empty and there are several |
+| `BUILD_DIR=<dir>` | Build root (default `<consumer root>/build`). Use a second root to keep a second set of results |
 | `START`, `STOP` | First and last stage, inclusive |
 | `DCP=<file>` | Start one stage (`opt`, `place`, `phys_opt`, `route` or `bit`) of one project from an explicit checkpoint. See {doc}`stages` |
 | `XSA=<file>` | Hardware platform for the later `sw` target. Parsed and path-checked now; `sw` is not built yet |
 | `DRYRUN=1` | Preview the command. Python resolves and validates it, shows the stages or file changes and writes, locks and launches nothing. A blocked preview exits nonzero |
-| `DUTCHMAN_CALLER_DIR=<dir>` | Folder that relative `DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR` resolve from (default: make's working folder) |
-| `DUTCHMAN_PYTHON=<python>` | Python to use (default: the first of `python3.12`, `python3.11`, `python3`) |
+| `CALLER_DIR=<dir>` | Folder that relative `DCP=`, `XSA=` and `BUILD_DIR` resolve from (default: make's working folder) |
+| `PYTHON=<python>` | Python to use (default: the first of `python3.12`, `python3.11`, `python3`) |
 
 `ATTEMPT=` is obsolete. It is refused, even when empty or set in the
 environment, with migration guidance: each build root keeps one active result
-per stage, so use `DUTCHMAN_BUILD_DIR=build/<name>` for a second set.
+per stage, so use `BUILD_DIR=build/<name>` for a second set.
 
-Relative `DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR` paths resolve from make's
+Relative `DCP=`, `XSA=` and `BUILD_DIR` paths resolve from make's
 working folder: where you ran make, or the `-C` folder with `make -C`. Dutchman
 never uses an inherited `PWD`. Absolute paths always work.
 

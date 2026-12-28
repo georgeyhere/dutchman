@@ -28,15 +28,15 @@ examples/zybo_demo/
     dutchman.toml
     bd/system.tcl
   build/                         created by Dutchman; git-ignored (or any
-                                 DUTCHMAN_BUILD_DIR)
+                                 BUILD_DIR)
 ```
 
 ## The Makefile
 
 ```make
 include $(subst |,\ ,$(dir $(patsubst |%,%,$(subst $() ,|,$(MAKEFILE_LIST)))))../../dutchman.mk
-DUTCHMAN_PROJECTS := blinky ps_gpio
-DUTCHMAN_DEFAULT_PROJECT := blinky
+PROJECTS := blinky ps_gpio
+DEFAULT_PROJECT := blinky
 ```
 
 The first line is the consumer bootstrap from the dutchman.mk header. It
@@ -48,8 +48,8 @@ real repository Dutchman would be a submodule and the line would end in
 `dutchman/dutchman.mk`. Here the example sits inside the Dutchman repository,
 so it includes `../../dutchman.mk`.
 
-`DUTCHMAN_PROJECTS` lists the two project folders. Dutchman searches each for
-a `dutchman.toml`. `DUTCHMAN_DEFAULT_PROJECT` makes plain `make build` build
+`PROJECTS` lists the two project folders. Dutchman searches each for
+a `dutchman.toml`. `DEFAULT_PROJECT` makes plain `make build` build
 blinky. Use `PROJECT=ps_gpio` or `PROJECT=all` for the others.
 
 The project names come from each `dutchman.toml`'s `name`, not from the folder.
@@ -67,9 +67,9 @@ make -C examples/zybo_demo build DRYRUN=1            # preview without Vivado
 make -C examples/zybo_demo build                     # blinky, the default
 make -C examples/zybo_demo build PROJECT=ps_gpio
 # A second set of results needs its own build root (ATTEMPT= is refused):
-make -C examples/zybo_demo build DUTCHMAN_BUILD_DIR=build/explore
+make -C examples/zybo_demo build BUILD_DIR=build/explore
 # Or reuse a baseline opt checkpoint in a second root without re-synthesising:
-make -C examples/zybo_demo build START=place DCP=build/blinky/opt/opt.dcp DUTCHMAN_BUILD_DIR=build/explore
+make -C examples/zybo_demo build START=place DCP=build/blinky/opt/opt.dcp BUILD_DIR=build/explore
 make -C examples/zybo_demo clean DRYRUN=1         # list what clean would remove
 ```
 
@@ -223,7 +223,7 @@ To start your own repository from the example:
 1. Copy `Makefile`, add Dutchman as a submodule at `./dutchman`, and change
    the end of the include line from `../../dutchman.mk` to
    `dutchman/dutchman.mk`.
-2. Set `DUTCHMAN_PROJECTS` to your project folders, or a glob such as
+2. Set `PROJECTS` to your project folders, or a glob such as
    `prj/*`.
 3. Copy the `dutchman.toml` closest to your design and change `name`, the
    part, the sources and the top.

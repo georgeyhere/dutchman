@@ -8,8 +8,8 @@ Use a separate root for each comparison. For example, run both demos with
 the new environment.
 
 ```sh
-make -C examples/zybo_demo generate PROJECT=all DUTCHMAN_BUILD_DIR=trial
-make -C examples/zybo_demo build PROJECT=all DUTCHMAN_BUILD_DIR=trial
+make -C examples/zybo_demo generate PROJECT=all BUILD_DIR=trial
+make -C examples/zybo_demo build PROJECT=all BUILD_DIR=trial
 ```
 
 Inspect timing, DRCs, checkpoints, bitstreams and hardware handoffs. Test

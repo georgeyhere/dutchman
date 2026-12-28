@@ -16,7 +16,7 @@ from dutchman.build import execute_build, prepare_build, preview_build
 from dutchman.shared.errors import DutchmanError
 from dutchman.shared.projects import discover_projects, list_projects, select_projects
 
-DUTCHMAN_DIR = checkout_root()
+CHECKOUT_DIR = checkout_root()
 
 
 def run_command(args: Arguments, out: TextIO, environ: Mapping[str, str] | None = None) -> int:
@@ -24,7 +24,7 @@ def run_command(args: Arguments, out: TextIO, environ: Mapping[str, str] | None 
     # Project Discovery        #
     #--------------------------#
 
-    discovery = discover_projects(args.root, args.search, exclude=[DUTCHMAN_DIR, args.build_root])
+    discovery = discover_projects(args.root, args.search, exclude=[CHECKOUT_DIR, args.build_root])
     if args.target == "list":
         list_projects(discovery, args.root, args.default_project, out)
         return 0

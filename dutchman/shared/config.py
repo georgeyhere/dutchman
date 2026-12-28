@@ -64,7 +64,7 @@ SYNTH_ARGS = {
 _ATTEMPTS_GONE = (
     "is obsolete: each build root now keeps one active result per stage, so named "
     "attempts no longer exist. Remove it. To keep a second set of results, use a separate "
-    "build root (DUTCHMAN_BUILD_DIR=build/<name>); to start from a legacy checkpoint, "
+    "build root (BUILD_DIR=build/<name>); to start from a legacy checkpoint, "
     "supply it on one stage with DCP=<file>. Start with a fresh build root.")
 _QUALITY_GONE = (
     "is obsolete: Dutchman no longer has a timing gate, thresholds, or waivers. "

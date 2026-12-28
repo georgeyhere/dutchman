@@ -85,8 +85,8 @@ BOOTSTRAP = "include $(subst |,\\ ,$(dir $(patsubst |%,%,$(subst $() ,|,$(MAKEFI
 CONSUMER_MAKEFILE = (
     BOOTSTRAP
     + """dutchman/dutchman.mk
-DUTCHMAN_PROJECTS := prj/*
-DUTCHMAN_DEFAULT_PROJECT := __DEFAULT__
+PROJECTS := prj/*
+DEFAULT_PROJECT := __DEFAULT__
 """
 )
 
@@ -149,7 +149,7 @@ class ConsumerCmdBase(unittest.TestCase):
     def run_make(self, *args, env=None, cwd=None):
         environ = dict(os.environ)
         environ.update({
-            "DUTCHMAN_PYTHON": self.recorder,
+            "PYTHON": self.recorder,
             "PATH": self.vendor + "/bin:" + os.defpath,
             "FAKE_CALLS": self.calls_file,
             "DUTCHMAN_ARGV_LOG": self.argv_log,
@@ -341,7 +341,7 @@ class CheckoutRootTests(ConsumerCmdBase):
     def test_computed_root_is_the_checkout(self):
         root = checkout_root()
         self.assertEqual(os.path.realpath(root), os.path.realpath(REPO))
-        self.assertEqual(cli.DUTCHMAN_DIR, root)
+        self.assertEqual(cli.CHECKOUT_DIR, root)
         for name in ("dutchman.py", "dutchman.mk"):
             self.assertTrue(os.path.isfile(os.path.join(root, name)), name)
 
@@ -349,7 +349,7 @@ class CheckoutRootTests(ConsumerCmdBase):
         self.project("alpha")
         # "*" expands to the vendored link itself, so discovery walks into the
         # checkout (as it would a real submodule folder) and must prune it.
-        proc = self.run_make("-C", self.root, "list", "DUTCHMAN_PROJECTS=*")
+        proc = self.run_make("-C", self.root, "list", "PROJECTS=*")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("alpha", proc.stdout)
         self.assertNotIn(os.path.join("examples", "zybo_demo"), proc.stdout)
@@ -358,7 +358,7 @@ class CheckoutRootTests(ConsumerCmdBase):
         self.assertEqual(self.vivado_calls(), [])
 
     def test_search_of_the_vendored_checkout_finds_no_manifest(self):
-        proc = self.run_make("-C", self.root, "list", "DUTCHMAN_PROJECTS=dutchman")
+        proc = self.run_make("-C", self.root, "list", "PROJECTS=dutchman")
         self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("No dutchman.toml found", proc.stdout)
         self.assertNotIn(os.path.join("examples", "zybo_demo"), proc.stdout)

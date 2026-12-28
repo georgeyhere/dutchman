@@ -146,8 +146,8 @@ class WorkspaceSafetyTests(TempConsumer):
         before = self.snapshot()
         result = subprocess.run(
             ["make", "--no-print-directory", "clean", "DRYRUN=1", "PROJECT=demo",
-             f"DUTCHMAN_PYTHON={sys.executable}", f"DUTCHMAN_BUILD_DIR={self.build}",
-             f"DUTCHMAN_PROJECTS={self.manifest}"],
+             f"PYTHON={sys.executable}", f"BUILD_DIR={self.build}",
+             f"PROJECTS={self.manifest}"],
             cwd=self.root, env=self.env, capture_output=True, text=True, timeout=10,
         )
         self.assert_preserved(before, result, refused=False)

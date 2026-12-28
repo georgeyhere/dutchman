@@ -35,8 +35,8 @@ STUB = """\
 """
 
 SETTINGS = """\
-DUTCHMAN_PROJECTS := prj/* other
-DUTCHMAN_DEFAULT_PROJECT := alpha
+PROJECTS := prj/* other
+DEFAULT_PROJECT := alpha
 """
 
 # The idioms documented before the one-line bootstrap. Existing consumers
@@ -44,9 +44,9 @@ DUTCHMAN_DEFAULT_PROJECT := alpha
 LEGACY_README = """\
 dutchman_sp := $(subst ,, )
 dutchman_mf := $(patsubst |%,%,$(subst $(dutchman_sp),|,$(MAKEFILE_LIST)))
-DUTCHMAN_ROOT := $(subst |,$(dutchman_sp),$(patsubst %/,%,$(dir $(abspath \\
+ROOT := $(subst |,$(dutchman_sp),$(patsubst %/,%,$(dir $(abspath \\
     $(if $(filter /%,$(dutchman_mf)),,$(subst $(dutchman_sp),|,$(CURDIR))/)$(dutchman_mf)))))
-include $(subst $(dutchman_sp),\\ ,$(DUTCHMAN_ROOT))/dutchman/dutchman.mk
+include $(subst $(dutchman_sp),\\ ,$(ROOT))/dutchman/dutchman.mk
 """
 LEGACY_HERE = """\
 dutchman_sp := $(subst ,, )
@@ -100,9 +100,9 @@ class ArgvCase(unittest.TestCase):
         environ = {
             k: v
             for k, v in os.environ.items()
-            if k not in ("MAKEFLAGS", "MFLAGS", "MAKEFILES", "ATTEMPT", "DUTCHMAN_ROOT")
+            if k not in ("MAKEFLAGS", "MFLAGS", "MAKEFILES", "ATTEMPT", "ROOT")
         }
-        environ.update({"DUTCHMAN_PYTHON": self.stub, "ARGV_LOG": self.log, "PWD": "/stale"})
+        environ.update({"PYTHON": self.stub, "ARGV_LOG": self.log, "PWD": "/stale"})
         environ.update(env or {})
         if os.path.exists(self.log):
             os.remove(self.log)
@@ -160,7 +160,7 @@ class HelpTests(ArgvCase):
         # One section per target: its name, a description, then its flags.
         sections = re.findall(r"^(\w+)\n  .*\n  Flags: +(.*)$", proc.stdout, re.M)
         listed = {target: flags.split() for target, flags in sections}
-        targets = re.search(r"^DUTCHMAN_TARGETS := (.*)$", read("dutchman.mk"), re.M)[1].split()
+        targets = re.search(r"^dutchman_targets := (.*)$", read("dutchman.mk"), re.M)[1].split()
         self.assertEqual(sorted(listed), sorted([*targets, "help"]))
         self.assertEqual({t for t, flags in listed.items() if "DCP" in flags}, {"generate", "build"})
 
@@ -246,11 +246,11 @@ class NestedIncludeTests(ArgvCase):
         inner = self.consumer(os.path.join("outer's  dir", "inner dir"), makefile="")
         self.write(
             os.path.join(inner, "fpga.mk"),
-            SETTINGS + "include $(subst $() ,\\ ,$(DUTCHMAN_ROOT))/dutchman/dutchman.mk\n",
+            SETTINGS + "include $(subst $() ,\\ ,$(ROOT))/dutchman/dutchman.mk\n",
         )
         self.write(
             os.path.join(outer, "Makefile"),
-            "DUTCHMAN_ROOT := inner dir\ninclude inner\\ dir/fpga.mk\n",
+            "ROOT := inner dir\ninclude inner\\ dir/fpga.mk\n",
         )
         argv = self.make("-C", outer, "list")
         # dutchman.mk resolves its own folder from the relative, spaced entry;
@@ -272,7 +272,7 @@ class NestedIncludeTests(ArgvCase):
         inner = self.consumer(os.path.join("outer's  direct", "inner dir"), makefile="")
         self.write(
             os.path.join(outer, "Makefile"),
-            SETTINGS + "DUTCHMAN_ROOT := inner dir\ninclude inner\\ dir/dutchman/dutchman.mk\n",
+            SETTINGS + "ROOT := inner dir\ninclude inner\\ dir/dutchman/dutchman.mk\n",
         )
         argv = self.make("-C", outer, "list")
         self.assertEqual(
@@ -295,11 +295,11 @@ class AmbiguousLayoutTests(ArgvCase):
         # An unrelated file literally named "Makefile vendor/dutchman.mk".
         self.write(os.path.join(root, "Makefile vendor", "dutchman.mk"), "# unrelated\n")
         proc = self.refused("-C", root, "list", needle="is the top-level Makefile")
-        self.assertIn("Set DUTCHMAN_ROOT", proc.stderr)
+        self.assertIn("Set ROOT", proc.stderr)
         self.assertIn("'Makefile vendor/dutchman.mk'", proc.stderr)
         # The documented remedy: an explicit root, on the command line or in the Makefile.
-        self.assertEqual(self.make("-C", root, "list", f"DUTCHMAN_ROOT={root}"), expected)
-        self.write(os.path.join(root, "Makefile"), makefile + "DUTCHMAN_ROOT := $(CURDIR)\n")
+        self.assertEqual(self.make("-C", root, "list", f"ROOT={root}"), expected)
+        self.write(os.path.join(root, "Makefile"), makefile + "ROOT := $(CURDIR)\n")
         self.assertEqual(self.make("-C", root, "list"), expected)
         # With dutchman.py beside the decoy too, dutchman.mk's own entry is ambiguous.
         self.write(os.path.join(root, "Makefile vendor", "dutchman.py"), "# decoy\n")
@@ -334,7 +334,7 @@ class AmbiguousLayoutTests(ArgvCase):
         self.refused(
             "-C", root, "-f", "a|b.mk", "list", needle="cannot find the top-level Makefile"
         )
-        argv = self.make("-C", root, "-f", "a|b.mk", "list", f"DUTCHMAN_ROOT={root}")
+        argv = self.make("-C", root, "-f", "a|b.mk", "list", f"ROOT={root}")
         self.assertEqual(argv, self.expected("list", root, root, dutchman_dir=REPO))
 
 
@@ -453,9 +453,9 @@ class SelectorArgvTests(ArgvCase):
     def test_paths_and_preview_flags(self):
         argv = self.argv(
             "route",
-            "DUTCHMAN_BUILD_DIR=out it's",
+            "BUILD_DIR=out it's",
             "PROJECT=it's",
-            "DUTCHMAN_DEFAULT_PROJECT=beta",
+            "DEFAULT_PROJECT=beta",
             "DRYRUN=yes",
         )
         expected = self.expected(
@@ -467,7 +467,7 @@ class SelectorArgvTests(ArgvCase):
         for value in ("", "0"):
             with self.subTest(DRYRUN=value):
                 self.assertNotIn("--dry-run", self.argv("generate", f"DRYRUN={value}"))
-        argv = self.argv("generate", "DUTCHMAN_CALLER_DIR=/some where")
+        argv = self.argv("generate", "CALLER_DIR=/some where")
         self.assertEqual(argv[argv.index("--caller-dir") + 1], "/some where")
 
     def test_every_target_dispatches_once(self):
@@ -508,19 +508,19 @@ class SnippetSyncTests(unittest.TestCase):
             "dutchman.mk",
             [
                 "#   " + BOOTSTRAP_LINE,
-                "#   DUTCHMAN_PROJECTS := prj/*          # where to look for dutchman.toml"
+                "#   PROJECTS := prj/*          # where to look for dutchman.toml"
                 " (default: .)",
             ],
         )
 
     def test_docs_blocks_are_exactly_the_bootstrap(self):
         site = {
-            "docs/getting-started.md": [BOOTSTRAP_LINE, "DUTCHMAN_PROJECTS := prj/*"],
+            "docs/getting-started.md": [BOOTSTRAP_LINE, "PROJECTS := prj/*"],
             "docs/usage-model.md": [
                 "# Consumer Makefile",
                 BOOTSTRAP_LINE,
-                "DUTCHMAN_PROJECTS := prj/*",
-                "DUTCHMAN_DEFAULT_PROJECT := controller",
+                "PROJECTS := prj/*",
+                "DEFAULT_PROJECT := controller",
             ],
         }
         for rel, block in site.items():
@@ -581,11 +581,11 @@ ApostropheExplicitInputTests = _apostrophe_case(test_requests.ExplicitInputTests
 
 class ApostropheBuildRootTests(_apostrophe_case(test_requests.BuildRootTests)):
     def test_repair_command_names_project_and_build_root(self):
-        proc = self.make("place", "DUTCHMAN_BUILD_DIR=out")
+        proc = self.make("place", "BUILD_DIR=out")
         self.assertNotEqual(proc.returncode, 0)
         root = os.path.join(self.caller, "out")
         # The repair command quotes the apostrophe for the shell.
-        quoted = shlex.quote(f"DUTCHMAN_BUILD_DIR={root}")
+        quoted = shlex.quote(f"BUILD_DIR={root}")
         self.assertIn(f"make opt PROJECT=alpha {quoted}", proc.stderr)
         self.assertFalse(os.path.exists(root))
 

@@ -63,7 +63,7 @@ locks or tool processes.
 
 * **BuildCommand.** Resolve command, selected projects, build root, explicit
   inputs, simulation selectors and dry-run mode once. Resolve relative CLI
-  path overrides (`DCP=`, `XSA=` and `DUTCHMAN_BUILD_DIR`) consistently
+  path overrides (`DCP=`, `XSA=` and `BUILD_DIR`) consistently
   from the caller's working directory. Validate only the inputs needed for
   that operation. No plan or check target; use `DRYRUN=1` for previews.
 * **Validation and execution.** Preview and execution use the same read-only
