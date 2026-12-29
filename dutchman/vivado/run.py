@@ -288,6 +288,40 @@ def _report_route_timing(result, paths, out):
     )
 
 
+_ERROR_LINE_LIMIT = 5
+_ERROR_LINE_LENGTH = 200
+
+
+def _log_errors(
+    log: str, limit: int = _ERROR_LINE_LIMIT, max_length: int = _ERROR_LINE_LENGTH
+) -> tuple[list[str], int]:
+    """Return up to ``limit`` distinct ERROR lines from ``log`` and the remaining count.
+
+    Preserves first-seen order, ignores CRITICAL WARNING and other non-ERROR lines,
+    truncates long lines to ``max_length`` characters, and returns ``([], 0)`` if the
+    log cannot be read.
+    """
+    seen: set[str] = set()
+    errors: list[str] = []
+    more = 0
+    try:
+        with open(log, encoding="utf-8", errors="replace") as stream:
+            for raw in stream:
+                line = raw.strip()
+                if not line.startswith("ERROR:") or line in seen:
+                    continue
+                seen.add(line)
+                if len(errors) < limit:
+                    if len(line) > max_length:
+                        line = line[: max_length - 3] + "..."
+                    errors.append(line)
+                else:
+                    more += 1
+    except OSError:
+        return [], 0
+    return errors, more
+
+
 def _report(session, result, out):
     paths = session.paths
     name = paths.project.name
@@ -312,6 +346,14 @@ def _report(session, result, out):
     print(f"  stage:  {bad.stage}", file=out)
     print(f"  log:    {session.log}", file=out)
     print(f"  script: {session.recipe.path}", file=out)
+    errors, more = _log_errors(session.log)
+    if errors:
+        print("  errors:", file=out)
+        for line in errors:
+            print(f"    {line}", file=out)
+        if more:
+            noun = "error" if more == 1 else "errors"
+            print(f"    ... and {more} more distinct {noun} in the log", file=out)
     replay = vivado_batch_command(session.argv[0], session.recipe.path, replay_log)
     print(f"  replay: cd {shlex.quote(session.cwd)} && {shlex.join(replay)}", file=out)
     print("  (a replay is diagnostic; rerun the make target to record a result)", file=out)

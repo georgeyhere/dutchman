@@ -584,6 +584,118 @@ class TimingReportingTests(SessionCase):
         )
 
 
+class FailureErrorSummaryTests(SessionCase):
+    def _fail_hw(self, log_text=""):
+        early = ("project", "synth", "opt")
+        return self.main(
+            "hw",
+            touch=self.products(*early),
+            stop_at="place",
+            rc=1,
+            log_text=log_text,
+        )
+
+    def test_one_error_is_repeated_and_critical_warning_is_omitted(self):
+        log_text = (
+            "INFO: [Place 30-1] starting placement\n"
+            "CRITICAL WARNING: [Place 30-574] Poor placement for clock pin\n"
+            "ERROR: [Place 30-575] Sub-optimal placement for a clock-capable IO pin and MMCM pair\n"
+        )
+        rc, out, err = self._fail_hw(log_text)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("hw FAILED at place", out)
+        self.assertIn(
+            "  errors:\n"
+            "    ERROR: [Place 30-575] Sub-optimal placement for a clock-capable IO pin and MMCM pair\n",
+            out,
+        )
+        self.assertNotIn("CRITICAL WARNING", out)
+        self.assertNotIn("more distinct", out)
+
+    def test_many_errors_show_first_five_in_order_and_count_the_rest(self):
+        long_detail = "x" * 240
+        lines = [
+            f"ERROR: [Place 30-575] first error {long_detail}",
+            "INFO: [Place 30-2] intervening message",
+            "ERROR: [Place 30-100] second error",
+            "ERROR: [Place 30-101] third error",
+            "ERROR: [Place 30-102] fourth error",
+            "ERROR: [Place 30-103] fifth error",
+            "ERROR: [Place 30-104] sixth error",
+            "ERROR: [Common 17-69] Command failed: Placer could not place all instances",
+        ]
+        rc, out, err = self._fail_hw("\n".join(lines))
+        self.assertEqual(rc, 1, out + err)
+        expected_first = f"ERROR: [Place 30-575] first error {long_detail}"[:197] + "..."
+        self.assertEqual(len(expected_first), 200)
+        self.assertIn(f"    {expected_first}\n", out)
+        for n, code in (
+            ("second", "30-100"),
+            ("third", "30-101"),
+            ("fourth", "30-102"),
+            ("fifth", "30-103"),
+        ):
+            self.assertIn(f"    ERROR: [Place {code}] {n} error\n", out)
+        self.assertNotIn("sixth error", out)
+        self.assertNotIn("Common 17-69", out)
+        self.assertIn("    ... and 2 more distinct errors in the log\n", out)
+        positions = [
+            out.index(marker) for marker in (expected_first, "second", "third", "fourth", "fifth")
+        ]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_duplicate_errors_are_deduplicated_and_not_counted_as_more(self):
+        lines = [
+            "ERROR: [Place 30-575] Sub-optimal placement",
+            "ERROR: [Place 30-575] Sub-optimal placement",
+            "ERROR: [Common 17-69] Placer could not place all instances",
+            "ERROR: [Common 17-69] Placer could not place all instances",
+        ]
+        rc, out, err = self._fail_hw("\n".join(lines))
+        self.assertEqual(rc, 1, out + err)
+        self.assertEqual(out.count("ERROR: [Place 30-575] Sub-optimal placement"), 1)
+        self.assertEqual(out.count("ERROR: [Common 17-69] Placer could not place all instances"), 1)
+        self.assertNotIn("more distinct", out)
+
+    def test_no_error_line_omits_errors_section(self):
+        log_text = (
+            "INFO: [Place 30-1] starting\n"
+            "CRITICAL WARNING: [Place 30-574] only a critical warning\n"
+        )
+        rc, out, err = self._fail_hw(log_text)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("hw FAILED at place", out)
+        self.assertNotIn("  errors:", out)
+
+    def test_missing_or_unreadable_log_preserves_original_failure(self):
+        session = runner._SessionContext(
+            paths=self.layout,
+            run_id="run-1",
+            recipe=mock.Mock(path=self.layout.script),
+            log=os.path.join(self._tmp, "missing-vivado.log"),
+            cwd=self.layout.log_dir,
+            argv=("vivado",),
+        )
+        result = runner.SessionResult(
+            1,
+            (
+                runner.StageOutcome("opt", True, "verified"),
+                runner.StageOutcome(
+                    "place", False, "the session stopped during place (exit status 1)"
+                ),
+            ),
+        )
+        buf = io.StringIO()
+        runner._report(session, result, buf)
+        out = buf.getvalue()
+        self.assertIn("hw FAILED at place (the session stopped during place (exit status 1))", out)
+        self.assertIn("verified before the failure: opt", out)
+        self.assertIn(f"log:    {session.log}", out)
+        self.assertIn(f"script: {session.recipe.path}", out)
+        self.assertNotIn("  errors:", out)
+        self.assertEqual(runner._log_errors(session.log), ([], 0))
+
+
 class TargetRecordTests(SessionCase):
     def test_legacy_evidence_is_ignored_and_preserved_until_clean(self):
         record_chain(self.layout, "place")
