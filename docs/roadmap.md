@@ -41,9 +41,10 @@ the Zybo Z7-20 example designs and a tool-free unit test suite.
   staged into the build workspace before `import_ip` so Vivado never modifies
   consumer directories; stale workspace IP folders are cleared before
   `project.pre`.
-- **Timing visibility without policy gates:** Route WNS and WHS are parsed and
-  reported alongside timing, route status and DRC reports. Negative slack alone
-  permits `write_bitstream`; Vivado enforces fatal bitstream DRCs natively.
+- **Timing visibility without policy gates:** Route WNS, WHS, WPWS and timing
+  status are parsed and reported alongside timing, route status and DRC reports.
+  Negative slack alone permits `write_bitstream`; Vivado enforces fatal
+  bitstream DRCs natively.
 
 ### Vivado 2026.2 qualification summary
 

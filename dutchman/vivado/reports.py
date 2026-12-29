@@ -4,17 +4,30 @@ import math
 import os
 import re
 
-_TIMING_COLUMNS = {"WNS(ns)": "wns", "WHS(ns)": "whs"}
+_TIMING_COLUMNS = {"WNS(ns)": "wns", "WHS(ns)": "whs", "WPWS(ns)": "wpws"}
+_FAILING_ENDPOINT_COLUMNS = {
+    "TNS Failing Endpoints",
+    "THS Failing Endpoints",
+    "TPWS Failing Endpoints",
+}
+_TIMING_STATUS_LINES = {
+    "All user specified timing constraints are met.": True,
+    "Timing constraints are not met.": False,
+}
 _DASH_ROW = re.compile(r"^[ -]+$")
 _DASH_RUN = re.compile(r"-+")
+_SECTION_RULE = re.compile(r"^-+$")
 
 
-def parse_timing_summary(path: str | os.PathLike[str]) -> dict[str, float]:
-    """Parse Design Timing Summary WNS/WHS using dash-row column boundaries.
+def parse_timing_summary(path: str | os.PathLike[str]) -> dict[str, float | bool]:
+    """Parse Design Timing Summary slack and status using dash-row column boundaries.
 
     Vivado 2026.2 report_timing_summary lacks a -json flag. Headers can
     contain spaces, so slice each column using the report's dashed row.
-    Missing or unreadable reports and unknown layouts yield no metrics.
+    Returns ``wns``, ``whs``, and ``wpws`` as floats when present, and
+    ``met`` as a bool when the report states whether timing constraints are
+    met or lists failing endpoints. Missing or unreadable reports and unknown
+    layouts yield no metrics.
     """
     try:
         with open(path, encoding="utf-8", errors="replace") as stream:
@@ -24,8 +37,8 @@ def parse_timing_summary(path: str | os.PathLike[str]) -> dict[str, float]:
     return _parse_design_timing_summary(lines)
 
 
-def _parse_design_timing_summary(lines: list[str]) -> dict[str, float]:
-    """Extract finite WNS/WHS floats from a Vivado Design Timing Summary table."""
+def _parse_design_timing_summary(lines: list[str]) -> dict[str, float | bool]:
+    """Extract WNS/WHS/WPWS floats and timing status from Design Timing Summary."""
     section_start = None
     for idx, line in enumerate(lines):
         if line.strip() == "| Design Timing Summary":
@@ -55,19 +68,45 @@ def _parse_design_timing_summary(lines: list[str]) -> dict[str, float]:
     header_line = lines[header_idx]
     value_line = lines[value_idx]
     ends = [m.end() for m in _DASH_RUN.finditer(dash_line)]
-    metrics = {}
+    metrics: dict[str, float | bool] = {}
+    has_failing_endpoint = False
     for col, end in enumerate(ends):
         start = 0 if col == 0 else ends[col - 1]
         stop = end if col < len(ends) - 1 else None
         header = header_line[start:stop].strip()
+        raw = value_line[start:stop].strip()
+        if header in _FAILING_ENDPOINT_COLUMNS:
+            try:
+                if int(raw) > 0:
+                    has_failing_endpoint = True
+            except ValueError:
+                pass
+            continue
         key = _TIMING_COLUMNS.get(header)
         if key is None:
             continue
-        raw = value_line[start:stop].strip()
         try:
             value = float(raw)
         except ValueError:
             continue
         if math.isfinite(value):
             metrics[key] = value
+    status = _parse_timing_status(lines, value_idx + 1)
+    if status is not None:
+        metrics["met"] = status
+    elif has_failing_endpoint:
+        metrics["met"] = False
     return metrics
+
+
+def _parse_timing_status(lines: list[str], start: int) -> bool | None:
+    """Read Vivado's met/not-met sentence following the Design Timing Summary row."""
+    for idx in range(start, len(lines)):
+        stripped = lines[idx].strip()
+        if not stripped:
+            continue
+        if stripped.startswith("|") or _SECTION_RULE.fullmatch(stripped):
+            return None
+        if stripped in _TIMING_STATUS_LINES:
+            return _TIMING_STATUS_LINES[stripped]
+    return None

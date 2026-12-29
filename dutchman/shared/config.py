@@ -68,9 +68,9 @@ _ATTEMPTS_GONE = (
     "supply it on one stage with DCP=<file>. Start with a fresh build root.")
 _QUALITY_GONE = (
     "is obsolete: Dutchman no longer has a timing gate, thresholds, or waivers. "
-    "Remove [quality] (and require_timing_met). Route WNS/WHS are always reported "
-    "and negative slack alone does not stop write_bitstream; Vivado still enforces "
-    "fatal DRCs.")
+    "Remove [quality] (and require_timing_met). Route WNS/WHS/WPWS and timing "
+    "status are always reported and negative slack alone does not stop "
+    "write_bitstream; Vivado still enforces fatal DRCs.")
 OBSOLETE_KEYS = {"attempts": _ATTEMPTS_GONE, "attempt": _ATTEMPTS_GONE, "quality": _QUALITY_GONE}
 OBSOLETE_BUILD_KEYS = {"attempt": _ATTEMPTS_GONE, "attempts": _ATTEMPTS_GONE}
 

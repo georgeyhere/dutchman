@@ -43,9 +43,10 @@ report is missing.
 
 Dutchman reports timing and sets no threshold on it.
 
-- **Slack.** After a route run Dutchman parses WNS and WHS from
-  `route/route_timing.rpt` and prints them with the report paths. If they cannot be read they show as
-  `unavailable`.
+- **Slack.** After a route run Dutchman parses WNS, WHS, WPWS and whether
+  timing constraints are met from `route/route_timing.rpt` and prints them with
+  the report paths. Missing slack values show as `unavailable`, and an
+  undetermined status shows as `unknown`.
 - **No timing gate.** The bitstream stage does not read slack. Negative slack
   alone permits `write_bitstream`, and the consumer decides whether to release
   the result. The old `[quality] require_timing_met` option is gone and is

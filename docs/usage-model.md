@@ -33,7 +33,7 @@ table below says so. For what the code does today see {doc}`getting-started`,
 | Preview and scripts | `DRYRUN=1` shows the stages or file changes and writes, locks and launches nothing. `make generate` writes standalone scripts | Reuse decisions and offline status in previews |
 | Results and paths | One active result per stage: `synth/`, `opt/`, `place/`, `phys_opt/`, `route/`, `bit/`. Run-specific `scripts/<run-id>/` and `logs/<run-id>/`. A second root via `BUILD_DIR` | `platform/`, `apps/`, `sim/` folders |
 | Obsolete settings | `ATTEMPT=`, `[attempts]` and `[quality]` are refused with migration guidance | None |
-| Timing and DRC | WNS and WHS are reported after route. Timing, route status and DRC reports are kept. Negative slack does not block the bitstream. Vivado's fatal DRCs fail it | Status display of slack and handoff provenance |
+| Timing and DRC | WNS, WHS, WPWS and timing status are reported after route. Timing, route status and DRC reports are kept. Negative slack does not block the bitstream. Vivado's fatal DRCs fail it | Status display of slack and handoff provenance |
 | External checkpoints | `DCP=` for `opt`, `place`, `phys_opt`, `route` and `bit` with a native part and state check. Relative `DCP=`, `XSA=` and `BUILD_DIR` resolve from make's working folder (or `CALLER_DIR`) | Promoting provenance from another Dutchman root, local ancestry for aggregate builds |
 | Cleanup | `make clean` removes only the owned output of the selected build root, with a preview | Per-stage cleanup selectors |
 | Make include | The space-safe include in the README works through `make -C` and `make -f` | Native Make runs from space-containing paths are not yet qualified |
@@ -669,9 +669,10 @@ BLOCKED  controller/bit needs a successful route
 After fixing the cause, `make hw` retries route and bit, keeping the current
 phys_opt checkpoint. A chained failure names the stage and session log.
 
-**Example — routing completed with WNS of −0.327 ns.** Show setup and hold
-slack (WNS/WHS) in the log and `make status` alongside timing, route-status
-and DRC report paths. Show unavailable metrics explicitly. Negative slack
+**Example — routing completed with WNS of −0.327 ns.** Show setup, hold and
+pulse-width slack (WNS/WHS/WPWS) and timing status in the log and `make status`
+alongside timing, route-status and DRC report paths. Show unavailable metrics
+explicitly. Negative slack
 alone does not stop bit generation. Dutchman imposes no timing thresholds,
 DRC severity rules or waivers. Vivado enforces fatal DRCs at
 `write_bitstream`. A tool error, failed report command or missing required
@@ -856,7 +857,7 @@ can replace the corresponding DCP. Disabled `phys_opt` fails clearly.
 | Target | Contract |
 | --- | --- |
 | `make list` | Show discovered names, config paths, selection errors and the default. No vendor tools. |
-| `make status` | Show stages, handoff origin, WNS/WHS, test verdicts, reasons and log locations offline. |
+| `make status` | Show stages, handoff origin, WNS/WHS/WPWS and timing status, test verdicts, reasons and log locations offline. |
 | `make generate` | Write standalone per-stage hardware Tcl under `scripts/` (run-specific `hw.tcl` drivers are generated only during single-session execution). Run no vendor tools and preserve prior build evidence. |
 | `make test` | Run one test case (`TEST=`, with optional `SEED=`/`WAVES=1`), a named regression (`REGRESSION=`), one set (`SIM=`) or all registered tests and return a combined verdict. |
 | `make clean` | Remove only verified Dutchman-owned output for selected projects in the chosen build root. Requires no tools or intact source dependencies. |

@@ -253,7 +253,19 @@ def _products_problem(ws, sc):
 
 
 def _format_slack(value):
-    return f"{value:.3f} ns" if isinstance(value, (int, float)) else "unavailable"
+    return (
+        f"{value:.3f} ns"
+        if isinstance(value, (int, float)) and not isinstance(value, bool)
+        else "unavailable"
+    )
+
+
+def _format_timing_status(met: bool | None) -> str:
+    if met is True:
+        return "timing met"
+    if met is False:
+        return "timing NOT MET"
+    return "timing (status unknown)"
 
 
 def _report_route_timing(result, paths, out):
@@ -262,8 +274,10 @@ def _report_route_timing(result, paths, out):
         return
     metrics = parse_timing_summary(paths.report("route", "timing"))
     print(
-        f"  timing: WNS {_format_slack(metrics.get('wns'))}, "
-        f"WHS {_format_slack(metrics.get('whs'))}",
+        f"  {_format_timing_status(metrics.get('met'))}: "
+        f"WNS {_format_slack(metrics.get('wns'))}, "
+        f"WHS {_format_slack(metrics.get('whs'))}, "
+        f"WPWS {_format_slack(metrics.get('wpws'))}",
         file=out,
     )
     print(

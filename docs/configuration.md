@@ -137,8 +137,9 @@ or booleans.
 ## Timing and DRC policy
 
 There is no timing or DRC setting. Dutchman reports the route stage's worst
-setup and hold slack (WNS and WHS) and keeps the timing, route status and DRC
-reports. Negative slack alone does not stop `write_bitstream`. Vivado's own
+setup, hold and pulse-width slack (WNS, WHS and WPWS) and whether timing
+constraints are met, and keeps the timing, route status and DRC reports.
+Negative slack alone does not stop `write_bitstream`. Vivado's own
 fatal DRCs still do, and their error fails the bitstream stage. There is no
 Dutchman waiver. See {doc}`stages`.
 

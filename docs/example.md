@@ -146,9 +146,9 @@ What each part does:
   of primitive cells.
 - **`[phys_opt] enabled = true`** adds the phys_opt stage, so blinky runs
   seven stages and route reads `phys_opt/phys_opt.dcp`.
-- **No timing setting.** Route WNS and WHS are reported after every run and
-  the timing, route status and DRC reports are kept. Negative slack does not
-  stop the bitstream stage. A fatal DRC from Vivado does.
+- **No timing setting.** Route WNS, WHS, WPWS and timing status are reported
+  after every run and the timing, route status and DRC reports are kept.
+  Negative slack does not stop the bitstream stage. A fatal DRC from Vivado does.
 
 `make generate PROJECT=blinky` writes `build/blinky/scripts/build.tcl`.
 A build logs to `logs/vivado.log` in the workspace.

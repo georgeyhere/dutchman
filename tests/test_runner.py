@@ -525,12 +525,28 @@ class TimingReportingTests(SessionCase):
                 for key in ("timing", "route_status", "drc"):
                     self.assertTrue(Path(self.layout.report("route", key)).is_file())
                 self.assertEqual(self.status("bitstream").status, CURRENT)
-                self.assertIn("timing: WNS -0.327 ns, WHS 0.248 ns", out)
+                self.assertIn("timing NOT MET: WNS -0.327 ns, WHS 0.248 ns, WPWS unavailable", out)
                 for kind in ("timing", "route_status", "drc"):
                     self.assertIn(self.layout.report("route", kind), out)
                 calls = [os.path.basename(c) for c in self.vivado_calls()]
                 self.assertEqual(calls, ["build.tcl"])
                 self.assertIn("bitstream", script_stages(self.vivado_calls()[0]))
+
+    def test_pulse_width_only_failure_reports_wpws_and_reaches_bitstream(self):
+        rpt = self.write_timing(
+            "| Design Timing Summary\n"
+            "| ---------------------\n"
+            "    WNS(ns)      TNS(ns)  TNS Failing Endpoints  TNS Total Endpoints      WHS(ns)      THS(ns)  THS Failing Endpoints  THS Total Endpoints     WPWS(ns)     TPWS(ns)  TPWS Failing Endpoints  TPWS Total Endpoints\n"
+            "    -------      -------  ---------------------  -------------------      -------      -------  ---------------------  -------------------     --------     --------  ----------------------  --------------------\n"
+            "      0.216        0.000                      0                   27        0.051        0.000                      0                   27       -0.489       -0.489                       1                    28\n"
+            "\n"
+            "Timing constraints are not met.\n"
+        )
+        stages = ("project", "synth", "opt", "place", "route", "bitstream")
+        rc, out, err = self.main("hw", touch=self.products(*stages), timing_report=rpt)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.status("bitstream").status, CURRENT)
+        self.assertIn("timing NOT MET: WNS 0.216 ns, WHS 0.051 ns, WPWS -0.489 ns", out)
 
     def test_fatal_bitstream_drc_fails_bitstream_and_keeps_route_metrics_in_both_modes(self):
         rpt = self.write_timing(_timing_report("-0.327", "0.248", tns="-4.120", failing="3"))
@@ -543,21 +559,29 @@ class TimingReportingTests(SessionCase):
                 self.layout = VivadoPaths(build_dir, self.p)
                 open(self.calls, "w").close()
                 kw = dict(rc=1, stop_at="bitstream")
-                rc, out, err = self.main("hw", "--build-dir", build_dir,
-                                         touch=self.products(*early), timing_report=rpt,
-                                         log_text="ERROR: [DRC NSTD-1] Unspecified I/O Standard", **kw)
+                rc, out, err = self.main(
+                    "hw",
+                    "--build-dir",
+                    build_dir,
+                    touch=self.products(*early),
+                    timing_report=rpt,
+                    log_text="ERROR: [DRC NSTD-1] Unspecified I/O Standard",
+                    **kw,
+                )
                 self.assertEqual(rc, 1, out + err)
                 self.assertEqual(self.status("route").status, CURRENT)
                 self.assertEqual(self.status("bitstream").status, FAILED_STATUS)
                 self.assertIn("bitstream", out)
-                self.assertIn("timing: WNS -0.327 ns, WHS 0.248 ns", out)
+                self.assertIn("timing NOT MET: WNS -0.327 ns, WHS 0.248 ns, WPWS unavailable", out)
 
     def test_unavailable_timing_metrics_are_reported_explicitly(self):
         rpt = self.write_timing("no summary table\n")
         record_chain(self.layout, "place")
         rc, out, err = self.main("route", touch=self.products("route"), timing_report=rpt)
         self.assertEqual(rc, 0, out + err)
-        self.assertIn("timing: WNS unavailable, WHS unavailable", out)
+        self.assertIn(
+            "timing (status unknown): WNS unavailable, WHS unavailable, WPWS unavailable", out
+        )
 
 
 class TargetRecordTests(SessionCase):
