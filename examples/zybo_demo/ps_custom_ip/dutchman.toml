@@ -1,0 +1,71 @@
+name = "ps_custom_ip"
+description = "Zybo Z7-20: hybrid PS7 BD (AXI GPIO switches) + custom SV AXI4-Lite LED IP + simulation"
+
+[tools]
+vivado = "2026.2"
+vitis = "2026.2"
+
+[device]
+part = "xc7z020clg400-1"
+board_part = "digilentinc.com:zybo-z7-20:part0:1.2"
+
+[repositories]
+boards = ["../deps/vivado-boards/new/board_files"]
+
+[sources]
+top = "top"
+rtl = [
+    "rtl/common/common.f",
+    "rtl/led_ctrl/led_ctrl.f",
+    "rtl/fpga_core.sv",
+    "rtl/top.sv",
+]
+block_designs = [{ script = "bd/ps_soc.tcl", format = "authored" }]
+constraints = ["constr/zybo_sws.xdc", "../common/constr/zybo_leds.xdc"]
+
+[build]
+jobs = 4
+
+[platform]
+cpu = "ps7_cortexa9_0"
+os = "standalone"
+
+[platform.bsp]
+standalone_stdout = "ps7_uart_1"
+standalone_stdin = "ps7_uart_1"
+
+[apps.switch_leds]
+sources = ["sw/app/main.c"]
+include = ["sw/include"]
+
+[sim.led_ctrl]
+simulator = "verilator"
+top = "tb_led_ctrl"
+rtl = [
+    "rtl/common/common.f",
+    "rtl/led_ctrl/led_ctrl.f",
+]
+testbench = [
+    "sim/axil_bfm.svh",
+    "sim/tb_led_ctrl.sv",
+]
+tests = ["reset", "magic", "scratch", "leds", "slverr"]
+timeout_s = 30
+
+[sim.led_ctrl.regressions]
+smoke = ["reset", "magic", "leds"]
+regs = ["magic", "scratch", "slverr"]
+
+[sim.fpga_core]
+simulator = "xsim"
+top = "tb_fpga_core"
+rtl = [
+    "rtl/common/common.f",
+    "rtl/led_ctrl/led_ctrl.f",
+    "rtl/fpga_core.sv",
+]
+testbench = [
+    "sim/axil_bfm.svh",
+    "sim/tb_fpga_core.sv",
+]
+timeout_s = 30

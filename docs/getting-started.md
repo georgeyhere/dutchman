@@ -148,19 +148,20 @@ removes simulation outputs. Unqualified clean removes all three.
 ## Simulation
 
 Configure `[sim.<name>]` sets in `dutchman.toml` (see {doc}`configuration`)
-and put `verilator` on `PATH`:
+and put `verilator` or Vivado's `xvlog`/`xelab`/`xsim` on `PATH`:
 
 ```sh
 make test DRYRUN=1
 make test
 make test SIM=led_ctrl REGRESSION=smoke
 make test SIM=led_ctrl TEST=scratch SEED=42 WAVES=1
+make test SIM=led_ctrl SIMULATOR=xsim
 make generate FLOW=sim SIM=led_ctrl
 ```
 
-`make test` writes a standalone per-simulator recipe (`build/<project>/scripts/sim_verilator.py`),
-compiles once per set, runs every selected testcase with timeout and verdict
-checking, and prints a copy-pasteable replay command on failure.
+`make test` writes a standalone per-simulator recipe (`build/<project>/scripts/sim_verilator.py`
+and/or `scripts/sim_xsim.py`), compiles once per set, runs every selected testcase
+with timeout and verdict checking, and prints a copy-pasteable replay command on failure.
 
 ## Make targets
 
@@ -189,7 +190,7 @@ The following variables are available on the command line.
 | `TEST=<case>` | Select one testcase inside a simulation set |
 | `REGRESSION=<name>` | Run a named regression list inside `SIM=<set>` |
 | `SEED=<int>` | Simulation random seed (default `1`) |
-| `SIMULATOR=verilator` | Override the testbench's default simulator |
+| `SIMULATOR=verilator` or `xsim` | Override the testbench's default simulator |
 | `WAVES=1` | Enable waveform dumping during simulation |
 | `DRYRUN=1` | Preview the command. Python resolves and validates it, shows the stages or file changes and writes, locks and launches nothing. A blocked preview exits nonzero |
 | `CALLER_DIR=<dir>` | Folder that relative `DCP=`, `XSA=` and `BUILD_DIR` resolve from (default: make's working folder) |

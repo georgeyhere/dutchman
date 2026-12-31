@@ -28,6 +28,7 @@ from .shared.sim import (
     select_sets,
 )
 from .verilator.generate import generate as generate_verilator
+from .xsim.generate import generate as generate_xsim
 from .vitis.generate import (
     Recipe as VitisRecipe,
     generate as generate_software,
@@ -43,6 +44,7 @@ from .vivado.run import run, stage_status
 
 SIM_GENERATORS = {
     "verilator": generate_verilator,
+    "xsim": generate_xsim,
 }
 
 

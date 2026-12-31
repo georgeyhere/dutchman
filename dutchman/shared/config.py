@@ -77,7 +77,7 @@ OBSOLETE_BUILD_KEYS = {"attempt": _ATTEMPTS_GONE, "attempts": _ATTEMPTS_GONE}
 
 HDL_EXTENSIONS = {".v": "verilog", ".sv": "systemverilog", ".vh": "verilog header",
                   ".svh": "systemverilog header", ".vhd": "vhdl", ".vhdl": "vhdl"}
-SIMULATORS = ("verilator",)
+SIMULATORS = ("verilator", "xsim")
 
 
 @dataclass(frozen=True)

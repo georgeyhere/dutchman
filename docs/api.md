@@ -85,7 +85,7 @@ together.
    :members: run
 ```
 
-## `dutchman.shared.sim` and `dutchman.verilator`
+## `dutchman.shared.sim`, `dutchman.verilator` and `dutchman.xsim`
 
 ```{eval-rst}
 .. automodule:: dutchman.shared.sim
@@ -96,4 +96,10 @@ together.
 
 .. automodule:: dutchman.verilator.template
    :members: run, compile_verilator, run_case, check_verdict
+
+.. automodule:: dutchman.xsim.generate
+   :members: generate
+
+.. automodule:: dutchman.xsim.template
+   :members: run, compile_xsim, run_case, check_verdict
 ```

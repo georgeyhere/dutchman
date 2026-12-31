@@ -144,3 +144,15 @@ See {doc}`customizing-tcl` for an example.
   reference and removes the previous ELF before each app build.
 - `run.py` launches `vitis -s`, streams the log and verifies completion
   messages and products before recording success.
+
+## Simulation: `shared/sim.py`, `verilator/` and `xsim/`
+
+- `shared/sim.py` owns `SimPaths`, selector parsing and validation,
+  per-simulator grouping (`group_by_simulator`), standalone recipe rendering
+  (`render_recipe`) and locked execution with `build.json` result recording
+  (`run_recipe`).
+- `verilator/` validates that no VHDL sources are selected (including during
+  `DRYRUN=1`) and renders `scripts/sim_verilator.py` from `verilator/template.py`.
+- `xsim/` renders `scripts/sim_xsim.py` from `xsim/template.py`, driving
+  `xvlog`, `xvhdl`, `xelab` and `xsim`. Each generated script is standalone
+  and contains only the commands for its own simulator.
