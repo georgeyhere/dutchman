@@ -257,12 +257,12 @@ class CommandTests(RequestCase):
         self.assert_unchanged(before, proc, ok=True, needle="RUN")
 
     def test_unimplemented_targets_are_not_in_make_and_later_cli_commands_say_so(self):
-        for target in ("plan", "tcl", "check", "sim", "test", "sw", "all", "status"):
+        for target in ("plan", "tcl", "check", "sim", "sw", "all", "status"):
             with self.subTest(make_target=target):
                 proc = self.make(target)
                 self.assertNotEqual(proc.returncode, 0)
                 self.assertIn("No rule to make target", proc.stderr)
-        for target in ("status", "test"):
+        for target in ("status",):
             with self.subTest(cli_target=target):
                 with self.assertRaisesRegex(DutchmanError, "not available yet"):
                     parse_command(target, root=self.root)

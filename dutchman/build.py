@@ -19,6 +19,13 @@ from .shared.errors import DutchmanError
 from .shared.files import read_text, write_if_changed
 from .shared.projects import ProjectInfo
 from .shared.results import Result, load_build_state, save_build_state
+from .sim.generate import (
+    Recipe as SimRecipe,
+    generate as generate_simulation,
+    parse_sim_options,
+)
+from .sim.paths import SimPaths
+from .sim.run import run as run_simulation
 from .vitis.generate import (
     Recipe as VitisRecipe,
     generate as generate_software,
@@ -39,6 +46,7 @@ class Build:
     root: str
     hardware: Recipe | None = None
     software: VitisRecipe | None = None
+    simulation: SimRecipe | None = None
     forget: tuple[str, ...] = ()
     state: dict[str, Result] = field(default_factory=dict)
     previous: dict[str, str | None] = field(default_factory=dict)
@@ -87,6 +95,10 @@ def prepare_clean(args: Arguments, project: Project, workspace: Workspace) -> Bu
     elif args.flow == "sw":
         files = [paths.workspace, paths.script, paths.log]
         keys = [key for key in state if key == "platform" or key.startswith("app:")]
+    elif args.flow == "sim":
+        sim_paths = SimPaths(args.build_root, project)
+        files = [sim_paths.sim_dir, sim_paths.script, sim_paths.log]
+        keys = [key for key in state if key.startswith("sim:")]
     else:
         hardware = VivadoPaths(args.build_root, project)
         files = [hardware.stage_dir(stage) for stage in STAGE_DIRS]
@@ -124,6 +136,25 @@ def prepare_build(args: Arguments, info: ProjectInfo) -> Build:
     root = workspace.root
     if args.target == "clean":
         return prepare_clean(args, project, workspace)
+
+    if args.target == "test" or (args.target == "generate" and args.flow == "sim"):
+        sim_opts = parse_sim_options(args)
+        project = validate_inputs(info.config_path, data, (), sim=True, sim_name=sim_opts.sim)
+        state = load_build_state(root) if args.target != "generate" else {}
+        sim_paths = SimPaths(args.build_root, project)
+        simulation = generate_simulation(project, sim_paths, args)
+        files = {simulation.path: simulation.text}
+        previous = {path: read_text(path) for path in files}
+        changes = {path: text for path, text in files.items() if previous[path] != text}
+        return Build(
+            args,
+            project,
+            root,
+            simulation=simulation,
+            state=state,
+            previous=previous,
+            changes=changes,
+        )
 
     selection = owned_path(workspace, os.path.join(root, "scripts", "recipe.json"))
     command = resolve_recipe(args, selection)
@@ -192,7 +223,7 @@ def preview_build(build: Build, out: TextIO) -> None:
         return
 
     if build.args.target == "generate":
-        for recipe in (build.hardware, build.software):
+        for recipe in (build.hardware, build.software, build.simulation):
             if recipe:
                 action = "WRITE" if recipe.path in build.changes else "NOTHING"
                 print(f"  {action:<8} scripts    {recipe.path}", file=out)
@@ -233,6 +264,17 @@ def preview_build(build: Build, out: TextIO) -> None:
             print(f"  RUN      app:{name}", file=out)
             print(f"           output: {app['elf']}", file=out)
 
+    if build.simulation:
+        print(f"           script: {build.simulation.path}", file=out)
+        for entry in build.simulation.sets:
+            for case in entry.cases:
+                waves = ", waves" if case.waves else ""
+                print(
+                    f"  RUN      sim:{entry.sim_set.name}/{case.test} "
+                    f"({entry.simulator}, seed {case.seed}{waves})",
+                    file=out,
+                )
+
 
 def generate_build(build: Build) -> None:
     for path, text in build.changes.items():
@@ -252,7 +294,7 @@ def execute_build(build: Build, out: TextIO, environ: Mapping[str, str] | None =
     """Recheck the plan under the lock and stop on any change or tool failure."""
     args = build.args
     project = build.project
-    scripts = ", ".join(r.path for r in (build.hardware, build.software) if r)
+    scripts = ", ".join(r.path for r in (build.hardware, build.software, build.simulation) if r)
 
     # A no-op leaves even an empty workspace untouched.
     if args.target == "clean" and not build.removals and not build.forget:
@@ -297,5 +339,10 @@ def execute_build(build: Build, out: TextIO, environ: Mapping[str, str] | None =
         if build.software:
             vitis = VitisPaths(args.build_root, project)
             if not run_software(vitis, workspace, build.software, state, out, environ):
+                return 1
+
+        if build.simulation:
+            sim_paths = SimPaths(args.build_root, project)
+            if not run_simulation(sim_paths, workspace, build.simulation, state, out, environ):
                 return 1
         return 0

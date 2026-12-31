@@ -55,14 +55,15 @@ directory path do not interfere with pattern matching.
 
 ### Filelists (`.f`)
 
-`[sources] rtl` may point to `.f` filelists. Dutchman expands `.f` files in
-Python before generating tool recipes so every tool receives the exact same
-ordered file list:
+Any HDL list (`[sources] rtl`, `[sim.*] rtl`, `[sim.*] testbench`) may point
+to `.f` filelists. Dutchman expands `.f` files in Python before generating tool
+recipes so Vivado, Verilator and XSim receive the exact same ordered file list:
 
 - Paths inside a `.f` file resolve relative to that `.f` file's own folder.
 - `#` and `//` comments, blank lines, globs and nested `.f` files (`-f`, `-F`
   or bare `*.f`, with cycle detection) are supported.
-- `+incdir+<dir>` lines add include directories for Vivado (`include_dirs`).
+- `+incdir+<dir>` lines add include directories for Vivado (`include_dirs`),
+  Verilator (`-I`) and XSim (`-i`).
 
 ### Standalone IP
 
@@ -177,7 +178,33 @@ manifest folder. Include directories become Vitis user include directories.
 Custom `cflags` are unsupported. Remove any persistent `[platform] xsa` entry
 and use `make build FLOW=sw XSA=<file>` for an external handoff.
 
+## `[sim.*]`
+
+Declare one or more testbench sets under `[sim.<name>]` for `make test`:
+
+```toml
+[sim.led_ctrl]
+simulator = "verilator"        # "verilator" or "xsim"
+top = "tb_led_ctrl"            # required testbench top module
+rtl = ["rtl/common/common.f", "rtl/led_ctrl/led_ctrl.f"]  # optional; defaults to [sources] rtl
+testbench = ["sim/axil_bfm.svh", "sim/tb_led_ctrl.sv"]    # required; never synthesized
+include = ["sim"]              # optional extra include directories
+tests = ["reset", "magic", "scratch", "leds", "slverr"]   # optional; omit for single-run benches
+timeout_s = 30                 # optional per-test wall-clock timeout (default 60)
+
+[sim.led_ctrl.regressions]
+smoke = ["reset", "magic", "leds"]
+```
+
+- When `tests` is declared, Dutchman compiles once per set and runs each
+  selected case with `+TEST=<case>` and `+SEED=<seed>`, expecting
+  `DUTCHMAN: PASS <case>` in stdout.
+- When `tests` is omitted, the bench runs once and must emit `DUTCHMAN: PASS`.
+- Passing `WAVES=1` enables simulator waveform support (`--trace` for
+  Verilator, `-debug typical` for XSim) and passes `+WAVES=<path>`.
+
 ## Tool locations
 
-Put the selected tools (`vivado` and/or `vitis`) on `PATH` before
-building. See {doc}`getting-started` for setup and migration.
+Put the selected tools (`vivado`, `vitis`, `verilator`, and/or `xsim`) on
+`PATH` before building or running simulations. See {doc}`getting-started` for
+setup and migration.
