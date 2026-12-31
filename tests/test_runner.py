@@ -525,12 +525,28 @@ class TimingReportingTests(SessionCase):
                 for key in ("timing", "route_status", "drc"):
                     self.assertTrue(Path(self.layout.report("route", key)).is_file())
                 self.assertEqual(self.status("bitstream").status, CURRENT)
-                self.assertIn("timing: WNS -0.327 ns, WHS 0.248 ns", out)
+                self.assertIn("timing NOT MET: WNS -0.327 ns, WHS 0.248 ns, WPWS unavailable", out)
                 for kind in ("timing", "route_status", "drc"):
                     self.assertIn(self.layout.report("route", kind), out)
                 calls = [os.path.basename(c) for c in self.vivado_calls()]
                 self.assertEqual(calls, ["build.tcl"])
                 self.assertIn("bitstream", script_stages(self.vivado_calls()[0]))
+
+    def test_pulse_width_only_failure_reports_wpws_and_reaches_bitstream(self):
+        rpt = self.write_timing(
+            "| Design Timing Summary\n"
+            "| ---------------------\n"
+            "    WNS(ns)      TNS(ns)  TNS Failing Endpoints  TNS Total Endpoints      WHS(ns)      THS(ns)  THS Failing Endpoints  THS Total Endpoints     WPWS(ns)     TPWS(ns)  TPWS Failing Endpoints  TPWS Total Endpoints\n"
+            "    -------      -------  ---------------------  -------------------      -------      -------  ---------------------  -------------------     --------     --------  ----------------------  --------------------\n"
+            "      0.216        0.000                      0                   27        0.051        0.000                      0                   27       -0.489       -0.489                       1                    28\n"
+            "\n"
+            "Timing constraints are not met.\n"
+        )
+        stages = ("project", "synth", "opt", "place", "route", "bitstream")
+        rc, out, err = self.main("hw", touch=self.products(*stages), timing_report=rpt)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.status("bitstream").status, CURRENT)
+        self.assertIn("timing NOT MET: WNS 0.216 ns, WHS 0.051 ns, WPWS -0.489 ns", out)
 
     def test_fatal_bitstream_drc_fails_bitstream_and_keeps_route_metrics_in_both_modes(self):
         rpt = self.write_timing(_timing_report("-0.327", "0.248", tns="-4.120", failing="3"))
@@ -543,21 +559,141 @@ class TimingReportingTests(SessionCase):
                 self.layout = VivadoPaths(build_dir, self.p)
                 open(self.calls, "w").close()
                 kw = dict(rc=1, stop_at="bitstream")
-                rc, out, err = self.main("hw", "--build-dir", build_dir,
-                                         touch=self.products(*early), timing_report=rpt,
-                                         log_text="ERROR: [DRC NSTD-1] Unspecified I/O Standard", **kw)
+                rc, out, err = self.main(
+                    "hw",
+                    "--build-dir",
+                    build_dir,
+                    touch=self.products(*early),
+                    timing_report=rpt,
+                    log_text="ERROR: [DRC NSTD-1] Unspecified I/O Standard",
+                    **kw,
+                )
                 self.assertEqual(rc, 1, out + err)
                 self.assertEqual(self.status("route").status, CURRENT)
                 self.assertEqual(self.status("bitstream").status, FAILED_STATUS)
                 self.assertIn("bitstream", out)
-                self.assertIn("timing: WNS -0.327 ns, WHS 0.248 ns", out)
+                self.assertIn("timing NOT MET: WNS -0.327 ns, WHS 0.248 ns, WPWS unavailable", out)
 
     def test_unavailable_timing_metrics_are_reported_explicitly(self):
         rpt = self.write_timing("no summary table\n")
         record_chain(self.layout, "place")
         rc, out, err = self.main("route", touch=self.products("route"), timing_report=rpt)
         self.assertEqual(rc, 0, out + err)
-        self.assertIn("timing: WNS unavailable, WHS unavailable", out)
+        self.assertIn(
+            "timing (status unknown): WNS unavailable, WHS unavailable, WPWS unavailable", out
+        )
+
+
+class FailureErrorSummaryTests(SessionCase):
+    def _fail_hw(self, log_text=""):
+        early = ("project", "synth", "opt")
+        return self.main(
+            "hw",
+            touch=self.products(*early),
+            stop_at="place",
+            rc=1,
+            log_text=log_text,
+        )
+
+    def test_one_error_is_repeated_and_critical_warning_is_omitted(self):
+        log_text = (
+            "INFO: [Place 30-1] starting placement\n"
+            "CRITICAL WARNING: [Place 30-574] Poor placement for clock pin\n"
+            "ERROR: [Place 30-575] Sub-optimal placement for a clock-capable IO pin and MMCM pair\n"
+        )
+        rc, out, err = self._fail_hw(log_text)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("hw FAILED at place", out)
+        self.assertIn(
+            "  errors:\n"
+            "    ERROR: [Place 30-575] Sub-optimal placement for a clock-capable IO pin and MMCM pair\n",
+            out,
+        )
+        self.assertNotIn("CRITICAL WARNING", out)
+        self.assertNotIn("more distinct", out)
+
+    def test_many_errors_show_first_five_in_order_and_count_the_rest(self):
+        long_detail = "x" * 240
+        lines = [
+            f"ERROR: [Place 30-575] first error {long_detail}",
+            "INFO: [Place 30-2] intervening message",
+            "ERROR: [Place 30-100] second error",
+            "ERROR: [Place 30-101] third error",
+            "ERROR: [Place 30-102] fourth error",
+            "ERROR: [Place 30-103] fifth error",
+            "ERROR: [Place 30-104] sixth error",
+            "ERROR: [Common 17-69] Command failed: Placer could not place all instances",
+        ]
+        rc, out, err = self._fail_hw("\n".join(lines))
+        self.assertEqual(rc, 1, out + err)
+        expected_first = f"ERROR: [Place 30-575] first error {long_detail}"[:197] + "..."
+        self.assertEqual(len(expected_first), 200)
+        self.assertIn(f"    {expected_first}\n", out)
+        for n, code in (
+            ("second", "30-100"),
+            ("third", "30-101"),
+            ("fourth", "30-102"),
+            ("fifth", "30-103"),
+        ):
+            self.assertIn(f"    ERROR: [Place {code}] {n} error\n", out)
+        self.assertNotIn("sixth error", out)
+        self.assertNotIn("Common 17-69", out)
+        self.assertIn("    ... and 2 more distinct errors in the log\n", out)
+        positions = [
+            out.index(marker) for marker in (expected_first, "second", "third", "fourth", "fifth")
+        ]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_duplicate_errors_are_deduplicated_and_not_counted_as_more(self):
+        lines = [
+            "ERROR: [Place 30-575] Sub-optimal placement",
+            "ERROR: [Place 30-575] Sub-optimal placement",
+            "ERROR: [Common 17-69] Placer could not place all instances",
+            "ERROR: [Common 17-69] Placer could not place all instances",
+        ]
+        rc, out, err = self._fail_hw("\n".join(lines))
+        self.assertEqual(rc, 1, out + err)
+        self.assertEqual(out.count("ERROR: [Place 30-575] Sub-optimal placement"), 1)
+        self.assertEqual(out.count("ERROR: [Common 17-69] Placer could not place all instances"), 1)
+        self.assertNotIn("more distinct", out)
+
+    def test_no_error_line_omits_errors_section(self):
+        log_text = (
+            "INFO: [Place 30-1] starting\n"
+            "CRITICAL WARNING: [Place 30-574] only a critical warning\n"
+        )
+        rc, out, err = self._fail_hw(log_text)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("hw FAILED at place", out)
+        self.assertNotIn("  errors:", out)
+
+    def test_missing_or_unreadable_log_preserves_original_failure(self):
+        session = runner._SessionContext(
+            paths=self.layout,
+            run_id="run-1",
+            recipe=mock.Mock(path=self.layout.script),
+            log=os.path.join(self._tmp, "missing-vivado.log"),
+            cwd=self.layout.log_dir,
+            argv=("vivado",),
+        )
+        result = runner.SessionResult(
+            1,
+            (
+                runner.StageOutcome("opt", True, "verified"),
+                runner.StageOutcome(
+                    "place", False, "the session stopped during place (exit status 1)"
+                ),
+            ),
+        )
+        buf = io.StringIO()
+        runner._report(session, result, buf)
+        out = buf.getvalue()
+        self.assertIn("hw FAILED at place (the session stopped during place (exit status 1))", out)
+        self.assertIn("verified before the failure: opt", out)
+        self.assertIn(f"log:    {session.log}", out)
+        self.assertIn(f"script: {session.recipe.path}", out)
+        self.assertNotIn("  errors:", out)
+        self.assertEqual(runner._log_errors(session.log), ([], 0))
 
 
 class TargetRecordTests(SessionCase):

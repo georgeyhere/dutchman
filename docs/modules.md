@@ -128,7 +128,7 @@ list of problems, one per line.
 | `template.tcl` | Execute the selected Vivado stages, including IP staging, block designs, hooks, checkpoint guards and reports. |
 | `paths.py` | Name the workspace files and enumerate required products per stage. |
 | `run.py` | Invoke Vivado, verify markers and products, update active results and check local predecessors. |
-| `reports.py` | Parse setup and hold slack from the timing summary. |
+| `reports.py` | Parse setup, hold and pulse-width slack and timing status from the timing summary. |
 
 `generate.py` serializes configuration values with `quote()` and `tcl_list()`
 from `shared/tcl.py`. The generated script includes the complete template.
