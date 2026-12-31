@@ -1,13 +1,14 @@
 # Zybo Z7-20 Demos
 
 `examples/zybo_demo/` is laid out like a consumer repository for the Digilent
-Zybo Z7-20 (`xc7z020clg400-1`) with three demos.
+Zybo Z7-20 (`xc7z020clg400-1`) with four demos.
 
 | Project | Sources | Board files | Stages | Outputs |
 | --- | --- | --- | --- | --- |
 | `blinky` (default) | RTL counter (`blinky/rtl/blinky.sv`), clock XDC, shared LED XDC, place pre-hook | Not required | 7 (`phys_opt` enabled) | `bit/blinky.bit` |
 | [`rtl_ip`](rtl_ip/README.md) | SystemVerilog, two Clocking Wizards and AXI GPIO created from Tcl | Not required | 6 (`phys_opt` off) | `bit/top.bit` |
 | `ps_gpio` | Authored Zynq PS7 + AXI GPIO block design (`ps_gpio/bd/system.tcl`), shared LED XDC | Required | 6 (`phys_opt` off) | `xsa/early.xsa`, `bit/system_wrapper.bit`, `bit/ps_gpio.xsa` |
+| [`ps_custom_ip`](ps_custom_ip/README.md) | Hybrid PS7 BD (AXI GPIO switches) + `.f` filelists + custom SV AXI4-Lite LED IP + Verilator/XSim benches + Vitis app | Required for HW (not for `make test`) | 6 (`phys_opt` off) | `xsa/early.xsa`, `bit/top.bit`, `bit/ps_custom_ip.xsa`, `switch_leds.elf` |
 
 ## Directory conventions
 

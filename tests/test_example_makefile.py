@@ -120,6 +120,7 @@ class ExampleMakefileSpaceTests(unittest.TestCase):
         self.assertIn("(default)", blinky[0])
         self.assertIn("ps_gpio", proc.stdout)
         self.assertIn("rtl_ip", proc.stdout)
+        self.assertIn("ps_custom_ip", proc.stdout)
 
     def test_make_C_lists_all_projects(self):
         before = self.tree()
@@ -132,7 +133,8 @@ class ExampleMakefileSpaceTests(unittest.TestCase):
         # make -C works in its own folder, so that is also the caller folder.
         self.assertEqual(argv[argv.index("--caller-dir") + 1], self.example)
         self.assertEqual(
-            [argv[i + 1] for i, a in enumerate(argv) if a == "--search"], ["blinky", "ps_gpio", "rtl_ip"]
+            [argv[i + 1] for i, a in enumerate(argv) if a == "--search"],
+            ["blinky", "ps_gpio", "rtl_ip", "ps_custom_ip"],
         )
         self.assertEqual(argv[argv.index("--project") + 1], "")
         self.assertEqual(argv[argv.index("--default-project") + 1], "blinky")
@@ -153,7 +155,8 @@ class ExampleMakefileSpaceTests(unittest.TestCase):
         # An external make -f keeps the folder make started in as the caller.
         self.assertEqual(argv[argv.index("--caller-dir") + 1], self.elsewhere)
         self.assertEqual(
-            [argv[i + 1] for i, a in enumerate(argv) if a == "--search"], ["blinky", "ps_gpio", "rtl_ip"]
+            [argv[i + 1] for i, a in enumerate(argv) if a == "--search"],
+            ["blinky", "ps_gpio", "rtl_ip", "ps_custom_ip"],
         )
         self.assertEqual(argv[argv.index("--default-project") + 1], "blinky")
         self.assertEqual(self.tree(), before)

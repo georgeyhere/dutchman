@@ -26,7 +26,7 @@ PLACEHOLDER = "<repo>"
 def reference_files():
     """Map of path relative to OUT -> script text with machine paths removed."""
     files = {}
-    for project in load_projects(DEMO, ["blinky", "ps_gpio", "rtl_ip"]):
+    for project in load_projects(DEMO, ["blinky", "ps_gpio", "rtl_ip", "ps_custom_ip"]):
         layout = VivadoPaths(os.path.join(DEMO, "build"), project)
         script = generate(layout, tuple(stages_for(project)))
         files[os.path.join(project.name, "build.tcl")] = script.text.replace(REPO, PLACEHOLDER)
