@@ -1,6 +1,7 @@
 """Tool-free tests for the Vivado XSim backend and mixed-simulator projects."""
 
 import os
+import subprocess
 import unittest
 from pathlib import Path
 
@@ -320,6 +321,70 @@ timeout_s = 1
         proc = self.make("test", "PROJECT=slow", env=self.sim_env(FAKE_SLEEP="2"))
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("timeout after 1s", proc.stdout)
+
+
+class PsCustomIpExampleSimTests(unittest.TestCase):
+    def test_example_ps_custom_ip_sim_dry_run_plans_both_verilator_and_xsim(self):
+        demo = str(Path(__file__).resolve().parent.parent / "examples" / "zybo_demo")
+        proc = subprocess.run(
+            ["make", "-C", demo, "test", "PROJECT=ps_custom_ip", "DRYRUN=1"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("scripts/sim_verilator.py", proc.stdout)
+        self.assertIn("scripts/sim_xsim.py", proc.stdout)
+        self.assertIn("RUN      sim:led_ctrl/reset (verilator, seed 1)", proc.stdout)
+        self.assertIn("RUN      sim:led_ctrl/slverr (verilator, seed 1)", proc.stdout)
+        self.assertIn("RUN      sim:fpga_core/default (xsim, seed 1)", proc.stdout)
+
+        # Regression selection limits to led_ctrl on Verilator only.
+        proc = subprocess.run(
+            [
+                "make",
+                "-C",
+                demo,
+                "test",
+                "PROJECT=ps_custom_ip",
+                "SIM=led_ctrl",
+                "REGRESSION=smoke",
+                "DRYRUN=1",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("scripts/sim_verilator.py", proc.stdout)
+        self.assertNotIn("scripts/sim_xsim.py", proc.stdout)
+        self.assertIn("RUN      sim:led_ctrl/reset (verilator, seed 1)", proc.stdout)
+        self.assertIn("RUN      sim:led_ctrl/magic (verilator, seed 1)", proc.stdout)
+        self.assertIn("RUN      sim:led_ctrl/leds (verilator, seed 1)", proc.stdout)
+        self.assertNotIn("slverr", proc.stdout)
+
+        # SIMULATOR= overrides all selected sets onto one backend.
+        for sim_tool, expected_script, excluded_script in (
+            ("verilator", "scripts/sim_verilator.py", "scripts/sim_xsim.py"),
+            ("xsim", "scripts/sim_xsim.py", "scripts/sim_verilator.py"),
+        ):
+            with self.subTest(simulator=sim_tool):
+                proc = subprocess.run(
+                    [
+                        "make",
+                        "-C",
+                        demo,
+                        "test",
+                        "PROJECT=ps_custom_ip",
+                        f"SIMULATOR={sim_tool}",
+                        "DRYRUN=1",
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+                self.assertIn(expected_script, proc.stdout)
+                self.assertNotIn(excluded_script, proc.stdout)
+                self.assertIn(f"RUN      sim:led_ctrl/reset ({sim_tool}, seed 1)", proc.stdout)
+                self.assertIn(f"RUN      sim:fpga_core/default ({sim_tool}, seed 1)", proc.stdout)
 
 
 if __name__ == "__main__":

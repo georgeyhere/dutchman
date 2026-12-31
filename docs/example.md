@@ -1,7 +1,7 @@
 # The Zybo demo example
 
 `examples/zybo_demo/` is laid out exactly like a consumer repository. It holds
-three projects for the Digilent Zybo Z7-20 (`xc7z020clg400-1`) that share one
+four projects for the Digilent Zybo Z7-20 (`xc7z020clg400-1`) that share one
 constraints file:
 
 | Project | What it builds | What it shows |
@@ -9,6 +9,7 @@ constraints file:
 | `blinky` | An RTL-only LED counter on the 125 MHz clock | Globs, shared constraints, synth options, directives, a hook, phys_opt, route slack and DRC reports |
 | `rtl_ip` | Two Clocking Wizards and AXI GPIO in SystemVerilog | Standalone IP customizations created by Tcl scripts |
 | `ps_gpio` | A block design: Zynq PS7 with UART1 and an AXI GPIO driving the LEDs | Board files, a board part, block designs, early and final XSA, two standalone apps |
+| `ps_custom_ip` | Hybrid PS7 BD (AXI GPIO switches) + custom pure-SV AXI4-Lite LED IP | `.f` filelists, packed SV structs + BD port macro, Verilator/XSim `make test` with regressions, Vitis BSP + custom register header |
 
 All three designs have produced bitstreams with Vivado 2026.2.
 See {doc}`roadmap` for the scope of the native checks.
@@ -34,6 +35,12 @@ examples/zybo_demo/
   ps_gpio/
     dutchman.toml
     bd/system.tcl
+  ps_custom_ip/
+    dutchman.toml
+    bd/ps_soc.tcl                hybrid PS7 + AXI GPIO switches + external m_axil
+    rtl/                         common.f, led_ctrl/led_ctrl.f, fpga_core.sv, top.sv
+    sim/                         tb_led_ctrl.sv, tb_fpga_core.sv, axil_bfm.svh
+    sw/                          led_ctrl_regs.h + switch_leds Vitis app
   build/                         created by Dutchman; git-ignored (or any
                                  BUILD_DIR)
 ```
@@ -42,7 +49,7 @@ examples/zybo_demo/
 
 ```make
 include $(subst |,\ ,$(dir $(patsubst |%,%,$(subst $() ,|,$(MAKEFILE_LIST)))))../../dutchman.mk
-PROJECTS := blinky ps_gpio rtl_ip
+PROJECTS := blinky ps_gpio rtl_ip ps_custom_ip
 DEFAULT_PROJECT := blinky
 ```
 
