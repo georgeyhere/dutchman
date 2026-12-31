@@ -44,7 +44,7 @@ Each folder must exist.
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `top` | string, required | Top module name |
-| `rtl` | list of files or globs | `.v .sv .vh .svh .vhd .vhdl` |
+| `rtl` | list of files, globs or `.f` filelists | `.v .sv .vh .svh .vhd .vhdl` and `.f` filelists |
 | `constraints` | list of files or globs | `.xdc .tcl`, added in the order listed |
 | `ip` | list of files or globs | `.tcl` scripts and `.xci .xcix` customizations, processed in order |
 | `block_designs` | list | Each item is a path, or `{ script = "…", format = "exported" \| "authored" }` |
@@ -52,6 +52,17 @@ Each folder must exist.
 At least one of `rtl`, `ip` or `block_designs` is needed. Globs expand relative
 to the manifest's folder, so glob metacharacters such as `[...]` in the project
 directory path do not interfere with pattern matching.
+
+### Filelists (`.f`)
+
+`[sources] rtl` may point to `.f` filelists. Dutchman expands `.f` files in
+Python before generating tool recipes so every tool receives the exact same
+ordered file list:
+
+- Paths inside a `.f` file resolve relative to that `.f` file's own folder.
+- `#` and `//` comments, blank lines, globs and nested `.f` files (`-f`, `-F`
+  or bare `*.f`, with cycle detection) are supported.
+- `+incdir+<dir>` lines add include directories for Vivado (`include_dirs`).
 
 ### Standalone IP
 

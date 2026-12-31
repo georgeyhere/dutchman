@@ -144,6 +144,8 @@ def generate(paths: VivadoPaths, stages: tuple[str, ...], dcp: str | None = None
                 value for bd in project.block_designs for value in (bd.script, bd.format)
             ),
         )
+        if project.rtl_include:
+            config["include_dirs"] = project.rtl_include
 
     #--------------------------#
     # Selected Stages          #

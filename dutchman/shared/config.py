@@ -9,6 +9,7 @@ import difflib
 import glob
 import os
 import re
+import shlex
 from dataclasses import dataclass, field
 from typing import Collection, Iterable, Dict, Optional, Tuple
 
@@ -137,6 +138,8 @@ class Project:
     platform: Optional[Platform] = None
     apps: Tuple[App, ...] = ()
     hw_session: str = "single"
+    rtl_include: Tuple[str, ...] = ()
+    filelists: Tuple[str, ...] = ()
 
     def step(self, name: str) -> Step:
         return self.steps[name]
@@ -311,6 +314,221 @@ def resolve_files(
     return out
 
 
+def _strip_filelist_comment(line: str) -> str:
+    """Remove # and // comments from one .f filelist line."""
+    for marker in ("//", "#"):
+        idx = line.find(marker)
+        if idx != -1:
+            line = line[:idx]
+    return line.strip()
+
+
+def _expand_filelist(
+    table: "_Table",
+    key: str,
+    root: str,
+    filelist_path: str,
+    *,
+    validate: bool,
+    out_files: list[str],
+    out_includes: list[str],
+    out_filelists: list[str],
+    stack: tuple[str, ...],
+) -> None:
+    real = os.path.realpath(filelist_path)
+    rel = os.path.relpath(filelist_path, root)
+    if real in stack:
+        if validate:
+            table.problem(key, f"filelist cycle involving '{rel}'")
+        return
+    if filelist_path not in out_filelists:
+        out_filelists.append(filelist_path)
+    try:
+        with open(filelist_path, encoding="utf-8") as stream:
+            lines = stream.readlines()
+    except UnicodeDecodeError:
+        if validate:
+            table.problem(key, f"filelist '{rel}' must be UTF-8")
+        return
+    except OSError as exc:
+        if validate:
+            table.problem(key, f"cannot read filelist '{rel}': {exc.strerror}")
+        return
+
+    base = os.path.dirname(filelist_path)
+    next_stack = stack + (real,)
+    for lineno, raw in enumerate(lines, 1):
+        cleaned = _strip_filelist_comment(raw)
+        if not cleaned:
+            continue
+        try:
+            tokens = shlex.split(cleaned)
+        except ValueError as exc:
+            if validate:
+                table.problem(key, f"filelist '{rel}' line {lineno}: {exc}")
+            continue
+        idx = 0
+        while idx < len(tokens):
+            tok = tokens[idx]
+            idx += 1
+            if tok.startswith("+incdir+"):
+                dirs = [part for part in tok[len("+incdir+"):].split("+") if part]
+                if not dirs:
+                    if validate:
+                        table.problem(key, f"filelist '{rel}' line {lineno}: empty +incdir+ entry")
+                    continue
+                for entry in dirs:
+                    full = os.path.normpath(os.path.join(base, entry))
+                    if validate and not os.path.isdir(full):
+                        table.problem(
+                            key,
+                            f"filelist '{rel}' line {lineno}: include folder not found: {entry}",
+                        )
+                    elif full not in out_includes:
+                        out_includes.append(full)
+            elif tok in ("-f", "-F"):
+                if idx >= len(tokens):
+                    if validate:
+                        table.problem(key, f"filelist '{rel}' line {lineno}: '{tok}' requires a path")
+                    continue
+                nested = tokens[idx]
+                idx += 1
+                full = os.path.normpath(os.path.join(base, nested))
+                if not os.path.isfile(full):
+                    if validate:
+                        table.problem(
+                            key, f"filelist '{rel}' line {lineno}: filelist not found: {nested}"
+                        )
+                    elif full not in out_filelists:
+                        out_filelists.append(full)
+                else:
+                    _expand_filelist(
+                        table,
+                        key,
+                        root,
+                        full,
+                        validate=validate,
+                        out_files=out_files,
+                        out_includes=out_includes,
+                        out_filelists=out_filelists,
+                        stack=next_stack,
+                    )
+            elif tok.startswith(("-", "+")):
+                if validate:
+                    table.problem(
+                        key, f"filelist '{rel}' line {lineno}: unsupported filelist option '{tok}'"
+                    )
+            else:
+                _resolve_hdl_entry(
+                    table,
+                    key,
+                    root,
+                    base,
+                    tok,
+                    validate=validate,
+                    out_files=out_files,
+                    out_includes=out_includes,
+                    out_filelists=out_filelists,
+                    stack=next_stack,
+                    origin=f"filelist '{rel}' line {lineno}: ",
+                )
+
+
+def _resolve_hdl_entry(
+    table: "_Table",
+    key: str,
+    root: str,
+    base: str,
+    pattern: str,
+    *,
+    validate: bool,
+    out_files: list[str],
+    out_includes: list[str],
+    out_filelists: list[str],
+    stack: tuple[str, ...],
+    origin: str = "",
+) -> None:
+    full = os.path.normpath(os.path.join(base, pattern))
+    if os.path.isfile(full):
+        matches = [full]
+    elif glob.has_magic(pattern):
+        matches = _glob_matches(base, pattern)
+        if not matches and validate:
+            table.problem(key, f"{origin}'{pattern}' matches no files")
+    else:
+        matches = []
+        if validate:
+            table.problem(key, f"{origin}file not found: {pattern}")
+    if not matches and not validate:
+        if pattern.lower().endswith(".f"):
+            if full not in out_filelists:
+                out_filelists.append(full)
+        elif full not in out_files:
+            out_files.append(full)
+        return
+    for m in matches:
+        ext = os.path.splitext(m)[1].lower()
+        if ext == ".f":
+            _expand_filelist(
+                table,
+                key,
+                root,
+                m,
+                validate=validate,
+                out_files=out_files,
+                out_includes=out_includes,
+                out_filelists=out_filelists,
+                stack=stack,
+            )
+        elif validate and ext not in HDL_EXTENSIONS:
+            table.problem(
+                key,
+                f"{origin}'{os.path.relpath(m, root)}' has an unsupported extension "
+                f"(expected one of {', '.join(sorted((*HDL_EXTENSIONS, '.f')))})",
+            )
+        elif m not in out_files:
+            out_files.append(m)
+
+
+def resolve_hdl_files(
+    table: "_Table",
+    key: str,
+    root: str,
+    patterns: Iterable[str],
+    *,
+    validate: bool = True,
+    expand: bool = True,
+) -> tuple[list[str], list[str], list[str]]:
+    """Resolve HDL files, globs and .f filelists, returning (files, include_dirs, filelists)."""
+    if not expand:
+        files = []
+        filelists = []
+        for pattern in patterns:
+            full = os.path.normpath(os.path.join(root, pattern))
+            if pattern.lower().endswith(".f"):
+                filelists.append(full)
+            else:
+                files.append(full)
+        return files, [], filelists
+    files: list[str] = []
+    includes: list[str] = []
+    filelists: list[str] = []
+    for pattern in patterns:
+        _resolve_hdl_entry(
+            table,
+            key,
+            root,
+            root,
+            pattern,
+            validate=validate,
+            out_files=files,
+            out_includes=includes,
+            out_filelists=filelists,
+            stack=(),
+        )
+    return files, includes, filelists
+
+
 def resolve_dirs(
     table: "_Table", key: str, root: str, paths: Iterable[str], *, validate: bool = True
 ) -> list[str]:
@@ -363,12 +581,11 @@ def _read_sources(src, root, *, validate_inputs, require_top=None, expand=True):
     if require_top is None:
         require_top = validate_inputs
     top_name = src.string("top", required=require_top)
-    rtl = resolve_files(
+    rtl, rtl_include, filelists = resolve_hdl_files(
         src,
         "rtl",
         root,
         src.strings("rtl"),
-        set(HDL_EXTENSIONS),
         validate=validate_inputs,
         expand=expand,
     )
@@ -414,7 +631,7 @@ def _read_sources(src, root, *, validate_inputs, require_top=None, expand=True):
     if validate_inputs and not (rtl or bds or ip) and src.has("top"):
         src.problem(None, "declares no rtl, ip or block_designs")
     src.finish()
-    return top_name, rtl, constraints, ip, bds
+    return top_name, rtl, rtl_include, filelists, constraints, ip, bds
 
 
 def _read_steps(top, root, *, stages, full, expand=True):
@@ -572,7 +789,7 @@ def _parse_project(path, data, operation, stages=(), selected=None):
     repos.finish()
 
     expand_existing = operation != "discovery"
-    top_name, rtl, constraints, ip, bds = _read_sources(
+    top_name, rtl, rtl_include, filelists, constraints, ip, bds = _read_sources(
         top.table("sources"),
         root,
         validate_inputs=project_inputs,
@@ -633,4 +850,5 @@ def _parse_project(path, data, operation, stages=(), selected=None):
         rtl=tuple(rtl), constraints=tuple(constraints), ip=tuple(ip),
         block_designs=tuple(bds), jobs=jobs, steps=steps,
         platform=platform, apps=tuple(apps), hw_session=hw_session,
+        rtl_include=tuple(rtl_include), filelists=tuple(filelists),
     )
