@@ -474,6 +474,8 @@ class SelectorArgvTests(ArgvCase):
         for target in (
             "list",
             "generate",
+            "build",
+            "test",
             "project",
             "hw",
             "synth",

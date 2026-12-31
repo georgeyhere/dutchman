@@ -77,6 +77,7 @@ OBSOLETE_BUILD_KEYS = {"attempt": _ATTEMPTS_GONE, "attempts": _ATTEMPTS_GONE}
 
 HDL_EXTENSIONS = {".v": "verilog", ".sv": "systemverilog", ".vh": "verilog header",
                   ".svh": "systemverilog header", ".vhd": "vhdl", ".vhdl": "vhdl"}
+SIMULATORS = ("verilator",)
 
 
 @dataclass(frozen=True)
@@ -117,6 +118,20 @@ class Platform:
 
 
 @dataclass(frozen=True)
+class SimSet:
+    name: str
+    simulator: str
+    top: str
+    rtl: Tuple[str, ...]
+    testbench: Tuple[str, ...]
+    include: Tuple[str, ...] = ()
+    tests: Tuple[str, ...] = ()
+    regressions: Tuple[Tuple[str, Tuple[str, ...]], ...] = ()
+    timeout_s: int = 60
+    filelists: Tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Project:
     name: str
     config_path: str           # absolute path of the dutchman.toml
@@ -140,6 +155,7 @@ class Project:
     hw_session: str = "single"
     rtl_include: Tuple[str, ...] = ()
     filelists: Tuple[str, ...] = ()
+    sims: Tuple[SimSet, ...] = ()
 
     def step(self, name: str) -> Step:
         return self.steps[name]
@@ -577,16 +593,18 @@ def validate_manifest_schema(path, data):
     _parse_project(path, data, "discovery")
 
 
-def _read_sources(src, root, *, validate_inputs, require_top=None, expand=True):
+def _read_sources(src, root, *, validate_inputs, validate_rtl=None, require_top=None, expand=True):
     if require_top is None:
         require_top = validate_inputs
+    if validate_rtl is None:
+        validate_rtl = validate_inputs
     top_name = src.string("top", required=require_top)
     rtl, rtl_include, filelists = resolve_hdl_files(
         src,
         "rtl",
         root,
         src.strings("rtl"),
-        validate=validate_inputs,
+        validate=validate_rtl,
         expand=expand,
     )
     constraints = resolve_files(
@@ -742,6 +760,118 @@ def _read_apps(apps_t, root, *, software, full, selected, expand=True):
     return apps
 
 
+def _read_sims(
+    sims_t,
+    root,
+    default_rtl,
+    default_rtl_include,
+    default_filelists,
+    *,
+    sim_active,
+    full,
+    selected_sim,
+    expand=True,
+):
+    sims = []
+    for sim_name in sorted(sims_t.data):
+        validate_inputs = full or (sim_active and (not selected_sim or selected_sim == sim_name))
+        sims_t.used.add(sim_name)
+        st = sims_t.table(sim_name)
+        if not NAME_RE.fullmatch(sim_name):
+            sims_t.problem(sim_name, "simulation names use only letters, digits, '_' and '-'")
+        simulator = st.string("simulator", required=True)
+        if simulator and simulator not in SIMULATORS:
+            st.problem("simulator", f"must be one of {', '.join(repr(s) for s in SIMULATORS)}")
+        top_mod = st.string("top", required=True)
+        if st.has("rtl"):
+            rtl_files, rtl_inc, rtl_fl = resolve_hdl_files(
+                st, "rtl", root, st.strings("rtl"), validate=validate_inputs, expand=expand
+            )
+        else:
+            rtl_files = list(default_rtl)
+            rtl_inc = list(default_rtl_include)
+            rtl_fl = list(default_filelists)
+        tb_files, tb_inc, tb_fl = resolve_hdl_files(
+            st, "testbench", root, st.strings("testbench"), validate=validate_inputs, expand=expand
+        )
+        if validate_inputs and not st.has("testbench"):
+            st.problem("testbench", "is required")
+        elif validate_inputs and not tb_files:
+            st.problem("testbench", "requires at least one testbench file")
+        explicit_inc = resolve_dirs(
+            st, "include", root, st.strings("include"), validate=validate_inputs
+        )
+        merged_inc: list[str] = []
+        for folder in (*explicit_inc, *rtl_inc, *tb_inc):
+            if folder not in merged_inc:
+                merged_inc.append(folder)
+        for path in (*rtl_files, *tb_files):
+            if os.path.splitext(path)[1].lower() in (".svh", ".vh"):
+                folder = os.path.dirname(path)
+                if folder not in merged_inc:
+                    merged_inc.append(folder)
+
+        tests_raw = st.strings("tests")
+        tests: list[str] = []
+        for case in tests_raw:
+            if not NAME_RE.fullmatch(case):
+                st.problem("tests", f"test name '{case}' uses only letters, digits, '_' and '-'")
+            elif case in tests:
+                st.problem("tests", f"duplicate test '{case}'")
+            else:
+                tests.append(case)
+
+        timeout_s = st.get("timeout_s", int, 60)
+        if isinstance(timeout_s, int) and timeout_s < 1:
+            st.problem("timeout_s", "must be at least 1")
+            timeout_s = 60
+
+        reg_t = st.table("regressions")
+        regressions = []
+        for reg_name in sorted(reg_t.data):
+            reg_t.used.add(reg_name)
+            if not NAME_RE.fullmatch(reg_name):
+                reg_t.problem(
+                    reg_name, "regression names use only letters, digits, '_' and '-'"
+                )
+            members = reg_t.strings(reg_name)
+            if not members:
+                reg_t.problem(reg_name, "requires at least one test name")
+            else:
+                dedup: list[str] = []
+                for member in members:
+                    if member not in tests:
+                        reg_t.problem(
+                            reg_name,
+                            f"unknown test '{member}' (must be listed in [sim.{sim_name}] tests)",
+                        )
+                    elif member not in dedup:
+                        dedup.append(member)
+                regressions.append((reg_name, tuple(dedup)))
+        reg_t.finish()
+
+        st.finish(
+            ["simulator", "top", "rtl", "testbench", "include", "tests", "timeout_s", "regressions"]
+        )
+        filelists = tuple(dict.fromkeys((*rtl_fl, *tb_fl)))
+        sims.append(
+            SimSet(
+                name=sim_name,
+                simulator=simulator or "",
+                top=top_mod or "",
+                rtl=tuple(rtl_files),
+                testbench=tuple(tb_files),
+                include=tuple(merged_inc),
+                tests=tuple(tests),
+                regressions=tuple(regressions),
+                timeout_s=timeout_s,
+                filelists=filelists,
+            )
+        )
+    sims_t.finish()
+    return sims
+
+
 def validate_inputs(
     path: str,
     data: dict,
@@ -749,14 +879,19 @@ def validate_inputs(
     *,
     software: bool = False,
     app: str | None = None,
+    sim: bool = False,
+    sim_name: str | None = None,
 ) -> Project:
     """Check the files consumed by the resolved recipe, including saved ranges."""
+    if sim:
+        return _parse_project(path, data, "test", (), sim_name)
     return _parse_project(path, data, "sw" if software else "recipe", stages, app)
 
 
 def _parse_project(path, data, operation, stages=(), selected=None):
     root = os.path.dirname(path)
     full = operation is None
+    sim_active = operation == "test"
     if full or operation in {"hw", "build", "all", "generate"}:
         stages = ("project", "synth", *CHECKPOINT_STEPS, "bitstream")
         phys_opt = data.get("phys_opt")
@@ -788,11 +923,19 @@ def _parse_project(path, data, operation, stages=(), selected=None):
     ip_repos = resolve_dirs(repos, "ip", root, repos.strings("ip"), validate=project_inputs)
     repos.finish()
 
+    sim_table_raw = data.get("sim")
+    sim_needs_default_rtl = False
+    if sim_active and isinstance(sim_table_raw, dict):
+        for sname, sdata in sim_table_raw.items():
+            if (not selected or selected == sname) and isinstance(sdata, dict) and "rtl" not in sdata:
+                sim_needs_default_rtl = True
+
     expand_existing = operation != "discovery"
     top_name, rtl, rtl_include, filelists, constraints, ip, bds = _read_sources(
         top.table("sources"),
         root,
         validate_inputs=project_inputs,
+        validate_rtl=project_inputs or sim_needs_default_rtl,
         require_top=project_inputs or "bitstream" in stages,
         expand=expand_existing,
     )
@@ -827,13 +970,25 @@ def _parse_project(path, data, operation, stages=(), selected=None):
         root,
         software=software,
         full=full,
-        selected=selected,
+        selected=None if sim_active else selected,
         expand=expand_existing,
     )
     if operation == "sw" and not apps:
         top.problem("apps", "software requires at least one configured application")
     if software and apps and platform is None:
         top.problem("apps", "need a [platform] table")
+
+    sims = _read_sims(
+        top.table("sim"),
+        root,
+        rtl,
+        rtl_include,
+        filelists,
+        sim_active=sim_active,
+        full=full,
+        selected_sim=selected if sim_active else None,
+        expand=expand_existing,
+    )
 
     for key, guidance in OBSOLETE_KEYS.items():
         if top.has(key):
@@ -850,5 +1005,5 @@ def _parse_project(path, data, operation, stages=(), selected=None):
         rtl=tuple(rtl), constraints=tuple(constraints), ip=tuple(ip),
         block_designs=tuple(bds), jobs=jobs, steps=steps,
         platform=platform, apps=tuple(apps), hw_session=hw_session,
-        rtl_include=tuple(rtl_include), filelists=tuple(filelists),
+        rtl_include=tuple(rtl_include), filelists=tuple(filelists), sims=tuple(sims),
     )

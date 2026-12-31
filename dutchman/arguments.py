@@ -7,16 +7,16 @@ import shlex
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 
+from .shared.config import SIMULATORS
 from .shared.errors import DutchmanError
 from .shared.files import read_text, resolve_path, validate_file
 from .vivado.generate import DCP_STAGES, STAGE_COMMANDS, STAGE_OF
 
 ALIASES = {"bitstream": "bit"}
-WRITERS = ("generate", "build", "hw", "clean") + STAGE_COMMANDS
+WRITERS = ("generate", "build", "hw", "test", "clean") + STAGE_COMMANDS
 COMMANDS = ("list",) + WRITERS
 LATER = {
     "status": "Phase 3 (re-entry and status)",
-    "test": "the simulation phase",
 }
 SIM_SELECTORS = ("SIM", "TEST", "REGRESSION", "SEED", "SIMULATOR", "WAVES")
 SELECTORS = ("FLOW", "APP", "DCP", "XSA", "START", "STOP") + SIM_SELECTORS
@@ -100,13 +100,15 @@ def _later(command):
 def validate_arguments(command: str, values: dict[str, str], selection: str) -> None:
     """Which selectors each command accepts. Pure: no filesystem access."""
     flow = values.get("FLOW", "hw")
-    if flow not in ("hw", "sw", "all"):
-        raise DutchmanError("FLOW must be hw, sw or all.")
+    if flow not in ("hw", "sw", "all", "sim"):
+        raise DutchmanError("FLOW must be hw, sw, sim or all.")
     if "FLOW" in values and command not in ("generate", "build", "clean"):
         raise DutchmanError("FLOW requires generate, build or clean.")
+    if command == "build" and flow == "sim":
+        raise DutchmanError("Use make test to run simulations.")
     if "APP" in values and flow != "sw":
         raise DutchmanError("APP requires FLOW=sw.")
-    if flow == "sw" and any(key in values for key in ("START", "STOP", "DCP")):
+    if flow in ("sw", "sim") and any(key in values for key in ("START", "STOP", "DCP")):
         raise DutchmanError("START, STOP and DCP select hardware operations.")
     if ("START" in values or "STOP" in values) and command not in ("generate", "build"):
         raise DutchmanError("START and STOP require generate or build.")
@@ -131,11 +133,30 @@ def validate_arguments(command: str, values: dict[str, str], selection: str) -> 
         if selection == "all":
             raise DutchmanError("XSA= applies to one project; it is refused with PROJECT=all.")
     sim = [n for n in SIM_SELECTORS if n in values]
-    if sim and command != "test":
+    sim_allowed = command == "test" or (command == "generate" and flow == "sim")
+    if sim and not sim_allowed:
         raise DutchmanError(
             f"{', '.join(n + '=' for n in sim)} select simulations and are "
             f"refused on make {command}."
         )
+    if sim_allowed:
+        if "TEST" in values and "REGRESSION" in values:
+            raise DutchmanError("Choose either TEST= or REGRESSION=, not both.")
+        if "REGRESSION" in values and "SIM" not in values:
+            raise DutchmanError("REGRESSION= requires SIM=<name>.")
+        if "SEED" in values:
+            try:
+                seed = int(values["SEED"])
+            except ValueError:
+                seed = -1
+            if seed < 0:
+                raise DutchmanError("SEED= must be a non-negative integer.")
+        if "SIMULATOR" in values and values["SIMULATOR"] not in SIMULATORS:
+            raise DutchmanError(
+                f"Unknown SIMULATOR={values['SIMULATOR']}. Choose one of: {', '.join(SIMULATORS)}."
+            )
+        if "WAVES" in values and values["WAVES"].lower() not in ("0", "1", "true", "false"):
+            raise DutchmanError("WAVES= must be 0 or 1.")
 
 
 def parse_command(
