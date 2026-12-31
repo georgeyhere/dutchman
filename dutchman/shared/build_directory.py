@@ -155,12 +155,12 @@ def project_inputs(project):
     either. The project's own folder is the exception: a workspace inside it
     is allowed, but the workspace may not contain or equal it.
     """
-    files = [project.config_path, *project.rtl, *project.constraints, *project.ip]
+    files = [project.config_path, *project.rtl, *project.filelists, *project.constraints, *project.ip]
     files += [bd.script for bd in project.block_designs]
     for step in project.steps.values():
         files += [*step.hooks.pre, *step.hooks.post]
 
-    folders = [*project.ip_repos, *project.board_repos]
+    folders = [*project.ip_repos, *project.board_repos, *project.rtl_include]
     for app in project.apps:
         files += app.sources
         folders += app.include

@@ -13,7 +13,7 @@ together.
 
 ```{eval-rst}
 .. automodule:: dutchman.shared.config
-   :members: load_config, validate_inputs, load_project, Project, Step, Hooks, BlockDesign, Platform, App, resolve_files, resolve_dirs
+   :members: load_config, validate_inputs, load_project, Project, Step, Hooks, BlockDesign, Platform, App, resolve_files, resolve_hdl_files, resolve_dirs
 ```
 
 ## `dutchman.arguments` and `dutchman.build`

@@ -173,6 +173,9 @@ proc ::dutchman::create_vivado_project {} {
     if {[llength $cfg(rtl)]} {
         add_files -norecurse -fileset sources_1 $cfg(rtl)
     }
+    if {[info exists cfg(include_dirs)] && [llength $cfg(include_dirs)]} {
+        set_property include_dirs $cfg(include_dirs) [current_fileset]
+    }
 
     set ip_files {}
     set index 0
