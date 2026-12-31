@@ -21,7 +21,7 @@ the Zybo Z7-20 example designs and a tool-free unit test suite.
 | **Phase 1 — Foundation** | Config validation, project discovery, plain per-stage Tcl generation, single-session and per-stage `make hw` on Vivado 2026.2 | Complete |
 | **Phase 2 — Safe commands & verified results** | Workspace ownership markers and locking, `DRYRUN=1` previews, scoped validation, flat stage paths, explicit `DCP=` entry, standalone `.xci`/`.xcix` isolation, atomic per-stage result records, timing reporting without Dutchman gates | Complete |
 | **Phase 3 — Re-entry & inspection** | Content- and producer-based incremental reuse, partial single-session chains, hook indirect-input tracking, BD-referenced RTL tracking, offline `make status` | Planned |
-| **Simulation** | Named simulation sets and regressions, simulator selection (`SIMULATOR=`), qualified Icarus RTL and XSim project backends | Planned |
+| **Simulation** | Named `[sim.*]` sets and regressions, `.f` filelists, `make test`, standalone Verilator recipe (`dutchman/verilator/`) | In progress |
 | **Phase 4 — Firmware & combined builds** | Vitis 2026.2 Python API for platform, BSP and applications, `FLOW=sw XSA=`, combined `FLOW=all` | In progress |
 
 ## Phase 2 qualification baseline

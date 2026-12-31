@@ -142,7 +142,25 @@ outside it. Use a fresh build root for older unmanaged Vitis workspaces.
 
 `make clean FLOW=sw` removes the Vitis workspace, script, log and software
 results. `APP=` limits cleanup to one application. `make clean FLOW=hw`
-removes hardware outputs including the early XSA. Unqualified clean removes both.
+removes hardware outputs including the early XSA. `make clean FLOW=sim`
+removes simulation outputs. Unqualified clean removes all three.
+
+## Simulation
+
+Configure `[sim.<name>]` sets in `dutchman.toml` (see {doc}`configuration`)
+and put `verilator` on `PATH`:
+
+```sh
+make test DRYRUN=1
+make test
+make test SIM=led_ctrl REGRESSION=smoke
+make test SIM=led_ctrl TEST=scratch SEED=42 WAVES=1
+make generate FLOW=sim SIM=led_ctrl
+```
+
+`make test` writes a standalone per-simulator recipe (`build/<project>/scripts/sim_verilator.py`),
+compiles once per set, runs every selected testcase with timeout and verdict
+checking, and prints a copy-pasteable replay command on failure.
 
 ## Make targets
 
@@ -151,6 +169,7 @@ removes hardware outputs including the early XSA. Unqualified clean removes both
 | `make list` | Lists discovered projects and malformed manifests |
 | `make generate` | Saves the selection and writes the requested scripts without launching tools |
 | `make build` | Generates and runs a new recipe or repeats the saved one |
+| `make test` | Generates per-simulator `scripts/sim_<tool>.py` and runs selected simulation sets/cases |
 | `make help` | Lists the targets, the flags each one accepts and example commands |
 | `make clean` | Removes the Dutchman-owned output of the selected projects. Needs no tools |
 
@@ -163,9 +182,15 @@ The following variables are available on the command line.
 | `BUILD_DIR=<dir>` | Build root (default `<consumer root>/build`). Use a second root to keep a second set of results |
 | `START`, `STOP` | First and last stage, inclusive |
 | `DCP=<file>` | Start one stage (`opt`, `place`, `phys_opt`, `route` or `bit`) of one project from an explicit checkpoint. See {doc}`stages` |
-| `FLOW=hw`, `sw` or `all` | Select hardware, software or both |
+| `FLOW=hw`, `sw`, `sim` or `all` | Select hardware, software, simulation (for `generate`/`clean`) or all |
 | `APP=<name>` | Select one app with `FLOW=sw` |
 | `XSA=<file>` | External handoff for one project with `FLOW=sw` |
+| `SIM=<set>` | Select one `[sim.<set>]` testbench for `make test` |
+| `TEST=<case>` | Select one testcase inside a simulation set |
+| `REGRESSION=<name>` | Run a named regression list inside `SIM=<set>` |
+| `SEED=<int>` | Simulation random seed (default `1`) |
+| `SIMULATOR=verilator` | Override the testbench's default simulator |
+| `WAVES=1` | Enable waveform dumping during simulation |
 | `DRYRUN=1` | Preview the command. Python resolves and validates it, shows the stages or file changes and writes, locks and launches nothing. A blocked preview exits nonzero |
 | `CALLER_DIR=<dir>` | Folder that relative `DCP=`, `XSA=` and `BUILD_DIR` resolve from (default: make's working folder) |
 | `PYTHON=<python>` | Python to use (default: the first of `python3.12`, `python3.11`, `python3`) |

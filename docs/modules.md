@@ -9,7 +9,7 @@ file's place in the `dutchman/` package.
 ## `dutchman.mk` and `dutchman.py`: the front door
 
 `dutchman.mk` is the only interface a consumer touches. It defines the targets
-(`list generate build clean help`) and turns
+(`list generate build test clean help`) and turns
 each into one call. `make help` prints its text without calling Python:
 
 ```make

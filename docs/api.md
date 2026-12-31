@@ -13,7 +13,7 @@ together.
 
 ```{eval-rst}
 .. automodule:: dutchman.shared.config
-   :members: load_config, validate_inputs, load_project, Project, Step, Hooks, BlockDesign, Platform, App, resolve_files, resolve_hdl_files, resolve_dirs
+   :members: load_config, validate_inputs, load_project, Project, Step, Hooks, BlockDesign, Platform, App, SimSet, resolve_files, resolve_hdl_files, resolve_dirs
 ```
 
 ## `dutchman.arguments` and `dutchman.build`
@@ -83,4 +83,17 @@ together.
 
 .. automodule:: dutchman.vitis.run
    :members: run
+```
+
+## `dutchman.shared.sim` and `dutchman.verilator`
+
+```{eval-rst}
+.. automodule:: dutchman.shared.sim
+   :members: SimPaths, SimOptions, SelectedCase, SelectedSet, SimRecipe, parse_sim_options, select_sets, group_by_simulator, build_config, render_recipe, run_recipe
+
+.. automodule:: dutchman.verilator.generate
+   :members: generate
+
+.. automodule:: dutchman.verilator.template
+   :members: run, compile_verilator, run_case, check_verdict
 ```

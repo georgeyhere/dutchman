@@ -164,6 +164,9 @@ def project_inputs(project):
     for app in project.apps:
         files += app.sources
         folders += app.include
+    for sim in project.sims:
+        files += [*sim.rtl, *sim.testbench, *sim.filelists]
+        folders += sim.include
 
     def real_paths(paths):
         return tuple(sorted({os.path.realpath(p) for p in paths}))
