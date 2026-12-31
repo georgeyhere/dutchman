@@ -21,7 +21,7 @@
 # Targets:   list generate build test clean help
 # Variables: FLOW=hw|sw|sim|all  APP=<name>
 #            SIM=<set>  TEST=<case>  REGRESSION=<name>  SEED=<int>
-#            SIMULATOR=verilator  WAVES=1
+#            SIMULATOR=verilator|xsim  WAVES=1
 #            PROJECT=<name>|all  DEFAULT_PROJECT=<name>
 #            ROOT=<dir>  PROJECTS=<patterns>
 #            BUILD_DIR=<dir>  DCP=<file>  XSA=<file>
@@ -198,11 +198,12 @@ build
             make build START=opt DCP=/path/to/synth.dcp
 
 test
-  Run configured simulations using Verilator.
+  Run configured simulations using Verilator or Vivado XSim.
   Flags:    PROJECT  DRYRUN  BUILD_DIR  SIM  TEST  REGRESSION  SEED  SIMULATOR  WAVES
   Examples: make test
             make test SIM=led_ctrl TEST=scratch SEED=42 WAVES=1
             make test SIM=led_ctrl REGRESSION=smoke
+            make test SIMULATOR=xsim
 
 clean
   Remove a project's build output.
@@ -227,7 +228,7 @@ Flags
   TEST=<case>               Select one testcase inside a simulation set.
   REGRESSION=<name>         Run a named regression list inside SIM=<set>.
   SEED=<int>                Simulation random seed (default: 1).
-  SIMULATOR=verilator       Override the testbench's default simulator.
+  SIMULATOR=verilator|xsim  Override the testbench's default simulator.
   WAVES=1                   Enable waveform dumping during simulation.
 endef
 

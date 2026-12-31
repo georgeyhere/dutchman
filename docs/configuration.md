@@ -184,7 +184,7 @@ Declare one or more testbench sets under `[sim.<name>]` for `make test`:
 
 ```toml
 [sim.led_ctrl]
-simulator = "verilator"        # simulator tool name
+simulator = "verilator"        # "verilator" or "xsim"
 top = "tb_led_ctrl"            # required testbench top module
 rtl = ["rtl/common/common.f", "rtl/led_ctrl/led_ctrl.f"]  # optional; defaults to [sources] rtl
 testbench = ["sim/axil_bfm.svh", "sim/tb_led_ctrl.sv"]    # required; never synthesized
@@ -200,11 +200,13 @@ smoke = ["reset", "magic", "leds"]
   selected case with `+TEST=<case>` and `+SEED=<seed>`, expecting
   `DUTCHMAN: PASS <case>` in stdout.
 - When `tests` is omitted, the bench runs once and must emit `DUTCHMAN: PASS`.
-- Passing `WAVES=1` enables simulator waveform support (`--trace-fst --trace-structs`
-  for Verilator, writing `waves.fst` via `+WAVES=<path>`).
+- Passing `WAVES=1` enables simulator waveform support: Verilator compiles
+  with `--trace-fst --trace-structs` and writes `waves.fst` via `+WAVES=<path>`;
+  Vivado XSim elaborates with `-debug typical`, logs signals via
+  `log_wave -recursive *`, and writes a native Vivado `waves.wdb` database.
 
 ## Tool locations
 
-Put the selected tools (`vivado`, `vitis`, and/or `verilator`) on
+Put the selected tools (`vivado`, `vitis`, `verilator`, and/or `xsim`) on
 `PATH` before building or running simulations. See {doc}`getting-started` for
 setup and migration.
